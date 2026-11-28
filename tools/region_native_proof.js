@@ -91,16 +91,25 @@
     const activation = await poll(() => events.find(e => e.type === 'annotationResult' && e.request === 26),
         'Visible region did not provide its activation bounds')
     assert(activation.outcome === 'activated', 'Region activation did not succeed')
-    const actual = [activation.rect.x,activation.rect.y,activation.rect.width,activation.rect.height]
+    // The native popup subscribes after opening. A PDF refit can finish after
+    // the initial activation response and publish a more recent rectangle.
+    await busybooks.dispatch({action:'watchAnnotation',activation:activation.activation})
     const after = await poll(() => {
         const node = mark()
         if (!node) return null
+        const latest = events.findLast(e => e.type === 'annotationGeometry' &&
+            e.id === annotation.id && e.activation === activation.activation) ?? activation
+        const rect = latest.rect
+        if (!rect) return null
+        const actual = [rect.x,rect.y,rect.width,rect.height]
         const painted = geometry(node)
         return painted[2] > 1 && painted[3] > 1 &&
             painted.every((value, i) => Math.abs(value - actual[i]) <= 2) ? painted : null
-    }, `Activation bounds did not converge with the actual painted region: ${JSON.stringify({actual})}`)
+    }, 'Native popup geometry did not converge with the actual painted region')
+    await busybooks.dispatch({action:'unwatchAnnotation',activation:activation.activation})
     const overlap={...annotation,id:'annotation-overlap',hasNote:true}
     await busybooks.dispatch({action:'annotations',value:[annotation,overlap]})
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
     const indicator=id=>document.querySelector(`.annotation-indicator[data-annotation-id="${id}"]`)
     const first=await poll(()=>indicator(annotation.id),'A region without a note needs an indicator')
     const second=await poll(()=>indicator(overlap.id),'An overlapping region needs its own indicator')
