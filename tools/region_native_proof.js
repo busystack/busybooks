@@ -17,6 +17,8 @@
         const {left, top, width, height} = node.getBoundingClientRect()
         return [left, top, width, height]
     }
+    const drag=(left,top,right,bottom)=>post({type:'formatAnnotationInput',
+        x:Math.round(left),y:Math.round(top),endX:Math.round(right),endY:Math.round(bottom)})
     const view = document.querySelector('foliate-view')
     const mark = () => document.querySelector('.visual-region-mark')
     let annotation = window.nativeSavedProof?.annotations?.[0]
@@ -44,10 +46,20 @@
             }
         }
         assert(picker, 'No selectable page or illustration in fixture')
-        const preview = geometry(picker.querySelector('.visual-region-selection'))
-        picker.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true}))
+        post({type:'formatAnnotationInput',key:'Escape'})
+        await poll(()=>!document.querySelector('.visual-region-picker'),
+            'Native Escape did not release the selection layer')
+        assert(!events.some(e=>e.type==='regionSelected'&&e.request===24),
+            'Cancelling the region created an annotation')
+        picker = await start()
+        assert(picker, 'Region selection could not restart after Escape')
+        const [left,top,width,height] = geometry(picker.querySelector('.visual-region-selection'))
+        const x=Math.round(left+width*.15), y=Math.round(top+height*.15)
+        const endX=Math.round(left+width*.85), endY=Math.round(top+height*.85)
+        const preview=[x,y,endX-x,endY-y]
+        drag(x,y,endX,endY)
         const selection = await poll(() => events.find(e => e.type === 'regionSelected' && e.request === 24),
-            'Keyboard confirmation did not emit a region anchor')
+            'Native pointer selection did not emit a region anchor')
         if (rotatedPage != null) assert(selection.anchor.page === rotatedPage, 'Region missed the rotated PDF page')
         annotation = {id: 'annotation-region-native', annotationKind: 'region',
             anchor: selection.anchor, color: 'blue', text: '', reference: selection.reference ?? ''}
@@ -101,8 +113,7 @@
     await poll(()=>events.find(e=>e.type==='annotation'&&e.id===overlap.id),
         'Native keyboard activation did not open the overlapping region')
     const checks=['native-region-click','native-region-keyboard','overlap-hit-targets']
-    const drag=(left,top,right,bottom)=>post({type:'formatAnnotationInput',
-        x:Math.round(left),y:Math.round(top),endX:Math.round(right),endY:Math.round(bottom)})
+    if(!window.nativeSavedProof) checks.push('native-selection-cancel-and-drag')
     const textSpan=[...document.querySelectorAll('.textLayer span')].find(span=>{
         const rect=span.getBoundingClientRect()
         return rect.width>60&&rect.top>12&&rect.right<innerWidth-8&&rect.bottom<innerHeight-12
@@ -122,6 +133,29 @@
             'Native selection did not start inside and cross the PDF region')
         checks.push('native-PDF-selection-across-region')
         document.getSelection()?.removeAllRanges()
+    }
+    const pdfLink=[...document.querySelectorAll('.pdf-link')].find(link=>{
+        const rect=link.getBoundingClientRect()
+        return rect.width>40&&rect.height>18&&rect.top>14&&rect.bottom<innerHeight-10&&
+            rect.left>4&&rect.right<innerWidth-4
+    })
+    if(pdfLink){
+        const r=pdfLink.getBoundingClientRect(), middleX=r.left+r.width/2, middleY=r.top+r.height/2
+        await busybooks.dispatch({action:'beginRegion',request:30})
+        drag(middleX-16,middleY-7,middleX+16,middleY+7)
+        const captured=await poll(()=>events.find(e=>e.type==='regionSelected'&&e.request===30),
+            'Native drag did not create a region over a PDF link')
+        await busybooks.dispatch({action:'annotations',value:[{
+            ...annotation,id:'annotation-link-overlap',anchor:captured.anchor,
+        }]})
+        await poll(()=>document.querySelector('.visual-region-mark[data-id="annotation-link-overlap"]'),
+            'Region did not paint over the PDF link')
+        const offset=events.length
+        post({type:'formatAnnotationInput',x:Math.round(middleX),y:Math.round(middleY)})
+        await poll(()=>events.slice(offset).some(e=>e.type==='navigationJump'||e.type==='external'),
+            'PDF link under a region did not receive the native click')
+        await busybooks.dispatch({action:'goto',anchor:annotation.anchor})
+        checks.push('native-PDF-link-through-region')
     }
     if(view&&annotation.anchor.kind==='illustration-region'){
         const part=busybooks.contents().find(part=>part.index===annotation.anchor.index)

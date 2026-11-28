@@ -267,6 +267,12 @@ void AnnotationPopover::UpdateFont(UINT dpi) {
   if (old) DeleteObject(old);
 }
 
+void AnnotationPopover::Reposition() {
+  if (popup_ && !reposition_pending_) {
+    reposition_pending_ = PostMessageW(popup_, kReposition, 0, 0) != FALSE;
+  }
+}
+
 void AnnotationPopover::Position() {
   const auto parent_dpi = GetDpiForWindow(parent_);
   const auto parent_px = [parent_dpi](double value) {
@@ -278,6 +284,11 @@ void AnnotationPopover::Position() {
                  origin.y + parent_px(viewport_[1]),
                  origin.x + parent_px(viewport_[0] + viewport_[2]),
                  origin.y + parent_px(viewport_[1] + viewport_[3])};
+  RECT client{};
+  if (GetClientRect(parent_, &client)) {
+    OffsetRect(&client, origin.x, origin.y);
+    IntersectRect(&available, &available, &client);
+  }
   RECT anchor{origin.x + parent_px(anchor_[0]), origin.y + parent_px(anchor_[1]),
               origin.x + parent_px(anchor_[0] + anchor_[2]),
               origin.y + parent_px(anchor_[1] + anchor_[3])};
@@ -406,6 +417,10 @@ void AnnotationPopover::Position() {
       ShowWindow(child, SW_SHOWNOACTIVATE);
     }
   }
+  const auto focused = GetFocus();
+  if (focused && IsChild(popup_, focused) && IsWindowVisible(focused)) {
+    RevealControl(focused);
+  }
 }
 
 void AnnotationPopover::ScrollTo(int offset) {
@@ -464,6 +479,7 @@ void AnnotationPopover::Dismiss(bool restore_focus, bool notify) {
   if (!popup_) return;
   if (notify) Send("dismiss");
   id_ = 0;
+  reposition_pending_ = false;
   const HWND popup = std::exchange(popup_, nullptr);
   DestroyWindow(popup);
   if (font_) DeleteObject(std::exchange(font_, nullptr));
@@ -543,9 +559,10 @@ LRESULT CALLBACK AnnotationPopover::WindowProc(HWND window, UINT message,
           MulDiv(GET_WHEEL_DELTA_WPARAM(wparam), MulDiv(42, self->font_dpi_, 96), WHEEL_DELTA));
       return 0;
     } else if (message == WM_DPICHANGED) {
-      PostMessageW(window, kReposition, 0, 0);
+      self->Reposition();
       return 0;
     } else if (message == kReposition) {
+      self->reposition_pending_ = false;
       self->Position();
       return 0;
     } else if (message == WM_COMMAND) {

@@ -5323,7 +5323,9 @@ void main() {
       );
       expectSync(await f.store.call('annotations', second.id), isEmpty);
       expectSync(f.reader.annotations, isEmpty);
-      expectSync(gate.calls.where((c) => c == 'putAnnotation'), hasLength(2));
+      // The newer revision may attempt autosave while the other book opens.
+      // Only an insertion that reached the real store can create a record.
+      expectSync(gate.successfulPuts, hasLength(1));
       await f.reader.open(source.bookId);
       await f.event('ready');
       await f.event('opened');

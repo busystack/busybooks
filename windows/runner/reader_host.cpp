@@ -284,6 +284,10 @@ ReaderHost::~ReaderHost(){*alive_=false;annotation_popover_.reset();if(capture_)
 
 void ReaderHost::DismissHeaderHint(){if(hint_)ShowWindow(hint_,SW_HIDE);}
 
+void ReaderHost::RepositionAnnotation() {
+  if (annotation_popover_) annotation_popover_->Reposition();
+}
+
 void ReaderHost::PaintHeaderHint(double opacity){
   if(!hint_||!hint_memory_||!hint_bitmap_)return;
   POINT origin{};BLENDFUNCTION blend{AC_SRC_OVER,0,static_cast<BYTE>(std::clamp(opacity,0.0,1.0)*255),AC_SRC_ALPHA};

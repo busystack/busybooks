@@ -26,6 +26,7 @@ class ReaderHost {
   void AppearanceChanged();
   void SpeechEvents();
   void DismissHeaderHint();
+  void RepositionAnnotation();
  private:
   void Initialize();
   void PaintHeaderHint(double opacity);

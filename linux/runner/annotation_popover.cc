@@ -228,8 +228,10 @@ void AnnotationPopover::Open(FlValue* args) {
   gtk_css_provider_load_from_data(styles_, css.c_str(), -1, nullptr);
   gtk_style_context_add_provider_for_screen(gtk_widget_get_screen(reader_),
       GTK_STYLE_PROVIDER(styles_), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
-  gtk_widget_set_halign(panel_, GTK_ALIGN_START);
-  gtk_widget_set_valign(panel_, GTK_ALIGN_START);
+  // The overlay position handler already allocates the bounded rectangle.
+  // Fill that allocation so the scroller's small natural size cannot shrink it.
+  gtk_widget_set_halign(panel_, GTK_ALIGN_FILL);
+  gtk_widget_set_valign(panel_, GTK_ALIGN_FILL);
   gtk_widget_set_no_show_all(panel_, TRUE);
   auto* content = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
   content_ = content;

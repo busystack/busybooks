@@ -302,7 +302,7 @@ async function enrichEpubOutline(book,owner){
     },revision,owner)
 }
 function reportLocation(data) {
-    if(visualRegionMode)cancelVisualRegion()
+    if(visualRegionMode&&!currentVisualSelectionTarget(visualRegionMode))cancelVisualRegion()
     scheduleVisualRegions()
     const {text,...position}=data
     location = position
@@ -837,12 +837,17 @@ function cancelVisualRegion(){
     state.hint.remove()
     scheduleVisualRegions()
 }
+function currentVisualSelectionTarget({target}){
+    return visualRegionTargets().find(candidate=>candidate.key===target.key&&
+        candidate.doc===target.doc&&candidate.p===target.p&&
+        ['left','top','width','height'].every(key=>Math.abs(candidate.bounds[key]-target.bounds[key])<.5))
+}
 function confirmVisualRegion(){
     const state=visualRegionMode
     if(!state)return
     const rect=intersection(toAbsolute(state.rect,state.target.bounds),state.target.visible)
     if(!rect||rect.width<2||rect.height<2)return
-    const current=visualRegionTargets().find(target=>target.key===state.target.key&&target.doc===state.target.doc&&target.p===state.target.p)
+    const current=currentVisualSelectionTarget(state)
     if(!current){cancelVisualRegion();return}
     const anchor=anchorForVisualRegion(current,toRelative(rect,current.bounds))
     cancelVisualRegion()

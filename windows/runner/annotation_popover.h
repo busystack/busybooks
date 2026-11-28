@@ -16,6 +16,7 @@ class AnnotationPopover {
                     std::function<void()> restore_focus);
   ~AnnotationPopover();
   void Dismiss(bool restore_focus, bool notify = true);
+  void Reposition();
   bool visible() const { return popup_ != nullptr; }
 
  private:
@@ -66,6 +67,7 @@ class AnnotationPopover {
   bool failed_ = false;
   bool has_note_ = false;
   bool suspended_ = false;
+  bool reposition_pending_ = false;
 };
 
 #endif  // RUNNER_ANNOTATION_POPOVER_H_

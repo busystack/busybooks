@@ -11,6 +11,7 @@ class AnnotationStoreGate implements ReadingDataStore {
   Completer<void>? entered, proceed;
   Completer<void>? putEntered, putProceed;
   final calls = <String>[];
+  final successfulPuts = <Object?>[];
   bool failBook = false, failAppearance = false;
   Completer<void>? appearanceEntered, appearanceProceed;
   Completer<void>? bookEntered, bookProceed;
@@ -64,7 +65,9 @@ class AnnotationStoreGate implements ReadingDataStore {
         throw const FileSystemException('Injected delayed update failure');
       }
     }
-    return inner.call(action, argument);
+    final result = await inner.call(action, argument);
+    if (action == 'putAnnotation') successfulPuts.add(argument);
+    return result;
   }
 
   @override
