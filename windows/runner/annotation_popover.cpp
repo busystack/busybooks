@@ -40,10 +40,10 @@ COLORREF Color(const EncodableMap& args, const char* key, int fallback) {
   const auto* field = Field(args, key);
   if (!field) return GetSysColor(fallback);
   uint32_t color;
-  if (const auto* value = std::get_if<int64_t>(field)) {
-    color = static_cast<uint32_t>(*value);
-  } else if (const auto* value = std::get_if<int32_t>(field)) {
-    color = static_cast<uint32_t>(*value);
+  if (const auto* wide_value = std::get_if<int64_t>(field)) {
+    color = static_cast<uint32_t>(*wide_value);
+  } else if (const auto* narrow_value = std::get_if<int32_t>(field)) {
+    color = static_cast<uint32_t>(*narrow_value);
   } else {
     return GetSysColor(fallback);
   }
