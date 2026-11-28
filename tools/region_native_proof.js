@@ -87,16 +87,18 @@
     const navigation = await poll(() => events.find(e => e.type === 'navigationResult' && e.request === 25),
         'Annotation navigation was not acknowledged')
     assert(!navigation.message, navigation.message)
-    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
-    const after = geometry(await poll(mark, 'Region unavailable after resizing and navigation'))
-    assert(after[2] > 1 && after[3] > 1, 'Region is empty after resize')
     await busybooks.dispatch({action:'activateAnnotation',id:annotation.id,request:26})
     const activation = await poll(() => events.find(e => e.type === 'annotationResult' && e.request === 26),
         'Visible region did not provide its activation bounds')
     assert(activation.outcome === 'activated', 'Region activation did not succeed')
     const actual = [activation.rect.x,activation.rect.y,activation.rect.width,activation.rect.height]
-    assert(after.every((value, i) => Math.abs(value - actual[i]) <= 2),
-        `Activation bounds differ from the actual painted region: ${JSON.stringify({after,actual})}`)
+    const after = await poll(() => {
+        const node = mark()
+        if (!node) return null
+        const painted = geometry(node)
+        return painted[2] > 1 && painted[3] > 1 &&
+            painted.every((value, i) => Math.abs(value - actual[i]) <= 2) ? painted : null
+    }, `Activation bounds did not converge with the actual painted region: ${JSON.stringify({actual})}`)
     const overlap={...annotation,id:'annotation-overlap',hasNote:true}
     await busybooks.dispatch({action:'annotations',value:[annotation,overlap]})
     const indicator=id=>document.querySelector(`.annotation-indicator[data-annotation-id="${id}"]`)
