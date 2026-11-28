@@ -1,6 +1,6 @@
 name: busybooks
 title: BusyBooks
-version: '0.1.0'
+version: '0.1.1'
 summary: Offline EPUB, PDF, FB2 and comic reader with Notebook
 description: |
   Open DRM-free EPUB 2/3, PDF, FB2, CBZ and CBR files directly. Read offline and organize
