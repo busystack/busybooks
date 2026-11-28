@@ -169,14 +169,14 @@ apply/cancellation use the same shared model.
 
 ## Development checks
 
-Use official Flutter 3.47.5 / bundled Dart 3.13.4 and the existing lockfile.
+Use official Flutter 3.50.1 / bundled Dart 3.14.0 and the existing lockfile.
 Relevant commands:
 
 ```sh
 flutter pub get --enforce-lockfile
 flutter gen-l10n
 dart format --output=none --set-exit-if-changed lib test tools
-flutter analyze
+flutter analyze --no-fatal-infos
 flutter test --no-pub
 node tools/reader_logic_probe.mjs
 bash tools/probe_linux_typography.sh

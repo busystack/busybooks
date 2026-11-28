@@ -1,15 +1,18 @@
 // Native book-content boundary. Flutter owns all application chrome and actions.
 #include "reader_host.h"
+#include "annotation_popover.h"
 #include "reader_surface.h"
 #include "reading_font_channel.h"
 #include <webkit2/webkit2.h>
 #include <cstring>
+#include <memory>
 #include <string>
 #include <algorithm>
 #include <cmath>
 
 struct BusyBooksReaderHost {
   BusyBooksReaderSurface* surface;
+  std::unique_ptr<AnnotationPopover> annotation_popover;
   GtkWidget* chrome = nullptr;
   WebKitWebView* web = nullptr;
   WebKitWebContext* context;
@@ -271,6 +274,7 @@ static void call(FlMethodChannel*, FlMethodCall* method, gpointer data) {
     if(h->session == fl_value_get_string(session) &&
         gtk_widget_get_mapped(widget)&&GTK_IS_WINDOW(window)&&gtk_window_is_active(GTK_WINDOW(window)))gtk_widget_grab_focus(widget);
   } else if (strcmp(name, "open") == 0) {
+    h->annotation_popover->Dismiss(false);
     auto* path_value = args && fl_value_get_type(args)==FL_VALUE_TYPE_MAP ? fl_value_lookup_string(args,"publicationPath") : nullptr;
     auto* cache_value = args && fl_value_get_type(args)==FL_VALUE_TYPE_MAP ? fl_value_lookup_string(args,"cacheDirectory") : nullptr;
     const char* path = path_value && fl_value_get_type(path_value)==FL_VALUE_TYPE_STRING ? fl_value_get_string(path_value) : nullptr;
@@ -291,10 +295,9 @@ static void call(FlMethodChannel*, FlMethodCall* method, gpointer data) {
   } else if (strcmp(name,"visible") == 0) {
     const bool visible = fl_value_get_bool(args);
     h->surface->SetVisible(visible);
-    // WebKit may retain GTK keyboard ownership after it is hidden for Notebook
-    // or a Flutter dialog. Return it to the owning main view, without activating
-    // an inactive application or focusing a transient editor.
-    if (!visible && gtk_widget_get_mapped(h->chrome)) {
+    // Return focus from a hidden reader without interrupting native note editing
+    // during the bounds acknowledgement for a layout change.
+    if (!visible && !h->annotation_popover->visible() && gtk_widget_get_mapped(h->chrome)) {
       auto* window = gtk_widget_get_toplevel(h->chrome);
       if (GTK_IS_WINDOW(window) && gtk_window_is_active(GTK_WINDOW(window)))
         gtk_widget_grab_focus(h->chrome);
@@ -309,6 +312,7 @@ static void call(FlMethodChannel*, FlMethodCall* method, gpointer data) {
     std::string script="window.busybooks?.dispatch("+std::string(json)+")";
     webkit_web_view_evaluate_javascript(h->web,script.c_str(),-1,nullptr,nullptr,nullptr,nullptr,nullptr);
   } else if (strcmp(name,"close") == 0) {
+    h->annotation_popover->Dismiss(false);
     h->surface->SetVisible(false);
     h->session.clear();
     webkit_web_view_load_uri(h->web,"about:blank"); h->publication.clear(); h->cache_directory.clear();
@@ -337,7 +341,10 @@ BusyBooksReaderHost* busybooks_reader_host_new(GtkWidget* overlay, FlView* view)
   webkit_settings_set_enable_html5_database(settings,FALSE);
   webkit_settings_set_enable_html5_local_storage(settings,FALSE);
   webkit_settings_set_enable_page_cache(settings,FALSE);
-  webkit_settings_set_enable_caret_browsing(settings,TRUE);
+  // Focusing a publication with caret browsing enabled can make WebKit draw
+  // an insertion caret as tall as the image page. Keyboard text selection is
+  // handled by the reader's DOM selection commands.
+  webkit_settings_set_enable_caret_browsing(settings, FALSE);
   g_signal_connect(h->web,"decide-policy",G_CALLBACK(policy),h);
   g_signal_connect(h->web,"load-failed",G_CALLBACK(load_failed),h);
   g_signal_connect(h->web,"web-process-terminated",G_CALLBACK(process_terminated),h);
@@ -346,6 +353,9 @@ BusyBooksReaderHost* busybooks_reader_host_new(GtkWidget* overlay, FlView* view)
   g_signal_connect(h->chrome,"focus-out-event",G_CALLBACK(hide_hint),h);
   g_signal_connect(h->web,"key-press-event",G_CALLBACK(hide_hint),h);
   h->surface=new BusyBooksReaderSurface(GTK_OVERLAY(overlay),GTK_WIDGET(h->web));
+  h->annotation_popover = std::make_unique<AnnotationPopover>(
+      GTK_OVERLAY(overlay), GTK_WIDGET(h->web), h->chrome,
+      fl_engine_get_binary_messenger(fl_view_get_engine(view)));
   g_autoptr(FlStandardMethodCodec) codec=fl_standard_method_codec_new();
   h->channel=fl_method_channel_new(fl_engine_get_binary_messenger(fl_view_get_engine(view)),"io.busystack.busybooks/reader",FL_METHOD_CODEC(codec));
   fl_method_channel_set_method_call_handler(h->channel,call,h,nullptr);
@@ -361,6 +371,7 @@ void busybooks_reader_host_free(BusyBooksReaderHost* h) {
   g_signal_handlers_disconnect_by_data(h->web,h);
   g_signal_handlers_disconnect_by_data(webkit_web_view_get_user_content_manager(h->web),h);
   webkit_web_view_stop_loading(h->web);
+  h->annotation_popover.reset();
   delete h->surface;
   fl_method_channel_set_method_call_handler(h->fonts,nullptr,nullptr,nullptr);
   g_clear_object(&h->fonts);

@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 import 'dart:ffi';
 import 'dart:io';
+
 import 'package:ffi/ffi.dart';
 
 // File-instance identity, in addition to SHA-256, prevents recovery from
@@ -144,9 +145,8 @@ class _WindowsIdentityHandle {
       );
     }
     try {
-      final attributes = ByteData.sublistView(
-        info(9, 8),
-      ).getUint32(0, Endian.host);
+      final attributes = ByteData.sublistView(info(9, 8))
+          .getUint32(0, Endian.host);
       if (attributes & 0x400 != 0 || (attributes & 0x10 != 0) != directory) {
         throw FileSystemException(
           'Path requires a physical ${directory ? 'directory' : 'regular file'}',

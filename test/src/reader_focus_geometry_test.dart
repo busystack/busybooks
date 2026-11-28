@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:busybooks/src/app/app_settings.dart';
-import 'package:busybooks/src/book_workspace/application/book_presentation.dart';
 import 'package:busybooks/src/library/data/library_store.dart';
 import 'package:busybooks/src/reading/application/reader_controller.dart';
 import 'package:busybooks/src/reading/domain/reader_bridge.dart';
@@ -91,9 +90,6 @@ class _FocusGeometryFixture {
         .read(workspaceControllerProvider.notifier)
         .openPath(p.absolute('test/fixtures/$fixture'));
     bookId = opened.books.single.id;
-    container
-        .read(bookPresentationProvider.notifier)
-        .enterBook(bookId, BookView.split);
     await reader.open(bookId);
     await event('ready');
     await reader.updateViewport(
@@ -180,42 +176,39 @@ void main() {
     );
   });
 
-  test(
-    'changed viewport hides before bounds and waits for acknowledgement without changing search',
-    () async {
-      final f = _FocusGeometryFixture();
-      await f.initialize();
-      try {
-        f.reader.search(' library ');
-        final searchRevision = f.reader.searchRevision;
-        f.calls.clear();
-        f.boundsReply = Completer<void>();
-        final updating = f.reader.updateViewport(
-          const Rect.fromLTWH(300, 48, 450, 650),
-          bookId: f.bookId,
-        );
-        await _until(() => f.calls.any((call) => call.method == 'bounds'));
-        expect(f.calls.first.method, 'visible');
-        expect(f.calls.first.arguments, false);
-        expect(f.reader.interactive, isFalse);
-        expect(
-          f.calls.where(
-            (call) => call.method == 'visible' && call.arguments == true,
-          ),
-          isEmpty,
-        );
-        f.boundsReply!.complete();
-        expect(await updating, isTrue);
-        expect(f.calls.last.method, 'visible');
-        expect(f.calls.last.arguments, true);
-        expect(f.reader.viewport.width, 450);
-        expect(f.reader.searchRevision, searchRevision);
-        expect(f.container.read(readerControllerProvider).query, ' library ');
-      } finally {
-        await f.dispose();
-      }
-    },
-  );
+  test('changed viewport hides before bounds and waits for acknowledgement without changing search', () async {
+    final f = _FocusGeometryFixture();
+    await f.initialize();
+    try {
+      f.reader.search(' library ');
+      final searchRevision = f.reader.searchRevision;
+      f.calls.clear();
+      f.boundsReply = Completer<void>();
+      final updating = f.reader.updateViewport(
+        const Rect.fromLTWH(300, 48, 450, 650),
+        bookId: f.bookId,
+      );
+      await _until(() => f.calls.any((call) => call.method == 'bounds'));
+      expect(f.calls.first.method, 'visible');
+      expect(f.calls.first.arguments, false);
+      expect(f.reader.interactive, isFalse);
+      expect(
+        f.calls.where(
+          (call) => call.method == 'visible' && call.arguments == true,
+        ),
+        isEmpty,
+      );
+      f.boundsReply!.complete();
+      expect(await updating, isTrue);
+      expect(f.calls.last.method, 'visible');
+      expect(f.calls.last.arguments, true);
+      expect(f.reader.viewport.width, 450);
+      expect(f.reader.searchRevision, searchRevision);
+      expect(f.container.read(readerControllerProvider).query, ' library ');
+    } finally {
+      await f.dispose();
+    }
+  });
 
   test(
     'late bounds acknowledgement cannot reveal a logically hidden pane',
@@ -275,46 +268,34 @@ void main() {
       }
     },
   );
-  test(
-    'late native focus reply cannot steal a Notebook editing handoff',
-    () async {
-      final f = _FocusGeometryFixture();
-      await f.initialize();
-      try {
-        f.focusReply = Completer<bool>();
-        final focused = f.event('contentFocus', {'source': 'pointer'});
-        await _until(() => f.calls.any((call) => call.method == 'hasFocus'));
-        f.container
-            .read(bookPresentationProvider.notifier)
-            .focusPane(f.bookId, BookPane.notebook);
-        await f.reader.focusChrome();
-        f.focusReply!.complete(true);
-        await focused;
-        expect(
-          f.container.read(bookPresentationProvider).lastPane,
-          BookPane.notebook,
-        );
-      } finally {
-        await f.dispose();
-      }
-    },
-  );
+  test('late native focus reply cannot steal a chrome focus handoff', () async {
+    final f = _FocusGeometryFixture();
+    await f.initialize();
+    try {
+      f.focusReply = Completer<bool>();
+      final focused = f.event('contentFocus', {'source': 'pointer'});
+      await _until(() => f.calls.any((call) => call.method == 'hasFocus'));
+      await f.reader.focusChrome();
+      f.focusReply!.complete(true);
+      await focused;
+      expect(f.calls.where((call) => call.method == 'focusChrome'), isNotEmpty);
+    } finally {
+      await f.dispose();
+    }
+  });
 
   test(
-    'native ownership updates last pane before shortcut delivery and rejects hidden focus',
+    'native shortcut events reach the application and hidden focus is rejected',
     () async {
       final f = _FocusGeometryFixture();
       await f.initialize();
-      final delivered = <BookPane>[];
+      final delivered = <Object?>[];
       final subscription = f.reader.events.stream.listen((event) {
         if (event['type'] == 'key') {
-          delivered.add(f.container.read(bookPresentationProvider).lastPane);
+          delivered.add(event['key']);
         }
       });
       try {
-        f.container
-            .read(bookPresentationProvider.notifier)
-            .focusPane(f.bookId, BookPane.notebook);
         await f.event('key', {
           'key': 'f',
           'control': true,
@@ -323,17 +304,10 @@ void main() {
           'shift': false,
         });
         await _until(() => delivered.isNotEmpty);
-        expect(delivered, [BookPane.reading]);
-        f.container
-            .read(bookPresentationProvider.notifier)
-            .focusPane(f.bookId, BookPane.notebook);
+        expect(delivered, ['f']);
         await f.reader.setWorkspaceVisible(false);
         f.calls.clear();
         await f.event('contentFocus', {'source': 'pointer'});
-        expect(
-          f.container.read(bookPresentationProvider).lastPane,
-          BookPane.notebook,
-        );
         expect(f.calls.where((call) => call.method == 'hasFocus'), isEmpty);
       } finally {
         await subscription.cancel();
@@ -415,8 +389,7 @@ void main() {
         expect(
           visibility,
           [false, true],
-          reason:
-              'Only the current geometry transaction can hide; its newer reveal wins',
+          reason: 'Only the current geometry transaction can hide; its newer reveal wins',
         );
       } finally {
         await f.dispose();

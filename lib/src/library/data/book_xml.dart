@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:async';
 import 'dart:typed_data';
+
 import 'package:xml/xml.dart';
 import 'package:xml/xml_events.dart';
 
@@ -54,9 +55,9 @@ String decodeBookXml(Uint8List bytes, {bool fictionBook = false}) {
   if (result.contains('\u0000')) {
     throw const FormatException('Invalid XML character');
   }
-  final declaration = RegExp(
-    r'^\uFEFF?<\?xml\s[^?]*\?>',
-  ).firstMatch(result)?.group(0);
+  final declaration = RegExp(r'^\uFEFF?<\?xml\s[^?]*\?>')
+      .firstMatch(result)
+      ?.group(0);
   if (declaration == null) return result;
   return result.replaceRange(
     0,
@@ -511,9 +512,9 @@ int fb2EncodedByteLimit(List<int> prefix) {
       prefix.length >= 4 && prefix[0] == 0 && prefix[1] == 60;
   if (le || be) return fb2DecodedUnits * 2 + 2;
   final declaration =
-      RegExp(
-        r'^\uFEFF?<\?xml\s[^?]*\?>',
-      ).firstMatch(latin1.decode(prefix.take(512).toList()))?.group(0) ??
+      RegExp(r'^\uFEFF?<\?xml\s[^?]*\?>')
+          .firstMatch(latin1.decode(prefix.take(512).toList()))
+          ?.group(0) ??
       '';
   final encoding = RegExp(
     'encoding\\s*=\\s*["\']([^"\']+)["\']',

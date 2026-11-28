@@ -224,9 +224,8 @@ class _LinuxPageFrameState extends State<LinuxPageFrame>
                   bottom: 0,
                   child: Semantics(
                     button: true,
-                    label: MaterialLocalizations.of(
-                      context,
-                    ).modalBarrierDismissLabel,
+                    label: MaterialLocalizations.of(context)
+                        .modalBarrierDismissLabel,
                     child: GestureDetector(
                       behavior: HitTestBehavior.opaque,
                       onTap: widget.onSidebarDismiss,

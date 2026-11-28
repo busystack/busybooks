@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+
 import 'package:archive/archive_io.dart';
 import 'package:busybooks/src/import_export/data/archive_guard.dart';
 import 'package:busybooks/src/library/data/book_inspection.dart';
@@ -141,9 +142,8 @@ void main() {
           throwsFormatException,
         );
         expect(
-          await File(
-            '${publicationCachePath(root.path, 'epub', id)}.json',
-          ).exists(),
+          await File('${publicationCachePath(root.path, 'epub', id)}.json')
+              .exists(),
           isFalse,
         );
         expect(
@@ -411,35 +411,32 @@ void main() {
       }),
     );
   }
-  test(
-    'decoding is correct at individual UTF-16 bytes, surrogate pairs and text-node boundaries',
-    () async {
-      final text =
-          '<?xml version="1.0" encoding="UTF-16"?><FictionBook xmlns="$fb2Namespace"><body><section><p>${'word' * 20000}📚 סוף</p></section></body></FictionBook>';
-      final units = text.codeUnits;
-      final bytes = <int>[
-        255,
-        254,
-        for (final unit in units) ...[unit & 255, unit >> 8],
-      ];
-      final parsed = await streamedFb2Xml(
-        Stream.fromIterable(bytes.map((b) => [b])),
+  test('decoding is correct at individual UTF-16 bytes, surrogate pairs and text-node boundaries', () async {
+    final text =
+        '<?xml version="1.0" encoding="UTF-16"?><FictionBook xmlns="$fb2Namespace"><body><section><p>${'word' * 20000}📚 סוף</p></section></body></FictionBook>';
+    final units = text.codeUnits;
+    final bytes = <int>[
+      255,
+      254,
+      for (final unit in units) ...[unit & 255, unit >> 8],
+    ];
+    final parsed = await streamedFb2Xml(
+      Stream.fromIterable(bytes.map((b) => [b])),
+      () => false,
+    );
+    final normal = prepareFb2(Uint8List.fromList(bytes)),
+        streamed = prepareFb2Document(parsed);
+    expect(streamed.resources, normal.resources);
+    await expectLater(
+      streamedFb2Xml(
+        Stream.fromIterable([
+          [255, 254, 0, 216],
+        ]),
         () => false,
-      );
-      final normal = prepareFb2(Uint8List.fromList(bytes)),
-          streamed = prepareFb2Document(parsed);
-      expect(streamed.resources, normal.resources);
-      await expectLater(
-        streamedFb2Xml(
-          Stream.fromIterable([
-            [255, 254, 0, 216],
-          ]),
-          () => false,
-        ),
-        throwsFormatException,
-      );
-    },
-  );
+      ),
+      throwsFormatException,
+    );
+  });
   test(
     'every FILE_ID_128 bit and the full volume serial participate in identity',
     () {

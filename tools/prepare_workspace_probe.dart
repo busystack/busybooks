@@ -29,9 +29,8 @@ Future<void> main(List<String> args) async {
       'formats/comic-deflated.cbz',
       'formats/comic-rar5-solid.cbr',
     ]) {
-      final original = await File(
-        p.join('test/fixtures', name),
-      ).copy(p.join(root.path, p.basename(name)));
+      final original = await File(p.join('test/fixtures', name))
+          .copy(p.join(root.path, p.basename(name)));
       final workspace =
           await store.call('openPath', {'path': original.path}) as Map;
       books.add((workspace['books'] as List).single as Map);
@@ -48,19 +47,13 @@ Future<void> main(List<String> args) async {
     )) {
       Map? comicIndex;
       if (book['format'] == 'cbz') {
-        final descriptor =
-            await store.call('prepare', {
-                  'id': book['id'],
-                  'path': book['path'],
-                })
-                as Map;
-        comicIndex =
-            jsonDecode(
-                  await File(
-                    '${descriptor['cacheDirectory']}.json',
-                  ).readAsString(),
-                )
-                as Map;
+        final descriptor = await store.call('prepare', {
+          'id': book['id'],
+          'path': book['path'],
+        }) as Map;
+        comicIndex = jsonDecode(
+          await File('${descriptor['cacheDirectory']}.json').readAsString(),
+        ) as Map;
       }
       for (var index = 0; index < 6; index++) {
         final comic = book['format'] == 'cbz';

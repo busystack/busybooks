@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+
 import 'package:archive/archive_io.dart';
 import 'package:crypto/crypto.dart';
 import 'package:image/image.dart' as image;
 import 'package:path/path.dart' as p;
 import 'package:xml/xml.dart';
+
 import '../../import_export/data/archive_guard.dart';
 import 'book_xml.dart';
 import 'cover_image.dart';
@@ -195,9 +197,8 @@ Future<Map<String, dynamic>> extractComic(
       final filename = sha256
           .convert(utf8.encode(entry['name'] as String))
           .toString();
-      await File(
-        p.join(stage.path, entry['file'] as String),
-      ).rename(p.join(stage.path, filename));
+      await File(p.join(stage.path, entry['file'] as String))
+          .rename(p.join(stage.path, filename));
       entry['file'] = filename;
     }
   } else {
@@ -244,9 +245,8 @@ Future<Map<String, dynamic>> extractComic(
   if (info.length == 1 && (info.single['size'] as int) <= 1024 * 1024) {
     try {
       final xml = boundedBookXml(
-        await File(
-          p.join(stage.path, info.single['file'] as String),
-        ).readAsBytes(),
+        await File(p.join(stage.path, info.single['file'] as String))
+            .readAsBytes(),
         maximumBytes: 1024 * 1024,
       );
       if (xml.rootElement.name.local == 'ComicInfo') {
@@ -307,9 +307,8 @@ Future<Map<String, dynamic>> extractComic(
   for (var index = 0; index < pages.length; index++) {
     if (cancelled()) throw const FormatException('Comic preparation cancelled');
     final page = pages[index];
-    final bytes = await File(
-      p.join(stage.path, page['file'] as String),
-    ).readAsBytes();
+    final bytes = await File(p.join(stage.path, page['file'] as String))
+        .readAsBytes();
     final header = boundedImageInfo(bytes, maximumPixels: comicPixels);
     if (header == null) {
       throw FormatException(

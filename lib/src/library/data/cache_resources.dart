@@ -1,9 +1,11 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 import 'package:xml/xml.dart';
+
 import '../../core/atomic_file_writer.dart';
 import '../../import_export/data/archive_guard.dart';
 import 'book_xml.dart';
@@ -222,9 +224,8 @@ Future<void> validatePreparedClosure(Map data, Directory directory) async {
       final resource = resources[section['path']] as Map;
       if (resource['size'] > epubTextBytes) invalid();
       final doc = boundedBookXml(
-        await File(
-          p.join(directory.path, resource['file'] as String),
-        ).readAsBytes(),
+        await File(p.join(directory.path, resource['file'] as String))
+            .readAsBytes(),
         maximumBytes: epubTextBytes,
       );
       for (final node in doc.descendants.whereType<XmlElement>()) {

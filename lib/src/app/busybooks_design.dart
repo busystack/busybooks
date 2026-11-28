@@ -1484,9 +1484,7 @@ Future<List<NativeMenuEntry>?> _busyBooksNativeMenuEntries<T>(
     if (item is BusyBooksPopupMenuItem<T>) {
       final useMask =
           defaultTargetPlatform == TargetPlatform.windows &&
-          (item.icon == BusyBooksGlyphs.previewView ||
-              item.icon == BusyBooksGlyphs.notebookView ||
-              item.icon == BusyBooksGlyphs.splitView);
+          item.icon == BusyBooksGlyphs.previewView;
       final mask = useMask
           ? await _busyBooksMenuIconMask(item.icon!, iconSize)
           : null;
@@ -1681,8 +1679,10 @@ class _BusyBooksMenuMetadataState<T> extends State<BusyBooksPopupMenuItem<T>> {
   Widget build(BuildContext context) => const SizedBox.shrink();
 }
 
-typedef BusyBooksMenuTriggerBuilder =
-    Widget Function(BuildContext context, BusyBooksMenuTriggerDetails trigger);
+typedef BusyBooksMenuTriggerBuilder = Widget Function(
+  BuildContext context,
+  BusyBooksMenuTriggerDetails trigger,
+);
 
 @immutable
 class BusyBooksMenuTriggerDetails {
@@ -1701,6 +1701,59 @@ class BusyBooksMenuTriggerDetails {
   Widget anchor({required Widget child}) {
     return KeyedSubtree(key: _anchorKey, child: child);
   }
+}
+
+/// Compact, labeled toolbar control that opens the host toolkit's menu.
+class BusyBooksToolbarMenuButton<T> extends StatelessWidget {
+  const BusyBooksToolbarMenuButton({
+    super.key,
+    required this.label,
+    required this.items,
+    required this.onSelected,
+    this.active = false,
+  });
+
+  final String label;
+  final List<PopupMenuEntry<T>> items;
+  final ValueChanged<T> onSelected;
+  final bool active;
+
+  @override
+  Widget build(BuildContext context) => BusyBooksMenuButton<T>(
+    tooltip: label,
+    items: items,
+    onSelected: onSelected,
+    triggerBuilder: (context, trigger) => trigger.anchor(
+      child: Semantics(
+        selected: active,
+        child: BusyBooksPushButton.standard(
+          focusNode: trigger.focusNode,
+          onPressed: trigger.onPressed,
+          style: ButtonStyle(
+            padding: const WidgetStatePropertyAll(
+              EdgeInsets.symmetric(horizontal: BusyBooksSpacing.sm),
+            ),
+            backgroundColor: active || trigger.isOpen
+                ? WidgetStatePropertyAll(
+                    BusyBooksSurfaceColors.of(context).controlActive,
+                  )
+                : null,
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(label),
+              const SizedBox(width: BusyBooksSpacing.xs),
+              const Icon(
+                BusyBooksGlyphs.downArrow,
+                size: BusyBooksSizes.iconSm,
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 /// A shared trigger for host-toolkit menus.
@@ -2056,9 +2109,8 @@ InputDecoration busyBooksGroupedTextFieldDecoration(
   if (errorText == null) {
     return resolved;
   }
-  final errorLabelStyle = Theme.of(
-    context,
-  ).textTheme.bodyMedium?.copyWith(color: Theme.of(context).colorScheme.error);
+  final errorLabelStyle = Theme.of(context).textTheme.bodyMedium
+      ?.copyWith(color: Theme.of(context).colorScheme.error);
   return resolved.copyWith(
     labelStyle: errorLabelStyle,
     floatingLabelStyle: errorLabelStyle,
@@ -2381,7 +2433,7 @@ class BusyBooksGroupedSurface extends StatelessWidget {
   }
 }
 
-/// Shared split-view sidebar surface and reading-direction boundary.
+/// Shared sidebar surface and reading-direction boundary.
 class BusyBooksSidebarSurface extends StatelessWidget {
   const BusyBooksSidebarSurface({
     super.key,
@@ -2498,8 +2550,9 @@ class BusyBooksSidebarNavigationTile extends StatelessWidget {
   }
 }
 
-typedef BusyBooksSidebarRecordMenuBuilder<T> =
-    List<PopupMenuEntry<T>> Function(BuildContext context);
+typedef BusyBooksSidebarRecordMenuBuilder<T> = List<PopupMenuEntry<T>> Function(
+  BuildContext context,
+);
 
 /// The interactive record surface used by persistent sidebar lists.
 ///
@@ -2855,9 +2908,8 @@ class BusyBooksBanner extends StatelessWidget {
                   maxLines: 2,
                   softWrap: true,
                   overflow: TextOverflow.ellipsis,
-                  style: Theme.of(
-                    context,
-                  ).textTheme.bodySmall?.copyWith(color: colors.foreground),
+                  style: Theme.of(context).textTheme.bodySmall
+                      ?.copyWith(color: colors.foreground),
                   textAlign: TextAlign.start,
                 ),
               ),
@@ -2934,9 +2986,8 @@ class BusyBooksGroupedList extends StatelessWidget {
                 padding: padding,
                 child: Text(
                   description!,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: colorScheme.onSurfaceVariant,
-                  ),
+                  style: Theme.of(context).textTheme.bodySmall
+                      ?.copyWith(color: colorScheme.onSurfaceVariant),
                 ),
               ),
             ],
@@ -3049,9 +3100,8 @@ class BusyBooksComboRow<T> extends StatelessWidget {
         final subtitleWidget = hasError
             ? Text(
                 errorText!,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: Theme.of(context).colorScheme.error,
-                ),
+                style: Theme.of(context).textTheme.bodySmall
+                    ?.copyWith(color: Theme.of(context).colorScheme.error),
               )
             : subtitle == null
             ? null
@@ -3098,9 +3148,8 @@ class BusyBooksComboRow<T> extends StatelessWidget {
               child: ConstrainedBox(
                 constraints: BoxConstraints(maxWidth: maximumValueWidth),
                 child: DefaultTextStyle.merge(
-                  style: Theme.of(
-                    context,
-                  ).textTheme.bodyMedium?.copyWith(color: valueForeground),
+                  style: Theme.of(context).textTheme.bodyMedium
+                      ?.copyWith(color: valueForeground),
                   child: IconTheme.merge(
                     data: IconThemeData(
                       color: valueForeground,
@@ -3180,8 +3229,10 @@ class BusyBooksComboRow<T> extends StatelessWidget {
   }
 }
 
-typedef BusyBooksRowActivationCallback =
-    void Function(BuildContext context, Offset? globalPosition);
+typedef BusyBooksRowActivationCallback = void Function(
+  BuildContext context,
+  Offset? globalPosition,
+);
 
 class BusyBooksActionRow extends StatefulWidget {
   const BusyBooksActionRow({
@@ -3619,9 +3670,8 @@ class BusyBooksDialogIdentity extends StatelessWidget {
         title,
         textAlign: TextAlign.center,
         style:
-            Theme.of(
-              context,
-            ).textTheme.headlineSmall?.copyWith(fontWeight: titleWeight) ??
+            Theme.of(context).textTheme.headlineSmall
+                ?.copyWith(fontWeight: titleWeight) ??
             const TextStyle(fontWeight: titleWeight),
       ),
     ],

@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../book_workspace/application/book_presentation.dart';
 import '../book_workspace/presentation/book_workspace_screen.dart';
 import '../library/presentation/collection_screen.dart';
 import '../reading/application/reader_controller.dart';
@@ -52,8 +51,7 @@ class _ReaderRouteObserver extends NavigatorObserver {
   bool? _pageVisible;
   void _sync() {
     final page = _routes.whereType<PageRoute<dynamic>>().lastOrNull;
-    final visible =
-        page?.settings.name == 'reader' || page?.settings.name == 'split';
+    final visible = page?.settings.name == 'reader';
     if (visible == _pageVisible) return;
     _pageVisible = visible;
     unawaited(_showTop(visible, ++_revision));
@@ -128,31 +126,18 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           name: 'reader',
           child: BookWorkspaceScreen(
             id: s.pathParameters['id']!,
-            view: BookView.reading,
+            showAnnotations: s.uri.queryParameters['panel'] == 'annotations',
           ),
         ),
       ),
       GoRoute(
         path: '/notebook/:id',
-        pageBuilder: (c, s) => NoTransitionPage<void>(
-          key: const ValueKey('book-workspace'),
-          name: 'notebook',
-          child: BookWorkspaceScreen(
-            id: s.pathParameters['id']!,
-            view: BookView.notebook,
-          ),
-        ),
+        redirect: (_, state) =>
+            '/read/${state.pathParameters['id']}?panel=annotations',
       ),
       GoRoute(
         path: '/split/:id',
-        pageBuilder: (c, s) => NoTransitionPage<void>(
-          key: const ValueKey('book-workspace'),
-          name: 'split',
-          child: BookWorkspaceScreen(
-            id: s.pathParameters['id']!,
-            view: BookView.split,
-          ),
-        ),
+        redirect: (_, state) => '/read/${state.pathParameters['id']}',
       ),
       GoRoute(
         path: '/settings',

@@ -16,7 +16,6 @@ List<PopupMenuEntry<ReadingSelectionChoice>> readingSelectionMenuItems({
   required AppLocalizations l,
   required bool hasText,
   required bool bookmark,
-  required bool existing,
   required String color,
 }) => [
   if (!bookmark) ...[
@@ -45,10 +44,6 @@ List<PopupMenuEntry<ReadingSelectionChoice>> readingSelectionMenuItems({
       ],
     ),
   ],
-  BusyBooksPopupMenuItem(
-    value: const ReadingSelectionChoice(ReaderSelectionAction.addNote),
-    label: existing ? l.editNote : l.addNote,
-  ),
   BusyBooksPopupMenuItem(
     value: const ReadingSelectionChoice(ReaderSelectionAction.copy),
     label: l.copyShort,
@@ -105,7 +100,6 @@ Future<void> showReadingSelectionMenu(
         l: context.l10n,
         hasText: owner.target.text.trim().isNotEmpty,
         bookmark: annotation?.kind == 'bookmark',
-        existing: annotation != null,
         color: annotation?.color ?? reader.highlightColor,
       ),
     );

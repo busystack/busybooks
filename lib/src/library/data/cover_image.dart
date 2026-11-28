@@ -1,7 +1,9 @@
 import 'dart:convert';
 import 'dart:typed_data';
+
 import 'package:image/image.dart' as image;
 import 'package:xml/xml.dart';
+
 import 'image_header.dart';
 
 String? libraryCover(Uint8List bytes, String mime) {

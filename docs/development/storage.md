@@ -19,7 +19,7 @@ reading/annotation records. An annotation cannot replace a book or change its
 owning book. Membership/collection removal leaves books and annotations intact.
 
 Saved-library search reads these records through the same worker. Books searches
-stored title, author, series and known filename/location references. Notebook and
+stored title, author, series and known filename/location references. Annotations and
 Bookmarks search quotations, effective personal notes and source references,
 including records for unopened books and missing originals. All Saved Books does
 not depend on Recent, collection membership or the active workspace's loaded
@@ -43,7 +43,7 @@ parts and lightweight book metadata, while the full source remains in SQLite.
 The window session extends results through Show more results and retains a bounded
 display window, reporting when earlier results have been omitted from that window.
 
-Protected Notebook drafts overlay persisted note text before matching. This
+Protected annotation drafts overlay persisted note text before matching. This
 replaces saved-only matches as well as adding unsaved matches, without inserting
 or saving anything. Failed, unwritten creations appear once using their protected
 source identity; an ordinary edit draft cannot revive a deleted annotation.
@@ -121,7 +121,7 @@ Known paths are references, including foreign-platform paths. Accessibility is
 separate from verified identity. Locate checks the full SHA-256 and updates the
 preferred location globally without moving anything or creating a new identity.
 Failure to find a path does not establish whether a file was moved or deleted.
-The Notebook reads stored quotations, notes, locations and structural metadata.
+The annotation service reads stored quotations, notes, locations and structural metadata.
 Stored outline records retain optional stable IDs, ordered depths, exact
 destinations and publisher labels. Restore validates their types, uniqueness
 and bounds, including finite PDF destination rectangles. FB2 anchors carry
@@ -134,7 +134,7 @@ rejected. Bookmark deduplication is page-wide and independent of region notes.
 Comic locators admit only their versioned image fields; incompatible PDF/text
 fields and unknown keys are rejected before restore writes. Comic ordering
 ends within its own branch, so formerly accepted stray PDF fields cannot break
-Notebook lists or Markdown export.
+Annotations lists or Markdown export.
 
 Opening the current database also repairs the previously accepted, unused PDF
 `point` field on otherwise valid version-1 comic locators. The worker performs
@@ -150,7 +150,7 @@ byte-identical. A failed write rolls back the entire repair and reopening retrie
 it. Previous-version fixtures and regeneration requirements are documented in
 [reading-data provenance](../../test/fixtures/reading-data/PROVENANCE.md).
 
-Notebook ordering and Markdown references use these semantic locations. This metadata remains
+Annotation ordering and Markdown references use these semantic locations. This metadata remains
 reading data; regenerable page previews are not another persistence authority.
 
 Move Book operates on the displayed physical source path. Its durable
@@ -213,6 +213,16 @@ Incomplete transfers and native bridge-limit errors cannot acknowledge a flush.
 Locations omit passage text; selections and on-demand narration own quotations.
 New PDF segment anchors store `length` instead of duplicating text. Legacy
 text-bearing PDF anchors remain readable and restorable, including from backups.
+
+## Region anchors
+
+The `region` kind keeps the original normalized comic locator. PDF regions use
+versioned page coordinates and a page-box check. Fixed-layout EPUB records hold
+the spine identity and intrinsic page size. Illustration records hold a CFI,
+a structural occurrence path and normalized image coordinates. FB2 uses its
+existing body/section identity for raw and compressed originals. These records
+use the same annotation and backup schema. Markdown exports label the coordinate
+space for each region.
 
 ## Publication resource budgets
 

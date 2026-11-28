@@ -3,10 +3,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:archive/archive_io.dart';
-import 'package:busybooks/src/annotations/domain/annotation_filter.dart';
 import 'package:busybooks/src/library/data/library_store.dart';
 import 'package:busybooks/src/library/domain/book.dart';
-import 'package:busybooks/src/notebook/application/notebook_controller.dart';
+import 'package:busybooks/src/annotations/application/annotation_drafts.dart';
 import 'package:busybooks/src/workspace/workspace_controller.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -32,7 +31,7 @@ void main() {
         await Future.wait([deletion, save]);
         expect(f.container.read(workspaceControllerProvider).error, isNull);
         expect(
-          f.container.read(notebookControllerProvider).drafts[f.item.id]!.text,
+          f.container.read(annotationDraftsProvider).drafts[f.item.id]!.text,
           'Retained draft',
         );
         expect(
@@ -49,24 +48,21 @@ void main() {
     },
   );
 
-  test(
-    'Discard uses a stored baseline even with a stale widget and an inactive book',
-    () async {
-      final f = await _NoteFixture.open();
-      try {
-        await f.workspace.updateAnnotation(f.item.id, {
-          'note': 'New saved baseline',
-        }, bookId: f.id);
-        f.container.invalidate(workspaceControllerProvider);
-        await f.workspace.openPath(p.absolute('test/fixtures/reflowable.epub'));
-        f.notebook.edit(f.item, 'Pending edit from stale widget');
-        await f.notebook.discard(f.item.id, confirm: () async => true);
-        await f.verify('New saved baseline');
-      } finally {
-        await f.close();
-      }
-    },
-  );
+  test('Discard uses a stored baseline even with a stale widget and an inactive book', () async {
+    final f = await _NoteFixture.open();
+    try {
+      await f.workspace.updateAnnotation(f.item.id, {
+        'note': 'New saved baseline',
+      }, bookId: f.id);
+      f.container.invalidate(workspaceControllerProvider);
+      await f.workspace.openPath(p.absolute('test/fixtures/reflowable.epub'));
+      f.notebook.edit(f.item, 'Pending edit from stale widget');
+      await f.notebook.discard(f.item.id, confirm: () async => true);
+      await f.verify('New saved baseline');
+    } finally {
+      await f.close();
+    }
+  });
 
   for (final outcome in [
     'confirm',
@@ -100,14 +96,14 @@ void main() {
             await expectLater(action, throwsA(isA<FileSystemException>()));
             expect(
               f.container
-                  .read(notebookControllerProvider)
+                  .read(annotationDraftsProvider)
                   .drafts[f.item.id]!
                   .text,
               'Pending draft',
             );
             expect(
               f.container
-                  .read(notebookControllerProvider)
+                  .read(annotationDraftsProvider)
                   .drafts[f.item.id]!
                   .error,
               isNotNull,
@@ -120,14 +116,16 @@ void main() {
             if (outcome == 'later edit') {
               expect(
                 f.container
-                    .read(notebookControllerProvider)
+                    .read(annotationDraftsProvider)
                     .drafts[f.item.id]!
                     .text,
                 'Later valid edit',
               );
               expect(
-                (await f.store.call('annotations', f.id) as List)
-                    .single['note'],
+                (await f.store.call(
+                  'annotations',
+                  f.id,
+                ) as List).single['note'],
                 'Saved baseline',
               );
               await f.notebook.flush();
@@ -135,7 +133,7 @@ void main() {
             } else if (outcome == 'cancel') {
               expect(
                 f.container
-                    .read(notebookControllerProvider)
+                    .read(annotationDraftsProvider)
                     .drafts[f.item.id]!
                     .text,
                 'Pending draft',
@@ -178,7 +176,7 @@ void main() {
             await expectLater(deleting, throwsA(isA<FileSystemException>()));
             expect(
               f.container
-                  .read(notebookControllerProvider)
+                  .read(annotationDraftsProvider)
                   .drafts[f.item.id]!
                   .text,
               'Pending draft',
@@ -215,45 +213,42 @@ void main() {
       },
     );
   }
-  test(
-    'inactive-book draft updates its existing row without polluting the active list',
-    () async {
-      final f = await _NoteFixture.open();
-      try {
-        f.notebook.edit(f.item, 'Inactive book note');
-        f.container.invalidate(workspaceControllerProvider);
-        final other = (await f.workspace.openPath(
-          p.absolute('test/fixtures/reflowable.epub'),
-        )).books.single.id;
-        expect(other, isNot(f.id));
-        expect(
-          f.container.read(workspaceControllerProvider).annotations,
-          isEmpty,
-        );
-        await f.notebook.flush();
-        expect(
-          f.container.read(workspaceControllerProvider).annotations,
-          isEmpty,
-        );
-        await f.verify('Inactive book note');
-        await expectLater(
-          f.workspace.updateAnnotation(f.item.id, {
-            'note': 'Wrong parent',
-          }, bookId: other),
-          throwsA(
-            isA<StateError>().having(
-              (e) => e.message,
-              'message',
-              contains('Unknown annotation for this book'),
-            ),
+  test('inactive-book draft updates its existing row without polluting the active list', () async {
+    final f = await _NoteFixture.open();
+    try {
+      f.notebook.edit(f.item, 'Inactive book note');
+      f.container.invalidate(workspaceControllerProvider);
+      final other = (await f.workspace.openPath(
+        p.absolute('test/fixtures/reflowable.epub'),
+      )).books.single.id;
+      expect(other, isNot(f.id));
+      expect(
+        f.container.read(workspaceControllerProvider).annotations,
+        isEmpty,
+      );
+      await f.notebook.flush();
+      expect(
+        f.container.read(workspaceControllerProvider).annotations,
+        isEmpty,
+      );
+      await f.verify('Inactive book note');
+      await expectLater(
+        f.workspace.updateAnnotation(f.item.id, {
+          'note': 'Wrong parent',
+        }, bookId: other),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            contains('Unknown annotation for this book'),
           ),
-        );
-        await f.verify('Inactive book note');
-      } finally {
-        await f.close();
-      }
-    },
-  );
+        ),
+      );
+      await f.verify('Inactive book note');
+    } finally {
+      await f.close();
+    }
+  });
 
   test('discard coordinates an already in-flight note write', () async {
     final f = await _NoteFixture.open();
@@ -303,7 +298,7 @@ void main() {
           'created': 1,
         });
         await workspace.saveAnnotation(item);
-        final notebook = container.read(notebookControllerProvider.notifier);
+        final notebook = container.read(annotationDraftsProvider.notifier);
         notebook.edit(item, 'Failed draft');
         gate.fail = true;
         await expectLater(
@@ -322,86 +317,74 @@ void main() {
     },
   );
 
-  test(
-    'missing-original Notebook drafts survive refresh/filter/route state and retry without global reads',
-    () async {
-      final dir = await Directory.systemTemp.createTemp(
-        'busybooks-notebook-test-',
+  test('missing-original annotation drafts survive refresh/filter/route state and retry without global reads', () async {
+    final dir = await Directory.systemTemp.createTemp(
+      'busybooks-notebook-test-',
+    );
+    final original = await File('test/fixtures/reflowable.epub')
+        .copy(p.join(dir.path, 'book.epub'));
+    final store = await ReadingDataStore.open(p.join(dir.path, 'profile')),
+        gate = AnnotationStoreGate(store);
+    final container = ProviderContainer(
+      overrides: [readingDataStoreProvider.overrideWithValue(gate)],
+    );
+    try {
+      final workspace = container.read(workspaceControllerProvider.notifier);
+      final opened = await workspace.openPath(original.path),
+          id = opened.books.single.id;
+      final item = ReadingAnnotation({
+        'id': 'annotation-notebook-test',
+        'bookId': id,
+        'annotationKind': 'bookmark',
+        'anchor': {'cfi': 'epubcfi(/6/2!/4/2/1:0)'},
+        'text': '',
+        'note': 'Saved',
+        'color': 'yellow',
+        'created': 1,
+      });
+      await workspace.saveAnnotation(item);
+      await original.delete();
+      await workspace.loadBook(id, activate: true);
+      expect(
+        container.read(workspaceControllerProvider).bookById(id)!.available,
+        isFalse,
       );
-      final original = await File(
-        'test/fixtures/reflowable.epub',
-      ).copy(p.join(dir.path, 'book.epub'));
-      final store = await ReadingDataStore.open(p.join(dir.path, 'profile')),
-          gate = AnnotationStoreGate(store);
-      final container = ProviderContainer(
-        overrides: [readingDataStoreProvider.overrideWithValue(gate)],
+      final notebook = container.read(annotationDraftsProvider.notifier);
+      gate.fail = true;
+      notebook.edit(item, 'Unsaved\nmultiline draft');
+      await expectLater(
+        notebook.save(item.id),
+        throwsA(isA<FileSystemException>()),
       );
-      try {
-        final workspace = container.read(workspaceControllerProvider.notifier);
-        final opened = await workspace.openPath(original.path),
-            id = opened.books.single.id;
-        final item = ReadingAnnotation({
-          'id': 'annotation-notebook-test',
-          'bookId': id,
-          'annotationKind': 'bookmark',
-          'anchor': {'cfi': 'epubcfi(/6/2!/4/2/1:0)'},
-          'text': '',
-          'note': 'Saved',
-          'color': 'yellow',
-          'created': 1,
-        });
-        await workspace.saveAnnotation(item);
-        await original.delete();
-        await workspace.loadBook(id, activate: true);
-        expect(
-          container.read(workspaceControllerProvider).bookById(id)!.available,
-          isFalse,
-        );
-        final notebook = container.read(notebookControllerProvider.notifier);
-        gate.fail = true;
-        notebook.edit(item, 'Unsaved\nmultiline draft');
-        await expectLater(
-          notebook.save(item.id),
-          throwsA(isA<FileSystemException>()),
-        );
-        expect(
-          container.read(notebookControllerProvider).drafts[item.id]!.text,
-          'Unsaved\nmultiline draft',
-        );
-        expect(
-          container.read(notebookControllerProvider).drafts[item.id]!.error,
-          isNotNull,
-        );
-        notebook.view(
-          id,
-          filter: AnnotationTypeFilter.bookmarks,
-          withNotes: true,
-          scroll: 420,
-          selected: item.id,
-        );
-        await workspace.refresh();
-        await workspace.loadBook(id);
-        expect(
-          container.read(notebookControllerProvider).drafts[item.id]!.text,
-          'Unsaved\nmultiline draft',
-        );
-        expect(container.read(notebookControllerProvider).view(id).scroll, 420);
-        gate.fail = false;
-        gate.calls.clear();
-        await notebook.flush();
-        expect(gate.calls, ['updateAnnotation']);
-        expect(container.read(notebookControllerProvider).drafts, isEmpty);
-        expect(
-          (await store.call('annotations', id) as List).single['note'],
-          'Unsaved\nmultiline draft',
-        );
-      } finally {
-        container.dispose();
-        await store.close();
-        await dir.delete(recursive: true);
-      }
-    },
-  );
+      expect(
+        container.read(annotationDraftsProvider).drafts[item.id]!.text,
+        'Unsaved\nmultiline draft',
+      );
+      expect(
+        container.read(annotationDraftsProvider).drafts[item.id]!.error,
+        isNotNull,
+      );
+      await workspace.refresh();
+      await workspace.loadBook(id);
+      expect(
+        container.read(annotationDraftsProvider).drafts[item.id]!.text,
+        'Unsaved\nmultiline draft',
+      );
+      gate.fail = false;
+      gate.calls.clear();
+      await notebook.flush();
+      expect(gate.calls, ['updateAnnotation']);
+      expect(container.read(annotationDraftsProvider).drafts, isEmpty);
+      expect(
+        (await store.call('annotations', id) as List).single['note'],
+        'Unsaved\nmultiline draft',
+      );
+    } finally {
+      container.dispose();
+      await store.close();
+      await dir.delete(recursive: true);
+    }
+  });
   test('asynchronous save acknowledges only its own draft revision', () async {
     final dir = await Directory.systemTemp.createTemp(
       'busybooks-draft-revision-',
@@ -428,7 +411,7 @@ void main() {
         'created': 1,
       });
       await workspace.saveAnnotation(item);
-      final notebook = container.read(notebookControllerProvider.notifier);
+      final notebook = container.read(annotationDraftsProvider.notifier);
       notebook.edit(item, 'First');
       gate.entered = Completer();
       gate.proceed = Completer();
@@ -438,7 +421,7 @@ void main() {
       gate.proceed!.complete();
       await save;
       expect(
-        container.read(notebookControllerProvider).drafts[item.id]!.text,
+        container.read(annotationDraftsProvider).drafts[item.id]!.text,
         'Latest',
       );
       gate.entered = null;
@@ -475,8 +458,8 @@ class _NoteFixture {
   bool _verified = false;
   WorkspaceController get workspace =>
       container.read(workspaceControllerProvider.notifier);
-  NotebookController get notebook =>
-      container.read(notebookControllerProvider.notifier);
+  AnnotationDraftController get notebook =>
+      container.read(annotationDraftsProvider.notifier);
   static Future<_NoteFixture> open() async {
     final dir = await Directory.systemTemp.createTemp(
       'busybooks-note-lifecycle-',
@@ -487,9 +470,10 @@ class _NoteFixture {
       overrides: [readingDataStoreProvider.overrideWithValue(gate)],
     );
     final workspace = container.read(workspaceControllerProvider.notifier);
-    final id = (await workspace.openPath(
-      p.absolute('test/fixtures/text.pdf'),
-    )).books.single.id;
+    final id = (await workspace.openPath(p.absolute('test/fixtures/text.pdf')))
+        .books
+        .single
+        .id;
     final item = ReadingAnnotation({
       'id': 'annotation-lifecycle',
       'bookId': id,
@@ -539,17 +523,15 @@ class _NoteFixture {
       'preferences': {},
       'overwrite': true,
     });
-    final manifest =
-        jsonDecode(
-              utf8.decode(
-                ZipDecoder()
-                    .decodeBytes(await File(archive).readAsBytes())
-                    .files
-                    .single
-                    .content,
-              ),
-            )
-            as Map;
+    final manifest = jsonDecode(
+      utf8.decode(
+        ZipDecoder()
+            .decodeBytes(await File(archive).readAsBytes())
+            .files
+            .single
+            .content,
+      ),
+    ) as Map;
     expect(
       (manifest['records'] as List)
           .where((a) => a['kind'] == 'annotation')

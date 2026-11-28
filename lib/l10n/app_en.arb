@@ -43,6 +43,8 @@
   "grid": "Cover grid",
   "list": "Compact list",
   "sort": "Sort",
+  "filter": "Filter",
+  "noFilteredAnnotations": "No annotations match these filters",
   "general": "General",
   "theme": "Application appearance",
   "system": "System",
@@ -91,6 +93,9 @@
   "searching": "Searching",
   "note": "Note",
   "editNote": "Edit Note",
+  "deleteNote": "Delete Note",
+  "deleteAnnotation": "Delete Annotation",
+  "annotationLocationUnavailable": "Annotation location unavailable",
   "yellow": "Yellow",
   "green": "Green",
   "blue": "Blue",
@@ -168,7 +173,7 @@
   "removeReference": "Remove from Collection",
   "removeReferenceHelp": "Remove this membership? The book file and reading data are kept.",
   "locateBook": "Locate Book",
-  "locateBookHelp": "Book not found at its saved location. It may have been moved, deleted, or be on an unavailable drive. Locate the matching original to reconnect it. Saved Notebook data remains available.",
+  "locateBookHelp": "Book not found at its saved location. It may have been moved, deleted, or be on an unavailable drive. Locate the matching original to reconnect it. Saved annotations remain available.",
   "fileUnavailable": "File unavailable",
   "fileChanged": "Book contents changed",
   "fileChangedHelp": "Existing positions and annotations belong to different content and have been preserved. Locate the original or open the changed book with separate reading data.",
@@ -182,6 +187,7 @@
   "readingForward": "Reading History Forward",
   "returnToPassage": "Return to Previous Passage",
   "addNote": "Add Note",
+  "addRegion": "Add Region",
   "removeBookmark": "Remove Bookmark",
   "highlightColor": "Highlight Color",
   "regionColor": "Region Color",
@@ -214,17 +220,15 @@
   "renameCollection": "Rename Collection",
   "deleteCollection": "Delete Collection",
   "deleteCollectionHelp": "Delete this collection and its memberships? Books and reading data are kept.",
-  "notebook": "Notebook",
   "viewMode": "View",
   "highlights": "Highlights",
   "bookmarks": "Bookmarks",
-  "withNotes": "With Notes",
-  "searchNotebook": "Search in Notebook",
-  "missingBookNotebook": "The original book is unavailable. Your saved passages and notes remain editable. Locate the matching original to jump to a passage.",
+  "withNotes": "With notes only",
+  "searchAnnotations": "Search annotations",
+  "originalBookUnavailable": "The original book is unavailable. Your saved passages and notes remain editable. Locate the matching original to jump to a passage.",
   "section": "Section",
   "savedLocation": "Saved passage location",
   "savedPassage": "Quotation from the book",
-  "privateNote": "Private Note",
   "unsavedNote": "Unsaved note",
   "noteInputLimit": "This change was not accepted. Notes support up to 1,000,000 text units and cannot contain a null character. Your previous text is unchanged.",
   "noteDeliveryRejected": "Your text is still in this editor. Retry Save, or Close to transfer it to the shared draft. If transfer fails, the editor stays open.",
@@ -310,19 +314,18 @@
   "fontSampleItalic": "An italic voice.",
   "noInstalledFonts": "No installed families are available in this environment.",
   "rememberedFont": "Saved font",
-  "regionNote": "Region note",
-  "regionNotes": "Region notes",
+  "region": "Region",
+  "regions": "Regions",
   "comicDefaults": "Comic Reading Defaults",
   "readingDirection": "Reading direction",
   "directionAuto": "From book",
   "directionLtr": "Left to right",
   "directionRtl": "Right to left",
-  "regionInstructions": "Select a rectangle on one page. Arrow keys move it; Shift+Arrow resizes; Enter confirms; Escape cancels.",
+  "regionInstructions": "Select a rectangle on one page or illustration. Arrow keys move it, Shift+Arrow resizes, Enter confirms, and Escape cancels.",
   "protectedBookHelp": "Protected books and encrypted archives cannot be opened. Reading data is preserved.",
   "bookResourceLimitHelp": "This book exceeds a reading resource limit. Details below identify the affected file or resource.",
   "damagedBookHelp": "The book is damaged or has invalid content. Locate a complete, readable copy of the same original to keep its reading data.",
   "home": "Home",
-  "marks": "Marks",
   "bookText": "Book Text",
   "chapters": "Chapters",
   "searchCategory": "Search category",
@@ -331,13 +334,10 @@
   "enterSearch": "Enter text to search.",
   "noResults": "No results",
   "allTypes": "All types",
-  "bookOrder": "Book Order",
+  "bookOrder": "Book order",
   "type": "Type",
-  "noNotebookResults": "No items match these filters.",
   "clearFilters": "Clear Filters",
   "saved": "Saved",
-  "showFullNote": "Show Full Note",
-  "showLess": "Show Less",
   "bookActions": "Book Actions",
   "aboutBusyBooks": "About BusyBooks",
   "data": "Data",
@@ -345,14 +345,6 @@
   "motionReduced": "Reduced",
   "motionEnabled": "Animations enabled",
   "moreReadingSettings": "More Reading Settings…",
-  "bareBookmarks": "{count, plural, one{1 bookmark without notes} other{{count} bookmarks without notes}}",
-  "@bareBookmarks": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
   "search": "Search",
   "actions": "Actions",
   "sortBy": "Sort by",
@@ -387,44 +379,6 @@
   },
   "searchMoreAvailable": "More results are available.",
   "searchEarlierResults": "Earlier results are outside this window. Search again to return to the beginning.",
-  "split": "Split",
-  "resizeSplitPanes": "Resize Reading and Notebook panes",
-  "splitPaneRatio": "Reading {reading}%, Notebook {notebook}%",
-  "resizeSplitPanesHelp": "Use Left and Right arrow keys to resize panes.",
-  "@splitPaneRatio": {
-    "placeholders": {
-      "reading": {
-        "type": "int"
-      },
-      "notebook": {
-        "type": "int"
-      }
-    }
-  },
-  "splitMinimumWidth": "Needs {width} px of content width.",
-  "splitCollapsed": "Split temporarily shows {pane} while space is limited.",
-  "showSplitPane": "Show {pane}",
-  "@splitMinimumWidth": {
-    "placeholders": {
-      "width": {
-        "type": "int"
-      }
-    }
-  },
-  "@splitCollapsed": {
-    "placeholders": {
-      "pane": {
-        "type": "String"
-      }
-    }
-  },
-  "@showSplitPane": {
-    "placeholders": {
-      "pane": {
-        "type": "String"
-      }
-    }
-  },
   "menuUnavailable": "The menu could not be opened. Please try again.",
   "shortcutAssign": "Assign",
   "shortcutConflicts": "This shortcut overlaps these actions:",

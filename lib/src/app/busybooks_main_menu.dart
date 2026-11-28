@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../book_workspace/application/book_presentation.dart';
 import 'app_router.dart';
 import 'busybooks_design.dart';
 import 'busybooks_about_dialog.dart';
@@ -12,13 +11,8 @@ import 'localization.dart';
 import 'window_control_service.dart';
 
 class BusyBooksMainMenuButton extends ConsumerWidget {
-  const BusyBooksMainMenuButton({
-    super.key,
-    this.bookViewSelectorVisible = false,
-  });
+  const BusyBooksMainMenuButton({super.key});
 
-  /// The owning header supplies its actual layout decision.
-  final bool bookViewSelectorVisible;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final registry =
@@ -40,15 +34,9 @@ class BusyBooksMainMenuButton extends ConsumerWidget {
         path;
     PopupMenuEntry<String> item(String id, IconData icon, {bool? selected}) {
       final command = registry[id]!;
-      final reason = id == BusyBooksCommandIds.viewSplit && !command.canExecute
-          ? command.disabledReason?.call(context)
-          : null;
       return BusyBooksPopupMenuItem(
         value: id,
-        label: [
-          command.label(context),
-          if (reason != null && reason.isNotEmpty) reason,
-        ].join(' · '),
+        label: command.label(context),
         icon: icon,
         shortcut: registry[id]!.shortcut?.label,
         gtkAccelerator: registry[id]!.shortcut?.gtkAccelerator,
@@ -73,27 +61,6 @@ class BusyBooksMainMenuButton extends ConsumerWidget {
         item(BusyBooksCommandIds.openCollection, BusyBooksGlyphs.folderOpen),
         item(BusyBooksCommandIds.createCollection, BusyBooksGlyphs.add),
         const PopupMenuDivider(),
-        if (!bookViewSelectorVisible && bookViewForRoute(path) != null)
-          BusyBooksSubmenuItem(
-            label: l.viewMode,
-            items: [
-              item(
-                BusyBooksCommandIds.viewReading,
-                BusyBooksGlyphs.previewView,
-                selected: bookViewForRoute(path) == BookView.reading,
-              ),
-              item(
-                BusyBooksCommandIds.viewNotebook,
-                BusyBooksGlyphs.notebookView,
-                selected: bookViewForRoute(path) == BookView.notebook,
-              ),
-              item(
-                BusyBooksCommandIds.viewSplit,
-                BusyBooksGlyphs.splitView,
-                selected: bookViewForRoute(path) == BookView.split,
-              ),
-            ],
-          ),
         item(
           BusyBooksCommandIds.fullScreen,
           BusyBooksGlyphs.fullScreen,

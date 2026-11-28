@@ -97,7 +97,7 @@
     checks.push('application-annotation-overlays-retain-source-boxes')
     const {saved}=await select(0,first,0,first+5)
     const hiddenSettled=settled()
-    const editor=document.createElement('input');editor.value='Notebook keeps focus';document.body.append(editor)
+    const editor=document.createElement('input');editor.value='Annotation editor keeps focus';document.body.append(editor)
     await dispatch('layoutVisibility',{visible:false,revision:++revision,request:++request})
     editor.focus();document.getSelection().removeAllRanges();content.style.width='420px'
     await wait(200)

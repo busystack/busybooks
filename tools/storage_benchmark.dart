@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+
 import 'package:path/path.dart' as p;
 import 'package:busybooks/src/library/data/library_store.dart';
 
@@ -7,8 +8,7 @@ Future<void> main() async {
   final profile = await Directory.systemTemp.createTemp('busybooks-benchmark-');
   ReadingDataStore? store;
   final metrics = <String, Object>{
-    'scope':
-        'AOT original-file inspection and reading-data component; excludes native rendering and Flutter frame presentation',
+    'scope': 'AOT original-file inspection and reading-data component; excludes native rendering and Flutter frame presentation',
   };
   try {
     final timer = Stopwatch()..start();
@@ -39,15 +39,12 @@ Future<void> main() async {
     timer.reset();
     final snapshot = await store.call('snapshot') as Map;
     metrics['snapshotMs'] = timer.elapsedMicroseconds / 1000;
-    final book =
-        await store.call(
-              'book',
-              (snapshot['recent'] as List).firstWhere(
-                (r) =>
-                    r['resourceKind'] == 'book' && r['path'].endsWith('.pdf'),
-              )['resourceId'],
-            )
-            as Map;
+    final book = await store.call(
+      'book',
+      (snapshot['recent'] as List).firstWhere(
+        (r) => r['resourceKind'] == 'book' && r['path'].endsWith('.pdf'),
+      )['resourceId'],
+    ) as Map;
     final writes = <double>[];
     for (var i = 0; i < 30; i++) {
       book['anchor'] = {

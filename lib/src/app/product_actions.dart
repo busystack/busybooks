@@ -10,8 +10,8 @@ import 'package:url_launcher/url_launcher.dart';
 import '../book_workspace/application/book_presentation.dart';
 import '../library/domain/book.dart';
 import '../library/domain/book_format.dart';
-import '../notebook/application/notebook_controller.dart';
-import '../notebook/presentation/book_view_selector.dart';
+import '../annotations/application/annotation_drafts.dart';
+import '../book_workspace/presentation/book_navigation.dart';
 import '../reading/application/narration_controller.dart';
 import '../reading/application/reader_controller.dart';
 import '../workspace/workspace_controller.dart';
@@ -204,8 +204,7 @@ Future<bool> _readerLocation(
   required _ProductRouteOrigin owner,
 }) async {
   if (!owner.current) return false;
-  final view = bookViewForRoute(target);
-  if (view?.hasReader != true || bookIdForRoute(target) != id) {
+  if (bookIdForRoute(target) != id) {
     throw StateError('The prepared book does not match its opening target');
   }
   final router = container.read(appRouterProvider);
@@ -215,7 +214,6 @@ Future<bool> _readerLocation(
   }
   if (!owner.allowTarget(target)) return false;
   _announceFileOpening(owner, target);
-  container.read(bookPresentationProvider.notifier).enterBook(id, view!);
   router.go(target);
   return owner.current;
 }
@@ -227,7 +225,6 @@ Future<void> openPaths(
   String? expectedId,
   String? expectedKind,
   bool acceptChanged = false,
-  BookView? view,
   bool Function()? canActivate,
   Future<bool> Function()? validateActivation,
 }) async {
@@ -236,13 +233,7 @@ Future<void> openPaths(
   final owner = _ProductRouteOrigin(
     container.read(appRouterProvider).routeInformationProvider,
   );
-  final preferredView =
-      view ??
-      (bookViewForRoute(owner.origin.path) == BookView.split
-          ? BookView.split
-          : BookView.reading);
-  final guarded =
-      view != null || canActivate != null || validateActivation != null;
+  final guarded = canActivate != null || validateActivation != null;
   final operationContext = guarded
       ? context
       : rootNavigatorKey.currentState?.overlay?.context ?? context;
@@ -280,7 +271,7 @@ Future<void> openPaths(
                 acceptChanged: acceptChanged,
               );
           if (!await valid()) return;
-          await container.read(notebookControllerProvider.notifier).flush();
+          await container.read(annotationDraftsProvider.notifier).flush();
           if (!await valid()) return;
           await container.read(readerControllerProvider.notifier).close();
           if (!await valid()) return;
@@ -293,11 +284,7 @@ Future<void> openPaths(
             opened = await _readerLocation(
               container,
               id,
-              target: readingTargetRoute(
-                owner.origin.path,
-                id,
-                view: preferredView,
-              ),
+              target: readingRoute(id),
               owner: owner,
             );
           } else if (owner.allowTarget('/workspace')) {
@@ -313,7 +300,6 @@ Future<void> openPaths(
             operationContext,
             ref,
             error,
-            view: preferredView,
             canActivate: canActivate,
             validateActivation: validateActivation,
           );
@@ -384,7 +370,7 @@ Future<void> openCollectionId(
     await container.read(workspaceControllerProvider.notifier).navigate(
       () async {
         if (!await valid()) return;
-        await container.read(notebookControllerProvider.notifier).flush();
+        await container.read(annotationDraftsProvider.notifier).flush();
         if (!await valid()) return;
         await container.read(readerControllerProvider.notifier).close();
         if (!await valid()) return;
@@ -418,9 +404,6 @@ Future<void> openRecent(
       (validateActivation == null || await validateActivation()) &&
       current();
   Book? book;
-  final target = resource.isBook
-      ? readingTargetRoute(owner.origin.path, resource.resourceId)
-      : null;
   try {
     if (!await valid() || !context.mounted) return;
     if (!resource.isBook) {
@@ -448,7 +431,6 @@ Future<void> openRecent(
       context,
       ref,
       book,
-      view: bookViewForRoute(target!),
       canActivate: canActivate,
       validateActivation: validateActivation,
     );
@@ -468,7 +450,7 @@ Future<void> createCollection(BuildContext context, WidgetRef ref) async {
       () async {
         final controller = container.read(workspaceControllerProvider.notifier);
         final workspace = await controller.prepareCollection(name.trim());
-        await container.read(notebookControllerProvider.notifier).flush();
+        await container.read(annotationDraftsProvider.notifier).flush();
         await container.read(readerControllerProvider.notifier).close();
         await controller.activateWorkspace(workspace);
         container.read(appRouterProvider).go('/workspace');
@@ -542,14 +524,13 @@ Future<void> openBook(
   Book book, {
   bool Function()? canActivate,
   Future<bool> Function()? validateActivation,
-  BookView? view,
 }) async {
   final container = ProviderScope.containerOf(context, listen: false);
   final navigation = container.read(workspaceControllerProvider.notifier);
   final owner = _ProductRouteOrigin(
     container.read(appRouterProvider).routeInformationProvider,
   );
-  final target = readingTargetRoute(owner.origin.path, book.id, view: view);
+  final target = readingRoute(book.id);
   bool current() =>
       context.mounted && owner.current && (canActivate?.call() ?? true);
   Future<bool> valid() async =>
@@ -569,7 +550,6 @@ Future<void> openBook(
           bookId: RegExp(r'^[a-f0-9]{64}$').hasMatch(book.id) ? book.id : null,
         ),
         entry: book,
-        view: bookViewForRoute(target),
         canActivate: canActivate,
         validateActivation: validateActivation,
       );
@@ -581,7 +561,7 @@ Future<void> openBook(
         final controller = container.read(workspaceControllerProvider.notifier);
         final prepared = await controller.prepareBook(book);
         if (!await valid()) return;
-        await container.read(notebookControllerProvider.notifier).flush();
+        await container.read(annotationDraftsProvider.notifier).flush();
         if (!await valid()) return;
         await container.read(readerControllerProvider.notifier).close();
         if (!await valid()) return;
@@ -601,7 +581,6 @@ Future<void> openBook(
           ref,
           error,
           entry: book,
-          view: bookViewForRoute(target),
           canActivate: canActivate,
           validateActivation: validateActivation,
         );
@@ -643,9 +622,7 @@ Future<void> locateBook(
       await container
           .read(workspaceControllerProvider.notifier)
           .relocate(id, file.path, entry: entry);
-      if (await valid() &&
-          bookViewForRoute(owner.origin.path)?.hasReader == true &&
-          bookIdForRoute(owner.origin.path) == id) {
+      if (await valid() && bookIdForRoute(owner.origin.path) == id) {
         await container.read(readerControllerProvider.notifier).close();
         if (await valid()) {
           await container.read(readerControllerProvider.notifier).open(id);
@@ -758,7 +735,7 @@ Future<void> _performMove(
   try {
     await container.read(workspaceControllerProvider.notifier).navigate(
       () async {
-        await container.read(notebookControllerProvider.notifier).flush();
+        await container.read(annotationDraftsProvider.notifier).flush();
         if (ownsReader()) {
           await reader.close();
           if (owner.current && reader.stateBookId == null) {
@@ -783,7 +760,6 @@ Future<void> _performMove(
               reader.sessionId == releasedSession &&
               reader.stateBookId == null &&
               owner.current &&
-              bookViewForRoute(owner.origin.path)?.hasReader == true &&
               bookIdForRoute(owner.origin.path) == book.id) {
             await reader.open(book.id);
           }
@@ -800,7 +776,6 @@ Future<void> unavailableFile(
   WidgetRef ref,
   WorkspaceException error, {
   Book? entry,
-  BookView? view,
   bool Function()? canActivate,
   Future<bool> Function()? validateActivation,
 }) async {
@@ -808,11 +783,6 @@ Future<void> unavailableFile(
   final owner = _ProductRouteOrigin(
     container.read(appRouterProvider).routeInformationProvider,
   );
-  final preferredView =
-      view ??
-      (bookViewForRoute(owner.origin.path) == BookView.split
-          ? BookView.split
-          : BookView.reading);
   bool current() =>
       context.mounted && owner.current && (canActivate?.call() ?? true);
   Future<bool> valid() async =>
@@ -839,8 +809,8 @@ Future<void> unavailableFile(
             ),
           if (error.bookId != null)
             BusyBooksDialogButton(
-              label: c.l10n.notebook,
-              onPressed: () => Navigator.pop(c, 'notebook'),
+              label: c.l10n.annotations,
+              onPressed: () => Navigator.pop(c, 'annotations'),
             ),
           if (error.code == 'changed')
             BusyBooksDialogButton(
@@ -880,14 +850,11 @@ Future<void> unavailableFile(
         validateActivation: validateActivation,
       );
     }
-    if (choice == 'notebook' && error.bookId != null && context.mounted) {
-      await openNotebook(
+    if (choice == 'annotations' && error.bookId != null && context.mounted) {
+      await showAnnotations(
         context,
         ref,
         error.bookId!,
-        view: preferredView == BookView.split
-            ? BookView.split
-            : BookView.notebook,
         canActivate: canActivate,
         validateActivation: validateActivation,
       );
@@ -898,7 +865,6 @@ Future<void> unavailableFile(
         ref,
         paths: [error.path],
         acceptChanged: true,
-        view: preferredView,
         canActivate: canActivate,
         validateActivation: validateActivation,
       );
@@ -961,7 +927,7 @@ Future<void> closeWorkspace(BuildContext context, WidgetRef ref) async {
   final navigation = ref.read(workspaceControllerProvider.notifier);
   try {
     await navigation.navigate(() async {
-      await container.read(notebookControllerProvider.notifier).flush();
+      await container.read(annotationDraftsProvider.notifier).flush();
       await container.read(readerControllerProvider.notifier).close();
       await container
           .read(workspaceControllerProvider.notifier)
@@ -1000,7 +966,7 @@ Future<void> exportBook(
   if (path == null) return;
   try {
     await container.read(readerControllerProvider.notifier).flush();
-    await container.read(notebookControllerProvider.notifier).flush();
+    await container.read(annotationDraftsProvider.notifier).flush();
     await store.call(original ? 'exportOriginal' : 'exportMarkdown', {
       'id': book.id,
       'source': book.path,
@@ -1049,7 +1015,7 @@ Future<void> backupReadingData(
       await container.read(workspaceControllerProvider.notifier).navigate(
         () async {
           await container.read(appSettingsControllerProvider.notifier).flush();
-          await container.read(notebookControllerProvider.notifier).flush();
+          await container.read(annotationDraftsProvider.notifier).flush();
           await container.read(readerControllerProvider.notifier).close();
           await container
               .read(workspaceControllerProvider.notifier)
@@ -1099,7 +1065,7 @@ Future<void> backupReadingData(
       // The renderer acknowledgement can deliver a final note draft or setting.
       // Snapshot those primary-application edits after the native flush.
       await container.read(readerControllerProvider.notifier).flush();
-      await container.read(notebookControllerProvider.notifier).flush();
+      await container.read(annotationDraftsProvider.notifier).flush();
       await container.read(appSettingsControllerProvider.notifier).flush();
       await container.read(readingDataStoreProvider).call('backup', {
         'path': file.path,

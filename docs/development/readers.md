@@ -17,7 +17,7 @@ experimental PDF adapter. Worker code, CMaps, standard fonts, image/color WASM,
 fallback scripts, ICC resources and their licenses are local assets. The adapter
 uses actual PDF pages, text layers, page labels, outline, destinations and
 PDF-coordinate highlight rectangles. Canvas rendering is for PDF pages only.
-A retained hidden Split pane pauses application-scheduled PDF layout: BusyBooks
+A temporarily hidden reader pauses application-scheduled PDF layout: BusyBooks
 quiesces existing navigation and appearance work while the native view still
 produces frames, then hides it. Resize requests coalesce until native visibility
 and the acknowledged pane bounds return. Hidden flush/export preserves the last
@@ -141,6 +141,10 @@ Flutter owns routing, controls, dialogs and state. Native surfaces report bounds
 selection, metadata, content locations, search results and acknowledgements over
 BusyBooks-owned channels. A modal/route observer hides the child surface while
 Flutter popups/dialogs are presented. Focus returns through explicit commands.
+The Linux WebKit view leaves caret browsing disabled. With caret browsing
+enabled, focusing a comic page can draw a blinking insertion caret the full
+height of the image. Keyboard selection uses DOM ranges in the reader, and
+reader focus and editable application controls retain their normal behavior.
 Both hosts forward launch requests to the existing instance of the same profile.
 Linux uses GApplication command-line delivery; Windows uses a profile-specific
 mutex/window property and bounded WM_COPYDATA delivery.
@@ -346,44 +350,23 @@ through Foliate's section/anchor API and sanitized before presentation; local
 images use the existing publication loader, without adding a blob/network fetch
 permission. PDF fits use each page's intrinsic geometry/rotation.
 
-Reading, Notebook and Split share one book workspace, one reader session and one
-Notebook editing state. Split allocates the reader on the left and Notebook on
-the right using application-owned layout, with a constrained adjustable divider.
-Standalone Notebook suspends its reader; Split retains an operational reader,
-including when the approved narrow layout temporarily shows only one pane.
-Native WebKitGTK/WebView2 bounds follow the actual visible reader pane after
-sidebar allocation and display scaling. Visibility/focus intent is separate from
-geometry, and native reveal requires a current book/session bounds acknowledgement.
-Hidden reader panes cannot receive input or accessibility focus.
+The reading workspace retains one native book session. The Annotations sidebar
+uses saved document anchors. Activation and subsequent geometry updates identify
+the same annotation and renderer session. The native popup editor uses a
+separate application-owned channel. Publication frames receive anchor metadata
+and a note-presence flag.
 
-Publication focus notifications contain only a bounded session and trusted input
-source, never a command or navigation destination. The controller confirms actual
-native focus and its focus revision before accepting them, so delayed input cannot
-take editing ownership from Notebook. Resizing updates selection geometry around
-the same original source anchor without requesting another selection popover.
-This uses supported engine APIs, application events and native-host composition;
-no renderer method, prototype or dependency implementation is replaced.
+| Publication profile | Region coordinate space |
+| --- | --- |
+| PDF | Page index and native PDF coordinates, with the page box for validation |
+| CBZ and CBR | Stable comic page identity and the existing oriented-image fractions |
+| Fixed-layout EPUB | Spine item and the intrinsic page viewport |
+| Reflowable EPUB | Spine identity, structural CFI, illustration occurrence path and image fractions |
+| FB2, FBZ and FB2.ZIP | Typed body/section locator, illustration occurrence path and image fractions |
 
-PDF geometry relayout retains the active selection in application-owned logical
-memory before rebuilding its text-layer DOM. Original UTF-16 endpoints, page
-references, represented pages and direction are bound to the publication and
-renderer session plus the current selection intent. Only those represented pages
-are rendered and temporarily pinned for restoration; original text and endpoint
-topology must still agree. A changed book/session, navigation, deliberate clear or
-replacement, or failed layout abandons obsolete work. Restoration uses public DOM
-selection APIs, updates only its presentation rectangle, and neither focuses the
-reader nor reopens a selection popover. It preserves a multi-page range and its
-direction where supported, without adding text from previously unloaded gaps.
-Reading/Split transitions, divider/sidebar allocation and collapsed-pane recovery
-use the same geometry path. Stored PDF-unit annotation segments, highlights and
-navigation locations remain unchanged. Appearance changes deliberately retain
-their existing selection policy rather than impersonating geometry-only work.
-
-`test/fixtures/mixed-pages.pdf` adds eight deterministic pages with different
-sizes, orientations and intrinsic rotation (4,593 bytes). Use it alongside
-text.pdf and image-only.pdf for fit/zoom/rotation checks. Executable pure geometry
-checks do not establish native text/canvas alignment. Native checks are described
-in [development tools](../../tools/README.md).
+Illustration regions store a structural element location and a normalized
+rectangle. An EPUB spatial offset describes a point, and BusyBooks represents
+the rectangle separately from the CFI. [EPUB CFI spatial offsets](https://idpf.org/epub/linking/cfi/#sec-spatial-offset)
 
 ## Selection search and online lookup
 

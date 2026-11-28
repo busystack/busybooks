@@ -57,9 +57,9 @@ class BookContextMenu extends ConsumerWidget {
             item(BusyBooksCommandIds.readAloud, icon: BusyBooksGlyphs.play),
           if (registry[BusyBooksCommandIds.dictionary]?.visible() == true)
             item(BusyBooksCommandIds.dictionary),
-          if (registry[BusyBooksCommandIds.addNote]?.visible() == true)
+          if (registry[BusyBooksCommandIds.addRegion]?.visible() == true)
             item(
-              BusyBooksCommandIds.addNote,
+              BusyBooksCommandIds.addRegion,
               icon: BusyBooksGlyphs.annotations,
             ),
           const PopupMenuDivider(),

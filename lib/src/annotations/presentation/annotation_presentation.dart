@@ -30,7 +30,7 @@ String annotationReference(
   Book? book,
 }) {
   final page = a.anchor['page'];
-  if (page is int && book?.pageBased == true) {
+  if (page is int && book?.format == 'pdf') {
     return describePublicationPage(
       context.l10n,
       PublicationPageReference.pdf(
@@ -54,7 +54,7 @@ String annotationReference(
 
 String annotationTypeLabel(BuildContext context, String kind) => switch (kind) {
   'highlight' => context.l10n.highlight,
-  'region' => context.l10n.regionNote,
+  'region' => context.l10n.region,
   _ => context.l10n.bookmark,
 };
 
@@ -64,7 +64,7 @@ String annotationFilterLabel(
 ) => switch (filter) {
   AnnotationTypeFilter.highlights => context.l10n.highlights,
   AnnotationTypeFilter.bookmarks => context.l10n.bookmarks,
-  AnnotationTypeFilter.regions => context.l10n.regionNotes,
+  AnnotationTypeFilter.regions => context.l10n.regions,
   AnnotationTypeFilter.all => context.l10n.allTypes,
 };
 

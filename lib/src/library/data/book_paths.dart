@@ -1,5 +1,7 @@
 import 'dart:io';
+
 import 'package:path/path.dart' as p;
+
 import 'file_identity.dart';
 
 bool isWindowsAbsoluteReference(String value) =>

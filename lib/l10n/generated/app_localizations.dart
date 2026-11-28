@@ -357,6 +357,18 @@ abstract class AppLocalizations {
   /// **'Sort'**
   String get sort;
 
+  /// No description provided for @filter.
+  ///
+  /// In en, this message translates to:
+  /// **'Filter'**
+  String get filter;
+
+  /// No description provided for @noFilteredAnnotations.
+  ///
+  /// In en, this message translates to:
+  /// **'No annotations match these filters'**
+  String get noFilteredAnnotations;
+
   /// No description provided for @general.
   ///
   /// In en, this message translates to:
@@ -644,6 +656,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Edit Note'**
   String get editNote;
+
+  /// No description provided for @deleteNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete Note'**
+  String get deleteNote;
+
+  /// No description provided for @deleteAnnotation.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete Annotation'**
+  String get deleteAnnotation;
+
+  /// No description provided for @annotationLocationUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Annotation location unavailable'**
+  String get annotationLocationUnavailable;
 
   /// No description provided for @yellow.
   ///
@@ -1110,7 +1140,7 @@ abstract class AppLocalizations {
   /// No description provided for @locateBookHelp.
   ///
   /// In en, this message translates to:
-  /// **'Book not found at its saved location. It may have been moved, deleted, or be on an unavailable drive. Locate the matching original to reconnect it. Saved Notebook data remains available.'**
+  /// **'Book not found at its saved location. It may have been moved, deleted, or be on an unavailable drive. Locate the matching original to reconnect it. Saved annotations remain available.'**
   String get locateBookHelp;
 
   /// No description provided for @fileUnavailable.
@@ -1190,6 +1220,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Add Note'**
   String get addNote;
+
+  /// No description provided for @addRegion.
+  ///
+  /// In en, this message translates to:
+  /// **'Add Region'**
+  String get addRegion;
 
   /// No description provided for @removeBookmark.
   ///
@@ -1383,12 +1419,6 @@ abstract class AppLocalizations {
   /// **'Delete this collection and its memberships? Books and reading data are kept.'**
   String get deleteCollectionHelp;
 
-  /// No description provided for @notebook.
-  ///
-  /// In en, this message translates to:
-  /// **'Notebook'**
-  String get notebook;
-
   /// No description provided for @viewMode.
   ///
   /// In en, this message translates to:
@@ -1410,20 +1440,20 @@ abstract class AppLocalizations {
   /// No description provided for @withNotes.
   ///
   /// In en, this message translates to:
-  /// **'With Notes'**
+  /// **'With notes only'**
   String get withNotes;
 
-  /// No description provided for @searchNotebook.
+  /// No description provided for @searchAnnotations.
   ///
   /// In en, this message translates to:
-  /// **'Search in Notebook'**
-  String get searchNotebook;
+  /// **'Search annotations'**
+  String get searchAnnotations;
 
-  /// No description provided for @missingBookNotebook.
+  /// No description provided for @originalBookUnavailable.
   ///
   /// In en, this message translates to:
   /// **'The original book is unavailable. Your saved passages and notes remain editable. Locate the matching original to jump to a passage.'**
-  String get missingBookNotebook;
+  String get originalBookUnavailable;
 
   /// No description provided for @section.
   ///
@@ -1442,12 +1472,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Quotation from the book'**
   String get savedPassage;
-
-  /// No description provided for @privateNote.
-  ///
-  /// In en, this message translates to:
-  /// **'Private Note'**
-  String get privateNote;
 
   /// No description provided for @unsavedNote.
   ///
@@ -1917,17 +1941,17 @@ abstract class AppLocalizations {
   /// **'Saved font'**
   String get rememberedFont;
 
-  /// No description provided for @regionNote.
+  /// No description provided for @region.
   ///
   /// In en, this message translates to:
-  /// **'Region note'**
-  String get regionNote;
+  /// **'Region'**
+  String get region;
 
-  /// No description provided for @regionNotes.
+  /// No description provided for @regions.
   ///
   /// In en, this message translates to:
-  /// **'Region notes'**
-  String get regionNotes;
+  /// **'Regions'**
+  String get regions;
 
   /// No description provided for @comicDefaults.
   ///
@@ -1962,7 +1986,7 @@ abstract class AppLocalizations {
   /// No description provided for @regionInstructions.
   ///
   /// In en, this message translates to:
-  /// **'Select a rectangle on one page. Arrow keys move it; Shift+Arrow resizes; Enter confirms; Escape cancels.'**
+  /// **'Select a rectangle on one page or illustration. Arrow keys move it, Shift+Arrow resizes, Enter confirms, and Escape cancels.'**
   String get regionInstructions;
 
   /// No description provided for @protectedBookHelp.
@@ -1988,12 +2012,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Home'**
   String get home;
-
-  /// No description provided for @marks.
-  ///
-  /// In en, this message translates to:
-  /// **'Marks'**
-  String get marks;
 
   /// No description provided for @bookText.
   ///
@@ -2046,7 +2064,7 @@ abstract class AppLocalizations {
   /// No description provided for @bookOrder.
   ///
   /// In en, this message translates to:
-  /// **'Book Order'**
+  /// **'Book order'**
   String get bookOrder;
 
   /// No description provided for @type.
@@ -2054,12 +2072,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Type'**
   String get type;
-
-  /// No description provided for @noNotebookResults.
-  ///
-  /// In en, this message translates to:
-  /// **'No items match these filters.'**
-  String get noNotebookResults;
 
   /// No description provided for @clearFilters.
   ///
@@ -2072,18 +2084,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Saved'**
   String get saved;
-
-  /// No description provided for @showFullNote.
-  ///
-  /// In en, this message translates to:
-  /// **'Show Full Note'**
-  String get showFullNote;
-
-  /// No description provided for @showLess.
-  ///
-  /// In en, this message translates to:
-  /// **'Show Less'**
-  String get showLess;
 
   /// No description provided for @bookActions.
   ///
@@ -2126,12 +2126,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'More Reading Settings…'**
   String get moreReadingSettings;
-
-  /// No description provided for @bareBookmarks.
-  ///
-  /// In en, this message translates to:
-  /// **'{count, plural, one{1 bookmark without notes} other{{count} bookmarks without notes}}'**
-  String bareBookmarks(int count);
 
   /// No description provided for @search.
   ///
@@ -2294,48 +2288,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Earlier results are outside this window. Search again to return to the beginning.'**
   String get searchEarlierResults;
-
-  /// No description provided for @split.
-  ///
-  /// In en, this message translates to:
-  /// **'Split'**
-  String get split;
-
-  /// No description provided for @resizeSplitPanes.
-  ///
-  /// In en, this message translates to:
-  /// **'Resize Reading and Notebook panes'**
-  String get resizeSplitPanes;
-
-  /// No description provided for @splitPaneRatio.
-  ///
-  /// In en, this message translates to:
-  /// **'Reading {reading}%, Notebook {notebook}%'**
-  String splitPaneRatio(int reading, int notebook);
-
-  /// No description provided for @resizeSplitPanesHelp.
-  ///
-  /// In en, this message translates to:
-  /// **'Use Left and Right arrow keys to resize panes.'**
-  String get resizeSplitPanesHelp;
-
-  /// No description provided for @splitMinimumWidth.
-  ///
-  /// In en, this message translates to:
-  /// **'Needs {width} px of content width.'**
-  String splitMinimumWidth(int width);
-
-  /// No description provided for @splitCollapsed.
-  ///
-  /// In en, this message translates to:
-  /// **'Split temporarily shows {pane} while space is limited.'**
-  String splitCollapsed(String pane);
-
-  /// No description provided for @showSplitPane.
-  ///
-  /// In en, this message translates to:
-  /// **'Show {pane}'**
-  String showSplitPane(String pane);
 
   /// No description provided for @menuUnavailable.
   ///

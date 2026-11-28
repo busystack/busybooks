@@ -10,65 +10,48 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  test(
-    'new category defaults yield to saved assignments and Marks keeps its binding',
-    () {
-      final catalog = BusyBooksCommandCatalog.metadata;
-      final marks = catalog[BusyBooksCommandIds.annotations]!.shortcut!.label;
-      expect(marks, 'Ctrl+Shift+H');
-      final registry = effectiveCommandRegistry(catalog, {
-        BusyBooksCommandIds.open: const BusyBooksKeyBinding(
-          LogicalKeyboardKey.keyD,
-          control: true,
-          shift: true,
-        ),
-        BusyBooksCommandIds.settings: const BusyBooksKeyBinding(
-          LogicalKeyboardKey.keyR,
-          control: true,
-          shift: true,
-        ),
-      });
-      expect(registry[BusyBooksCommandIds.searchBooks]!.shortcut, isNull);
-      expect(registry[BusyBooksCommandIds.searchRecent]!.shortcut, isNull);
-      expect(registry[BusyBooksCommandIds.searchBookmarks]!.shortcut, isNull);
-    },
-  );
+  test('new category defaults yield to saved assignments and Marks keeps its binding', () {
+    final catalog = BusyBooksCommandCatalog.metadata;
+    final marks = catalog[BusyBooksCommandIds.annotations]!.shortcut!.label;
+    expect(marks, 'Ctrl+Shift+H');
+    final registry = effectiveCommandRegistry(catalog, {
+      BusyBooksCommandIds.open: const BusyBooksKeyBinding(
+        LogicalKeyboardKey.keyD,
+        control: true,
+        shift: true,
+      ),
+      BusyBooksCommandIds.settings: const BusyBooksKeyBinding(
+        LogicalKeyboardKey.keyR,
+        control: true,
+        shift: true,
+      ),
+    });
+    expect(registry[BusyBooksCommandIds.searchBooks]!.shortcut, isNull);
+    expect(registry[BusyBooksCommandIds.searchRecent]!.shortcut, isNull);
+    expect(registry[BusyBooksCommandIds.searchBookmarks]!.shortcut, isNull);
+  });
 
-  test(
-    'Split is discoverable without stealing a binding and remains configurable',
-    () {
-      var enabled = false;
-      String? reason(BuildContext _) => 'Needs 772 px of content width.';
-      final catalog = BusyBooksCommandCatalog.create(
-        executions: {BusyBooksCommandIds.viewSplit: () {}},
-        enabled: {BusyBooksCommandIds.viewSplit: () => enabled},
-        disabledReasons: {BusyBooksCommandIds.viewSplit: reason},
-      );
-      final split = catalog[BusyBooksCommandIds.viewSplit]!;
-      expect(split.shortcut, isNull);
-      expect(split.scope, BusyBooksCommandScope.documentView);
-      expect(split.canExecute, isFalse);
-      final effective = effectiveCommandRegistry(catalog, {
-        BusyBooksCommandIds.viewSplit: const BusyBooksKeyBinding(
+  test('retired view shortcuts do not bind page commands', () {
+    final effective = effectiveCommandRegistry(
+      BusyBooksCommandCatalog.metadata,
+      {
+        'book.viewSplit': const BusyBooksKeyBinding(
           LogicalKeyboardKey.digit3,
           control: true,
           alt: true,
         ),
-      })[BusyBooksCommandIds.viewSplit]!;
-      expect(effective.shortcut!.label, 'Ctrl+Alt+3');
-      expect(effective.disabledReason, same(reason));
-      enabled = true;
-      expect(effective.canExecute, isTrue);
-      expect(
-        catalog[BusyBooksCommandIds.viewReading]!.shortcut!.label,
-        'Ctrl+Alt+1',
-      );
-      expect(
-        catalog[BusyBooksCommandIds.viewNotebook]!.shortcut!.label,
-        'Ctrl+Alt+2',
-      );
-    },
-  );
+        'reader.addNote': const BusyBooksKeyBinding(
+          LogicalKeyboardKey.keyN,
+          control: true,
+          shift: true,
+        ),
+      },
+    );
+    expect(effective['book.viewSplit'], isNull);
+    expect(effective['book.viewNotebook'], isNull);
+    expect(effective['reader.addNote'], isNull);
+    expect(effective[BusyBooksCommandIds.addRegion]!.shortcut, isNull);
+  });
 
   testWidgets(
     'visible book Search owns Ctrl+F while Collection Search is hidden',

@@ -2,6 +2,7 @@
 
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
+
 import 'app_localizations.dart';
 
 // ignore_for_file: type=lint
@@ -138,6 +139,12 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get sort => 'Sort';
+
+  @override
+  String get filter => 'Filter';
+
+  @override
+  String get noFilteredAnnotations => 'No annotations match these filters';
 
   @override
   String get general => 'General';
@@ -286,6 +293,15 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get editNote => 'Edit Note';
+
+  @override
+  String get deleteNote => 'Delete Note';
+
+  @override
+  String get deleteAnnotation => 'Delete Annotation';
+
+  @override
+  String get annotationLocationUnavailable => 'Annotation location unavailable';
 
   @override
   String get yellow => 'Yellow';
@@ -539,7 +555,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get locateBookHelp =>
-      'Book not found at its saved location. It may have been moved, deleted, or be on an unavailable drive. Locate the matching original to reconnect it. Saved Notebook data remains available.';
+      'Book not found at its saved location. It may have been moved, deleted, or be on an unavailable drive. Locate the matching original to reconnect it. Saved annotations remain available.';
 
   @override
   String get fileUnavailable => 'File unavailable';
@@ -580,6 +596,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get addNote => 'Add Note';
+
+  @override
+  String get addRegion => 'Add Region';
 
   @override
   String get removeBookmark => 'Remove Bookmark';
@@ -681,9 +700,6 @@ class AppLocalizationsEn extends AppLocalizations {
       'Delete this collection and its memberships? Books and reading data are kept.';
 
   @override
-  String get notebook => 'Notebook';
-
-  @override
   String get viewMode => 'View';
 
   @override
@@ -693,13 +709,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get bookmarks => 'Bookmarks';
 
   @override
-  String get withNotes => 'With Notes';
+  String get withNotes => 'With notes only';
 
   @override
-  String get searchNotebook => 'Search in Notebook';
+  String get searchAnnotations => 'Search annotations';
 
   @override
-  String get missingBookNotebook =>
+  String get originalBookUnavailable =>
       'The original book is unavailable. Your saved passages and notes remain editable. Locate the matching original to jump to a passage.';
 
   @override
@@ -710,9 +726,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get savedPassage => 'Quotation from the book';
-
-  @override
-  String get privateNote => 'Private Note';
 
   @override
   String get unsavedNote => 'Unsaved note';
@@ -978,10 +991,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get rememberedFont => 'Saved font';
 
   @override
-  String get regionNote => 'Region note';
+  String get region => 'Region';
 
   @override
-  String get regionNotes => 'Region notes';
+  String get regions => 'Regions';
 
   @override
   String get comicDefaults => 'Comic Reading Defaults';
@@ -1000,7 +1013,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get regionInstructions =>
-      'Select a rectangle on one page. Arrow keys move it; Shift+Arrow resizes; Enter confirms; Escape cancels.';
+      'Select a rectangle on one page or illustration. Arrow keys move it, Shift+Arrow resizes, Enter confirms, and Escape cancels.';
 
   @override
   String get protectedBookHelp =>
@@ -1016,9 +1029,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get home => 'Home';
-
-  @override
-  String get marks => 'Marks';
 
   @override
   String get bookText => 'Book Text';
@@ -1046,25 +1056,16 @@ class AppLocalizationsEn extends AppLocalizations {
   String get allTypes => 'All types';
 
   @override
-  String get bookOrder => 'Book Order';
+  String get bookOrder => 'Book order';
 
   @override
   String get type => 'Type';
-
-  @override
-  String get noNotebookResults => 'No items match these filters.';
 
   @override
   String get clearFilters => 'Clear Filters';
 
   @override
   String get saved => 'Saved';
-
-  @override
-  String get showFullNote => 'Show Full Note';
-
-  @override
-  String get showLess => 'Show Less';
 
   @override
   String get bookActions => 'Book Actions';
@@ -1086,17 +1087,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get moreReadingSettings => 'More Reading Settings…';
-
-  @override
-  String bareBookmarks(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count bookmarks without notes',
-      one: '1 bookmark without notes',
-    );
-    return '$_temp0';
-  }
 
   @override
   String get search => 'Search';
@@ -1182,36 +1172,6 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get searchEarlierResults =>
       'Earlier results are outside this window. Search again to return to the beginning.';
-
-  @override
-  String get split => 'Split';
-
-  @override
-  String get resizeSplitPanes => 'Resize Reading and Notebook panes';
-
-  @override
-  String splitPaneRatio(int reading, int notebook) {
-    return 'Reading $reading%, Notebook $notebook%';
-  }
-
-  @override
-  String get resizeSplitPanesHelp =>
-      'Use Left and Right arrow keys to resize panes.';
-
-  @override
-  String splitMinimumWidth(int width) {
-    return 'Needs $width px of content width.';
-  }
-
-  @override
-  String splitCollapsed(String pane) {
-    return 'Split temporarily shows $pane while space is limited.';
-  }
-
-  @override
-  String showSplitPane(String pane) {
-    return 'Show $pane';
-  }
 
   @override
   String get menuUnavailable =>

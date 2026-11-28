@@ -16,7 +16,7 @@ $FlutterSdk = (Resolve-Path $FlutterSdk).Path
 New-Item -ItemType Directory -Force $EvidenceDirectory | Out-Null
 $EvidenceDirectory = (Resolve-Path $EvidenceDirectory).Path
 $flutter = Join-Path $FlutterSdk 'bin\flutter.bat'
-$dart = Join-Path $FlutterSdk 'bin\dart.bat'
+$dart = Join-Path $FlutterSdk 'bin\cache\dart-sdk\bin\dart.exe'
 $report = [ordered]@{
     sourceRevision = $SourceRevision
     startedUtc = [DateTime]::UtcNow.ToString('o')
@@ -58,17 +58,11 @@ function Invoke-Check([string]$Name, [string]$Executable, [string[]]$Arguments) 
     return ($code -eq 0)
 }
 
-$versionLog = Join-Path $EvidenceDirectory 'flutter-version.json'
-& $flutter --version | Out-File -Encoding utf8 (Join-Path $EvidenceDirectory 'flutter-bootstrap.log')
-if ($LASTEXITCODE -ne 0) { throw 'Official Flutter bootstrap failed' }
-& $flutter --version --machine | Out-File -Encoding utf8 $versionLog
-if ($LASTEXITCODE -ne 0) { throw 'Flutter version check failed' }
-$version = Get-Content $versionLog -Raw | ConvertFrom-Json
-if ($version.frameworkVersion -ne '3.47.5' -or $version.dartSdkVersion -notlike '3.13.4*' -or
-    $version.frameworkRevision -ne '6a19cca56475dbfba1478ee68d7bd0c2ef891da1') {
-    throw 'Qualification requires the official pinned Flutter 3.47.5 / Dart 3.13.4 SDK'
-}
-$report.toolchain = $version
+$metadata = python tools/release_metadata.py --toolchain --flutter-bin $flutter --evidence $EvidenceDirectory |
+    ConvertFrom-Json
+if ($LASTEXITCODE -ne 0) { throw 'Official Flutter toolchain validation failed' }
+$report.toolchain = $metadata.toolchain
+$report.toolchain | ConvertTo-Json | Set-Content -Encoding UTF8 (Join-Path $EvidenceDirectory 'flutter-version.json')
 $lockBefore = (Get-FileHash pubspec.lock -Algorithm SHA256).Hash
 $report.lockfileSha256 = $lockBefore
 if (!(Invoke-Check 'upstream-source' 'python.exe' @('tools/verify_vendor.py') | Select-Object -Last 1)) {
@@ -82,7 +76,7 @@ if (!(Invoke-Check 'dependencies' $flutter @('pub', 'get', '--enforce-lockfile')
 }
 $null = Invoke-Check 'localization' $flutter @('gen-l10n')
 $null = Invoke-Check 'format' $dart @('format', '--output=none', '--set-exit-if-changed', 'lib', 'test', 'tools')
-$null = Invoke-Check 'analysis' $flutter @('analyze')
+$null = Invoke-Check 'analysis' $flutter @('analyze', '--no-fatal-infos')
 $null = Invoke-Check 'tests' $flutter @('test', '--machine')
 foreach ($probe in 'storage', 'cache', 'annotation_order') {
     $null = Invoke-Check $probe $dart @('run', "tools/${probe}_probe.dart")

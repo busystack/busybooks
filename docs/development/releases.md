@@ -20,7 +20,7 @@ no secrets or write token are supplied to builds.
 | Job | Required work |
 | --- | --- |
 | Release identity | Match pubspec, Dart metadata, Linux AppStream, Snap and Inno versions and pinned Flutter configuration. Final tags must match the version and resolve to a commit in `origin/main` history. |
-| Linux verification | Official Flutter 3.47.5 revision / Dart 3.13.4; locked packages; every Python test; format/analyze/Flutter tests; normative EPUB 2; SQLite/storage/cache/order/cross-volume; release compilation; vendor/build-source inventory; MIME/RAR/formats/resources; reader JS; GTK/input/WebKit/typography/formats/review/Chromium; bundled application opening. |
+| Linux verification | Official Flutter 3.50.1 revision / Dart 3.14.0; locked packages; every Python test; format/analyze/Flutter tests; normative EPUB 2; SQLite/storage/cache/order/cross-volume; release compilation; vendor/build-source inventory; MIME/RAR/formats/resources; reader JS; GTK/input/WebKit/typography/formats/review/Chromium; bundled application opening. |
 | Windows verification and installer | Check MSVC/CMake/ATL/SDK/Inno prerequisites, official pinned SDK, all applicable Python tests, format/analyze/Flutter tests, storage/cache/order, release compilation, unchanged WebView2/UnRAR build inputs, decoder/formats/resources, DirectWrite and native menus, reader JS; stage exact verified build; signed Microsoft offline runtimes; ZIP and Inno installer; installed bytes, version/architecture/assets, associations, native-window startup, uninstall. |
 | Snap packaging and installation | Canonical's maintained LXD/Snapcraft build, core24; inspect generated metadata, ELF/assets/libraries/vendor bytes/desktop/MIME; install with strict confinement; verify mounted bytes; existing 19-book rendering/opening/location probe under Xvfb through the home interface; removal. |
 | Release verification complete | Always runs and fails unless every preceding mandatory job succeeded, including packaging and artifact upload. Require this exact check on main. |
@@ -28,6 +28,12 @@ no secrets or write token are supplied to builds.
 Linux's ordinary build qualifies host-native probes; Snapcraft independently
 compiles against its isolated core24 environment. Windows packaging reuses the
 qualified build only after checking source, lockfile and every release file hash.
+Qualification validates the framework revision, engine revision and engine
+content hash and runs the Dart executable bundled with the selected Flutter SDK.
+Standalone Linux, Snap and Windows package provenance use the recorded build
+toolchain. The analysis gate still rejects warnings and errors. Flutter 3.50.1
+reports informational deprecations for existing desktop design and localization
+imports, which remain visible in the logs.
 Windows validates the staged and installed executable's native `VERSIONINFO`,
 including `VERSION+BUILD`, product name and publisher. Linux additionally checks
 its packaged Flutter `version.json` and AppStream metadata. No metadata is invented

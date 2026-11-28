@@ -12,7 +12,7 @@ import '../../app/linux/linux_header_style.dart';
 import '../../app/linux/linux_page_frame.dart';
 import '../../app/localization.dart';
 import '../../app/product_actions.dart';
-import '../../notebook/presentation/book_view_selector.dart';
+import '../../book_workspace/presentation/book_navigation.dart';
 import '../../search/book_search_session.dart';
 import '../../search/book_search_widgets.dart';
 import '../workspace_controller.dart';
@@ -93,8 +93,8 @@ class _WelcomeScreenState extends ConsumerState<WelcomeScreen> {
                     BusyBooksPopupMenuItem(value: 'open', label: l.open),
                     if (resource.isBook) ...[
                       BusyBooksPopupMenuItem(
-                        value: 'notebook',
-                        label: l.notebook,
+                        value: 'annotations',
+                        label: l.annotations,
                       ),
                       BusyBooksPopupMenuItem(
                         value: 'locate',
@@ -112,8 +112,12 @@ class _WelcomeScreenState extends ConsumerState<WelcomeScreen> {
                       if (value == 'open') {
                         await openRecent(context, ref, resource);
                       }
-                      if (value == 'notebook' && context.mounted) {
-                        await openNotebook(context, ref, resource.resourceId);
+                      if (value == 'annotations' && context.mounted) {
+                        await showAnnotations(
+                          context,
+                          ref,
+                          resource.resourceId,
+                        );
                       }
                       if (value == 'locate' && context.mounted) {
                         await locateBook(context, ref, resource.resourceId);

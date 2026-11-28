@@ -1,6 +1,7 @@
 // Pass two authorized directories on different filesystems. No personal files.
 import 'dart:convert';
 import 'dart:io';
+
 import 'package:busybooks/src/library/data/book_move.dart';
 import 'package:busybooks/src/library/data/file_identity.dart';
 import 'package:path/path.dart' as p;
@@ -11,12 +12,10 @@ Future<void> main(List<String> args) async {
       'Usage: dart run tools/move_volume_probe.dart SOURCE_PARENT DESTINATION_PARENT',
     );
   }
-  final sourceRoot = await Directory(
-        args[0],
-      ).createTemp('busybooks-volume-source-'),
-      targetRoot = await Directory(
-        args[1],
-      ).createTemp('busybooks-volume-target-');
+  final sourceRoot = await Directory(args[0])
+          .createTemp('busybooks-volume-source-'),
+      targetRoot = await Directory(args[1])
+          .createTemp('busybooks-volume-target-');
   var checks = 0;
   void check(bool ok) {
     if (!ok) throw StateError('Move postcondition failed');
@@ -24,12 +23,10 @@ Future<void> main(List<String> args) async {
   }
 
   try {
-    final sourceMarker = await File(
-          p.join(sourceRoot.path, 'device'),
-        ).writeAsString('source'),
-        targetMarker = await File(
-          p.join(targetRoot.path, 'device'),
-        ).writeAsString('destination');
+    final sourceMarker = await File(p.join(sourceRoot.path, 'device'))
+            .writeAsString('source'),
+        targetMarker = await File(p.join(targetRoot.path, 'device'))
+            .writeAsString('destination');
     String device(String path) =>
         fileInstance(path).split(':').take(Platform.isLinux ? 2 : 1).join(':');
     if (device(sourceMarker.path) == device(targetMarker.path)) {
@@ -44,9 +41,8 @@ Future<void> main(List<String> args) async {
       'removing',
       'quarantined',
     ]) {
-      final source = await File(
-            'test/fixtures/long.pdf',
-          ).copy(p.join(sourceRoot.path, '$boundary.pdf')),
+      final source = await File('test/fixtures/long.pdf')
+              .copy(p.join(sourceRoot.path, '$boundary.pdf')),
           target = p.join(targetRoot.path, '$boundary.pdf');
       final hash = await contentHash(source.path);
       Map<String, dynamic>? journal;
@@ -84,9 +80,8 @@ Future<void> main(List<String> args) async {
       check(await contentHash(target) == hash);
       check(journal!['stage'] == 'complete');
     }
-    final source = await File(
-          'test/fixtures/long.pdf',
-        ).copy(p.join(sourceRoot.path, 'replacement.pdf')),
+    final source = await File('test/fixtures/long.pdf')
+            .copy(p.join(sourceRoot.path, 'replacement.pdf')),
         target = p.join(targetRoot.path, 'replacement.pdf');
     final hash = await contentHash(source.path);
     Map<String, dynamic>? journal;
@@ -123,9 +118,8 @@ Future<void> main(List<String> args) async {
     check(await contentHash(target) == hash);
     for (final failure in ['cancel', 'copy', 'hash', 'delete']) {
       if (failure == 'delete' && !Platform.isLinux) continue;
-      final original = await File(
-        'test/fixtures/long.pdf',
-      ).copy(p.join(sourceRoot.path, '$failure.pdf'));
+      final original = await File('test/fixtures/long.pdf')
+          .copy(p.join(sourceRoot.path, '$failure.pdf'));
       final destination = p.join(targetRoot.path, '$failure.pdf'),
           identity = await contentHash(original.path);
       Map<String, dynamic>? intent;
@@ -135,9 +129,8 @@ Future<void> main(List<String> args) async {
           record: (entry) {
             intent = jsonDecode(jsonEncode(entry));
             if (failure == 'hash' && entry['stage'] == 'verified') {
-              File(
-                entry['stagePath'] as String,
-              ).writeAsStringSync('injected corrupt copy', flush: true);
+              File(entry['stagePath'] as String)
+                  .writeAsStringSync('injected corrupt copy', flush: true);
             }
             if (failure == 'delete' && entry['stage'] == 'quarantined') {
               final mode = Process.runSync('chmod', ['500', sourceRoot.path]);
@@ -190,8 +183,7 @@ Future<void> main(List<String> args) async {
       jsonEncode({
         'status': 'passed',
         'checks': checks,
-        'scope':
-            'real cross-filesystem streamed move and durable journal interruption/recovery; replacement source preserved; cancellation, injected copy/hash failure, actual Linux delete denial',
+        'scope': 'real cross-filesystem streamed move and durable journal interruption/recovery; replacement source preserved; cancellation, injected copy/hash failure, actual Linux delete denial',
         'sourceParent': args[0],
         'destinationParent': args[1],
       }),

@@ -16,6 +16,7 @@
 
 class ReadingFontChannel;
 class NativeMenuHost;
+class AnnotationPopover;
 class ReaderHost {
  public:
   ReaderHost(HWND parent,flutter::BinaryMessenger* messenger);
@@ -41,6 +42,7 @@ class ReaderHost {
   std::shared_ptr<flutter::MethodResult<flutter::EncodableValue>> capture_;
   std::unique_ptr<ReadingFontChannel> fonts_;
   std::unique_ptr<NativeMenuHost> menus_;
+  std::unique_ptr<AnnotationPopover> annotation_popover_;
   RECT bounds_{};
   uint32_t background_=0xfffafafa;
   bool visible_=false, input_ready_=false, speech_paused_=false, initializing_=false;

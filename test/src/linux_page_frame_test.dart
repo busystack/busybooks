@@ -455,9 +455,10 @@ double _dividerAlpha(WidgetTester tester) {
   return border.end.color.a;
 }
 
-double _themedDividerAlpha(WidgetTester tester) => BusyBooksSurfaceColors.of(
-  tester.element(find.byType(LinuxPageFrame)),
-).sidebarBorder.a;
+double _themedDividerAlpha(WidgetTester tester) =>
+    BusyBooksSurfaceColors.of(tester.element(find.byType(LinuxPageFrame)))
+        .sidebarBorder
+        .a;
 
 List<DecoratedBox> _seamDecorations(WidgetTester tester) => tester
     .widgetList<DecoratedBox>(
@@ -528,9 +529,8 @@ class _FrameHarnessState extends State<_FrameHarness> {
   @override
   Widget build(BuildContext context) {
     return MediaQuery(
-      data: MediaQuery.of(
-        context,
-      ).copyWith(disableAnimations: disableAnimations),
+      data: MediaQuery.of(context)
+          .copyWith(disableAnimations: disableAnimations),
       child: LinuxPageFrame(
         header: Builder(
           builder: (context) => SizedBox(

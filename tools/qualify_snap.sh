@@ -26,7 +26,9 @@ if not required <= set(app['plugs']):
     raise SystemExit('Snap filesystem/desktop interfaces differ')
 PY
 python3 tools/verify_distribution.py --platform linux --bundle "$root" --output build/release/snap/distribution.json
-cp "$root/share/busybooks/flutter-toolchain.json" build/release/snap/flutter-toolchain.json
+toolchain_receipt="$root/share/busybooks/flutter-toolchain.json"
+python3 tools/release_metadata.py --check-event --toolchain-receipt "$toolchain_receipt"
+cp "$toolchain_receipt" build/release/snap/flutter-toolchain.json
 python3 tools/probe_linux_mime.py "$root/share/mime"
 # Snapcraft renames an apps.<name>.desktop source to <name>.desktop in meta/gui.
 desktop="$root/meta/gui/busybooks.desktop"
@@ -60,6 +62,6 @@ trap 'rm -f "$authority"' EXIT
 xvfb-run -a -f "$authority" python3 tools/probe_linux_opening.py --snap
 sudo snap remove --purge busybooks
 cp "$package" "build/distributions/$expected"
-python3 tools/release_metadata.py --check-event --evidence build/release/snap --package "build/distributions/$expected"
+python3 tools/release_metadata.py --check-event --toolchain-receipt "$toolchain_receipt" --evidence build/release/snap --package "build/distributions/$expected"
 printf '%s\n' '{"status":"passed","checks":["metadata","architecture","vendor bytes","runtime inventory","desktop identity","strict installation","mounted inventory","Xvfb installed application launch and 19 rendered/saved fixtures through home interface","removal"],"manualAcceptance":"Real desktop portals/chooser, Wayland, removable-media, GPU, speech and complete GUI acceptance remain required"}' > build/release/snap/package-results.json
 rm -rf "$root"

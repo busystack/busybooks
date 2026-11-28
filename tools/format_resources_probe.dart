@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+
 import 'package:path/path.dart' as p;
 import 'package:busybooks/src/library/data/comic_book.dart';
 import 'package:busybooks/src/library/data/library_store.dart';
@@ -75,9 +76,9 @@ Future<void> main(List<String> args) async {
       final store = await ReadingDataStore.open(p.join(root.path, 'profile'));
       final clock = Stopwatch()..start();
       try {
-        final workspace =
-                await store.call('openPath', {'path': p.absolute(args.single)})
-                    as Map,
+        final workspace = await store.call('openPath', {
+              'path': p.absolute(args.single),
+            }) as Map,
             book = (workspace['books'] as List).single as Map;
         await store.call('prepare', {
           'id': book['id'],
@@ -110,11 +111,9 @@ Future<void> _workerCancellation(String root) async {
   final profile = p.join(root, 'worker-cancellation');
   final store = await ReadingDataStore.open(profile);
   try {
-    final baseline =
-            await store.call('openPath', {
-                  'path': p.absolute('test/fixtures/text.pdf'),
-                })
-                as Map,
+    final baseline = await store.call('openPath', {
+          'path': p.absolute('test/fixtures/text.pdf'),
+        }) as Map,
         book = (baseline['books'] as List).single as Map;
     await store.call('putAnnotation', {
       'id': 'annotation-cancellation-control',

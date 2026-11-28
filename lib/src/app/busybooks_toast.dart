@@ -279,9 +279,8 @@ class _BusyBooksToastSurface extends StatelessWidget {
                   ],
                   const SizedBox(width: BusyBooksSpacing.xs),
                   BusyBooksCompactIconButton(
-                    tooltip: MaterialLocalizations.of(
-                      context,
-                    ).closeButtonTooltip,
+                    tooltip: MaterialLocalizations.of(context)
+                        .closeButtonTooltip,
                     icon: BusyBooksGlyphs.windowClose,
                     onPressed: onDismiss,
                   ),

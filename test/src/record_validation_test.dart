@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+
 import 'package:busybooks/src/library/data/library_store.dart';
 import 'package:busybooks/src/library/data/cover_image.dart';
 import 'package:busybooks/src/library/domain/book.dart';
@@ -14,90 +15,87 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:busybooks/src/library/data/record_validation.dart';
 
 void main() {
-  test(
-    'publication outline identities, page labels and destination rectangles are typed before restore',
-    () {
-      final book = <String, dynamic>{
-        'id': 'a' * 64,
-        'format': 'pdf',
-        'title': 'Fixture',
-        'author': 'Author',
-        'state': 'unread',
-        'paths': <String>[],
-      };
-      final group = <String, dynamic>{
-        'id': 'group',
-        'label': 'Contents',
-        'depth': 0,
-      };
-      final node = <String, dynamic>{
-        'id': 'section',
-        'label': 'Same',
-        'depth': 1,
-        'pageLabel': 'iv',
+  test('publication outline identities, page labels and destination rectangles are typed before restore', () {
+    final book = <String, dynamic>{
+      'id': 'a' * 64,
+      'format': 'pdf',
+      'title': 'Fixture',
+      'author': 'Author',
+      'state': 'unread',
+      'paths': <String>[],
+    };
+    final group = <String, dynamic>{
+      'id': 'group',
+      'label': 'Contents',
+      'depth': 0,
+    };
+    final node = <String, dynamic>{
+      'id': 'section',
+      'label': 'Same',
+      'depth': 1,
+      'pageLabel': 'iv',
+      'anchor': {
+        'page': 2,
+        'rect': [10, 20, 200, 500],
+      },
+    };
+    expect(
+      () => validateBook({
+        ...book,
+        'outline': [group, node],
+      }),
+      returnsNormally,
+    );
+    for (final changes in <Map<String, dynamic>>[
+      {'id': 42},
+      {'id': 'x' * 161},
+      {'depth': -1},
+      {'depth': '1'},
+      {'depth': 100001},
+      {'href': 42},
+      {'pageLabel': 42},
+      {'pageLabel': 'x' * 1025},
+      {
         'anchor': {
           'page': 2,
-          'rect': [10, 20, 200, 500],
+          'rect': [10, 20, 200],
         },
-      };
-      expect(
-        () => validateBook({
-          ...book,
-          'outline': [group, node],
-        }),
-        returnsNormally,
-      );
-      for (final changes in <Map<String, dynamic>>[
-        {'id': 42},
-        {'id': 'x' * 161},
-        {'depth': -1},
-        {'depth': '1'},
-        {'depth': 100001},
-        {'href': 42},
-        {'pageLabel': 42},
-        {'pageLabel': 'x' * 1025},
-        {
-          'anchor': {
-            'page': 2,
-            'rect': [10, 20, 200],
-          },
+      },
+      {
+        'anchor': {
+          'page': 2,
+          'rect': [10, 20, 200, double.infinity],
         },
-        {
-          'anchor': {
-            'page': 2,
-            'rect': [10, 20, 200, double.infinity],
-          },
+      },
+      {
+        'anchor': {
+          'page': 2,
+          'rect': [200, 20, 10, 500],
         },
-        {
-          'anchor': {
-            'page': 2,
-            'rect': [200, 20, 10, 500],
-          },
-        },
-      ]) {
-        expect(
-          () => validateBook({
-            ...book,
-            'outline': [
-              group,
-              {...node, ...changes},
-            ],
-          }),
-          throwsFormatException,
-        );
-      }
+      },
+    ]) {
       expect(
         () => validateBook({
           ...book,
           'outline': [
             group,
-            {...node, 'id': 'group'},
+            {...node, ...changes},
           ],
         }),
         throwsFormatException,
       );
-    },
-  );
+    }
+    expect(
+      () => validateBook({
+        ...book,
+        'outline': [
+          group,
+          {...node, 'id': 'group'},
+        ],
+      }),
+      throwsFormatException,
+    );
+  });
 
   test('edited covers must already satisfy sanitization and bounded resources', () {
     final safe = libraryCover(
@@ -129,15 +127,13 @@ void main() {
           p.join(dir.path, 'restored'),
         );
         try {
-          final opened =
-              await store.call('openPath', {
-                    'path': p.absolute('test/fixtures/text.pdf'),
-                  })
-                  as Map;
+          final opened = await store.call('openPath', {
+            'path': p.absolute('test/fixtures/text.pdf'),
+          }) as Map;
           final id = (opened['books'] as List).single['id'];
-          final collection =
-              await store.call('createCollection', {'name': 'Validated'})
-                  as Map;
+          final collection = await store.call('createCollection', {
+            'name': 'Validated',
+          }) as Map;
           await store.call('addBooks', {
             'collectionId': collection['id'],
             'paths': [p.absolute('test/fixtures/text.pdf')],
@@ -162,9 +158,9 @@ void main() {
           final path = p.join(dir.path, 'data.busybooks');
           await store.call('backup', {'path': path, 'preferences': {}});
           await restored.call('restore', path);
-          final value =
-              await restored.call('openCollection', {'id': collection['id']})
-                  as Map;
+          final value = await restored.call('openCollection', {
+            'id': collection['id'],
+          }) as Map;
           restoredBook = Book(
             (value['books'] as List).single.cast<String, dynamic>(),
           );

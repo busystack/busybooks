@@ -1,6 +1,7 @@
 // Real SQLite worker + disposable originals. No native-rendering claims.
 import 'dart:convert';
 import 'dart:io';
+
 import 'package:archive/archive_io.dart';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
@@ -71,17 +72,10 @@ Future<Map<String, dynamic>> runFileWorkspaceScenario() async {
     check(aId != bId, 'same names do not merge');
     check(a['path'] == null, 'collections have no filesystem identity');
     check((a['books'] as List).isEmpty, 'empty collection');
-    final added =
-        await store.call('addBooks', {
-              'collectionId': aId,
-              'paths': [
-                epub.path,
-                p.join(owned.path, 'bad.pdf'),
-                pdf.path,
-                epub.path,
-              ],
-            })
-            as Map;
+    final added = await store.call('addBooks', {
+      'collectionId': aId,
+      'paths': [epub.path, p.join(owned.path, 'bad.pdf'), pdf.path, epub.path],
+    }) as Map;
     check(
       (added['results'] as List).where((r) => r['status'] == 'failed').length ==
           1,
@@ -484,9 +478,9 @@ Future<Map<String, dynamic>> runFileWorkspaceScenario() async {
       'same-volume source removed',
     );
     check(
-      await File(
-        target,
-      ).readAsBytes().then((b) => sha256.convert(b).toString() == id),
+      await File(target)
+          .readAsBytes()
+          .then((b) => sha256.convert(b).toString() == id),
       'move destination verified',
     );
     check(
@@ -512,13 +506,11 @@ Future<Map<String, dynamic>> runFileWorkspaceScenario() async {
       (await File(pdf.path).readAsBytes()).length == pdfBytes.length,
       'collision preserves destination',
     );
-    final noop =
-        await restored.call('moveBook', {
-              'id': id,
-              'source': target,
-              'destination': target,
-            })
-            as Map;
+    final noop = await restored.call('moveBook', {
+      'id': id,
+      'source': target,
+      'destination': target,
+    }) as Map;
     check(noop['status'] == 'unchanged', 'same-path no-op');
     await store.close();
     store = await ReadingDataStore.open(p.join(owned.path, 'profile'));
@@ -533,8 +525,7 @@ Future<Map<String, dynamic>> runFileWorkspaceScenario() async {
     return {
       'status': 'passed',
       'checks': checks,
-      'scope':
-          'real SQLite, original files, database collections, typed restoration and safe same-volume moves; no native rendering',
+      'scope': 'real SQLite, original files, database collections, typed restoration and safe same-volume moves; no native rendering',
     };
   } finally {
     await store?.close();

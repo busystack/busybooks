@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+
 import 'package:archive/archive.dart';
 import 'package:busybooks/src/library/data/comic_book.dart';
 import 'package:busybooks/src/library/data/cover_image.dart';
@@ -62,9 +63,8 @@ Future<void> main(List<String> args) async {
       try {
         final archive = Archive()
           ..addFile(ArchiveFile('page.jpg', bytes.length, bytes));
-        final original = await File(
-          p.join(owned.path, 'header.cbz'),
-        ).writeAsBytes(ZipEncoder().encode(archive));
+        final original = await File(p.join(owned.path, 'header.cbz'))
+            .writeAsBytes(ZipEncoder().encode(archive));
         final stage = await Directory(p.join(owned.path, 'stage')).create();
         try {
           await extractComic(original.path, 'cbz', stage, () => false);

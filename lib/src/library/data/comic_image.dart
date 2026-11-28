@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:typed_data';
+
 import 'jpeg_markers.dart';
 
 // Read only IFD0's orientation. Arbitrary EXIF subdirectories are never

@@ -1,7 +1,7 @@
 name: busybooks
 title: BusyBooks
 version: '0.1.1'
-summary: Offline EPUB, PDF, FB2 and comic reader with Notebook
+summary: Offline EPUB, PDF, FB2 and comic reader with annotations
 description: |
   Open DRM-free EPUB 2/3, PDF, FB2, CBZ and CBR files directly. Read offline and organize
   named database collections using book identities. Preserve bookmarks,
@@ -50,7 +50,7 @@ parts:
     flutter-target: lib/main.dart
     flutter-channel: stable
     build-environment:
-      - BUSYBOOKS_FLUTTER_VERSION: '3.47.5'
+      - BUSYBOOKS_FLUTTER_VERSION: '3.50.1'
     build-packages: [git, curl, unzip, xz-utils, python3, clang, cmake, ninja-build, pkg-config, shared-mime-info, libgtk-3-dev, libhandy-1-dev, libwebkit2gtk-4.1-dev]
     stage-packages: [libwebkit2gtk-4.1-0, libhandy-1-0, libsqlite3-0, libspeechd2, speech-dispatcher, speech-dispatcher-espeak-ng, libaudio2, libsndio7.0, fonts-noto-core, fonts-noto-cjk, yaru-theme-gtk, yaru-theme-icon]
     override-build: |

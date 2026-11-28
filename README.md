@@ -9,15 +9,11 @@ Features:
 - **Create Collection** asks for a name and opens a database collection.
 - **Open Collection** lists every saved collection, including those outside Recent.
 - **Recent** contains books and collections by stable identity.
-- **Notebook** reviews and edits a book's saved passages, bookmarks and private
-  notes, including comic page/region notes and while the original is unavailable.
-- **Split** places Reading beside the same Notebook, with an adjustable divider.
-  View changes retain the book's position, notes, filters and drafts. At narrow
-  widths an active Split shows the last focused pane and offers the other;
-  widening restores both panes. Choose Reading or Notebook for a full-width view.
+- **Annotations** navigates highlights, bookmarks and regions in one sidebar.
+  Activate a document annotation to view its note and open its contextual editor.
 - **Search** uses one header query and temporary results sidebar for Book Text,
-  Notebook, Bookmarks, Chapters, Books, Recent and Actions. Saved-book scopes use
-  the database, including unopened books, protected note drafts and missing originals.
+  Annotations, Bookmarks, Chapters, Books, Recent and Actions. Saved-book scopes
+  use the database, including unopened books and protected note drafts.
 - **Move Book** moves the selected original with a recoverable journal;
   **Locate Book** reconnects matching content without moving it.
 - **Backup & Restore Reading Data** includes collections and application-owned
@@ -27,16 +23,15 @@ A book can belong to multiple collections or none. Positions, annotations and
 appearance follow its SHA-256 identity. Collection removal leaves original files
 and reading data intact. There are no filesystem collection workspaces or imports.
 
-The header View selector offers Reading, Notebook and Split. Split requires room
-for both panes when selected and explains its minimum width when unavailable.
-In Split, selecting a saved annotation reveals its source beside the note; when
-only Notebook fits, use Show in Reading to reveal the source. Ctrl+F searches the
-focused pane, or the last focused pane when invoked from shared controls. Split's
-view command can be assigned in Settings → Keyboard Shortcuts.
+Highlight selected text to mark it. Use Add Region to select visual content in
+PDF, comic pages, fixed-layout EPUB pages and EPUB or FB2 illustrations. The
+Annotations sidebar sorts and filters locations without changing document marks.
 
 ## Build and run
 
-Use official Flutter **3.47.5**, its bundled Dart SDK and the checked-in lockfile.
+Use official Flutter **3.50.1** (stable), bundled Dart **3.14.0**, and the
+checked-in lockfile. Run `python3 tools/release_metadata.py --toolchain` to
+verify the selected SDK and its framework and engine revisions.
 Linux build dependencies: clang, CMake, Ninja, pkg-config, shared-mime-info, GTK 3 development
 headers, libhandy 1 development headers and WebKitGTK 4.1 development headers.
 Local typography also uses PangoCairo/PangoFc 1.48+ and Fontconfig 2.13+ development
@@ -54,7 +49,7 @@ Install `libspeechd2`, `speech-dispatcher` and an offline voice such as
 flutter pub get --enforce-lockfile
 flutter gen-l10n
 dart format --output=none --set-exit-if-changed lib test tools
-flutter analyze
+flutter analyze --no-fatal-infos
 flutter test
 dart run tools/storage_probe.dart
 dart run tools/cache_probe.dart

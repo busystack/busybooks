@@ -18,6 +18,7 @@ add_executable(${BINARY_NAME}
   "gtk_window_menu.cc"
   "gtk_view_retirement.cc"
   "reader_host.cc"
+  "annotation_popover.cc"
   "reading_fonts.cc"
   "reading_font_channel.cc"
   "reader_surface.cc"

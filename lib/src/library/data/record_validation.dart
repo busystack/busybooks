@@ -50,15 +50,13 @@ void validateAnchor(dynamic value, String format) {
         value['index'] < 0 ||
         value['index'] >= 10000 ||
         value['section'] is! String ||
-        !RegExp(
-          r'^body:(?:0|[1-9]\d{0,5})/part:(?:0|[1-9]\d{0,3})$',
-        ).hasMatch(value['section'] as String)) {
+        !RegExp(r'^body:(?:0|[1-9]\d{0,5})/part:(?:0|[1-9]\d{0,3})$')
+            .hasMatch(value['section'] as String)) {
       invalid('FB2 locator');
     }
     validateAnchor({...value, 'kind': 'epub'}, 'epub');
-    final base = RegExp(
-      r'^epubcfi\(/6/(\d+)(?:\[|!|\))',
-    ).firstMatch(value['cfi'] as String);
+    final base = RegExp(r'^epubcfi\(/6/(\d+)(?:\[|!|\))')
+        .firstMatch(value['cfi'] as String);
     if (base == null || int.parse(base[1]!) != (value['index'] + 1) * 2) {
       invalid('FB2 section/CFI mismatch');
     }
@@ -272,6 +270,96 @@ void validateAnchor(dynamic value, String format) {
   }
 }
 
+/// Region records use a different coordinate contract from reading positions
+/// and PDF link destinations. Comic records retain their original locator.
+void validateAnnotationAnchor(dynamic value, String format, String kind) {
+  if (kind != 'region' || isComicFormat(format)) {
+    validateAnchor(value, format);
+    return;
+  }
+  if (value is! Map || value['version'] != 1 || value['format'] != format) {
+    invalid('region locator');
+  }
+  List<num> coordinates(String name, int count) {
+    final raw = value[name];
+    if (raw is! List || raw.length != count) invalid(name);
+    for (final part in raw) {
+      finiteNumber(part, name);
+    }
+    return raw.cast<num>();
+  }
+
+  final region = coordinates('region', 4);
+  void within(num x, num y, num right, num top) {
+    if (right <= x ||
+        top <= y ||
+        region[2] <= 0 ||
+        region[3] <= 0 ||
+        region[0] < x - 1e-8 ||
+        region[1] < y - 1e-8 ||
+        region[0] + region[2] > right + 1e-8 ||
+        region[1] + region[3] > top + 1e-8) {
+      invalid('region bounds');
+    }
+  }
+
+  final locator = value['kind'];
+  final fields = <String>{'kind', 'version', 'format', 'region'};
+  if (format == 'pdf' && locator == 'pdf-region') {
+    fields.addAll(['page', 'pageBox']);
+    validateAnchor({'page': value['page']}, 'pdf');
+    final box = coordinates('pageBox', 4);
+    within(box[0], box[1], box[2], box[3]);
+  } else if (format == 'epub' && locator == 'fixed-region' ||
+      (format == 'epub' || format == 'fb2') &&
+          locator == 'illustration-region') {
+    fields.addAll(['index', 'cfi', 'spineItem']);
+    final index = value['index'];
+    if (index is! int || index < 0 || index > 1000000) invalid('region index');
+    boundedText(
+      value['spineItem'],
+      'region spine item',
+      limit: 32768,
+      empty: false,
+    );
+    validateAnchor({
+      'cfi': value['cfi'],
+      'index': index,
+      if (format == 'fb2') ...{
+        'kind': 'fb2',
+        'version': 1,
+        'section': value['section'],
+      },
+    }, format);
+    if (locator == 'fixed-region') {
+      fields.add('intrinsicSize');
+      final size = coordinates('intrinsicSize', 2);
+      within(0, 0, size[0], size[1]);
+    } else {
+      fields.addAll(['elementPath', 'elementKind']);
+      if (format == 'fb2') {
+        fields.add('section');
+        if (value['spineItem'] != value['section'])
+          invalid('region FB2 section');
+      }
+      final path = value['elementPath'];
+      if (path is! List ||
+          path.isEmpty ||
+          path.length > 128 ||
+          path.any((part) => part is! int || part < 0 || part > 1000000) ||
+          !const {'img', 'svg'}.contains(value['elementKind'])) {
+        invalid('region illustration occurrence');
+      }
+      within(0, 0, 1, 1);
+    }
+  } else {
+    invalid('region publication');
+  }
+  if (value.keys.any((key) => !fields.contains(key))) {
+    invalid('region locator fields');
+  }
+}
+
 void validateTimestamp(dynamic value, String field) {
   if (value is! int || value < 0 || value > 8640000000000000) invalid(field);
 }
@@ -454,7 +542,11 @@ void validateAnnotation(Map value, Map book) {
       !['highlight', 'bookmark', 'region'].contains(value['annotationKind'])) {
     invalid('annotation identity/type');
   }
-  validateAnchor(value['anchor'], book['format']);
+  validateAnnotationAnchor(
+    value['anchor'],
+    book['format'],
+    value['annotationKind'],
+  );
   if (isComicFormat(book['format'] as String?)) {
     if (value['annotationKind'] == 'highlight' ||
         value['text'] != '' ||
@@ -462,8 +554,8 @@ void validateAnnotation(Map value, Map book) {
             (value['anchor']['region'] != null)) {
       invalid('comic annotation semantics');
     }
-  } else if (value['annotationKind'] == 'region') {
-    invalid('region publication');
+  } else if (value['annotationKind'] == 'region' && value['text'] != '') {
+    invalid('region excerpt');
   }
   for (final field in ['text', 'note']) {
     boundedText(value[field], field, limit: maxAnnotationTextLength);

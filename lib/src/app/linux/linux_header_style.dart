@@ -183,9 +183,8 @@ TextStyle busyBooksLinuxHeaderTitleStyle(BuildContext context) {
 }
 
 TextStyle busyBooksLinuxHeaderBrandStyle(BuildContext context) =>
-    busyBooksLinuxHeaderTitleStyle(
-      context,
-    ).copyWith(fontWeight: FontWeight.w700);
+    busyBooksLinuxHeaderTitleStyle(context)
+        .copyWith(fontWeight: FontWeight.w700);
 
 enum _BusyBooksLinuxHeaderSlot { leading, title, trailing }
 

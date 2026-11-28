@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+
 import 'package:busybooks/src/reading/application/dictionary_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -166,9 +167,8 @@ void main() {
   test('cancellation closes the application-owned client', () async {
     final pending = Completer<HttpClientResponse>();
     final client = _Client((_) => pending.future);
-    final request = WiktionaryService(
-      clientFactory: () => client,
-    ).lookup('cat');
+    final request = WiktionaryService(clientFactory: () => client)
+        .lookup('cat');
     request.cancel();
     expect(client.closed, isTrue);
     pending.completeError(const SocketException('cancelled'));
@@ -197,9 +197,9 @@ void main() {
       ..headers.set('location', 'https://example.org/private');
     for (final response in [htmlResponse, oversized, redirect]) {
       final client = _Client((_) async => response);
-      final result = await WiktionaryService(
-        clientFactory: () => client,
-      ).lookup('cat').result;
+      final result = await WiktionaryService(clientFactory: () => client)
+          .lookup('cat')
+          .result;
       expect(result.status, DictionaryStatus.invalid);
       expect(client.uris, hasLength(1));
     }
@@ -216,9 +216,9 @@ void main() {
                 ))
             : _Response(_body('term')),
       );
-      final result = await WiktionaryService(
-        clientFactory: () => client,
-      ).lookup('ice cream').result;
+      final result = await WiktionaryService(clientFactory: () => client)
+          .lookup('ice cream')
+          .result;
       expect(result.status, DictionaryStatus.ready);
       expect(result.entry!.pathSegments.last, 'ice_cream');
     },

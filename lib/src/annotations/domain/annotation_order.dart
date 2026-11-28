@@ -1,3 +1,27 @@
+import '../../library/domain/book.dart';
+
+enum AnnotationSort { bookOrder, recentlyAdded, type }
+
+int compareAnnotations(
+  ReadingAnnotation a,
+  ReadingAnnotation b,
+  AnnotationSort sort,
+) {
+  int recent() =>
+      (b.data['created'] as int).compareTo(a.data['created'] as int);
+  final primary = switch (sort) {
+    AnnotationSort.bookOrder => compareAnnotationLocations(a.data, b.data),
+    AnnotationSort.recentlyAdded => recent(),
+    AnnotationSort.type => a.kind.compareTo(b.kind),
+  };
+  if (primary != 0) return primary;
+  if (sort == AnnotationSort.type) {
+    final timestamp = recent();
+    if (timestamp != 0) return timestamp;
+  }
+  return a.id.compareTo(b.id);
+}
+
 // The same ordering is used by the sidebar and portable annotation export.
 int compareAnnotationLocations(Map first, Map second) {
   final a = first['anchor'] as Map, b = second['anchor'] as Map;
@@ -31,6 +55,10 @@ int compareAnnotationLocations(Map first, Map second) {
       if (offset != 0) return offset;
     } else {
       num top(Map anchor, Map? segment) {
+        final region = anchor['region'] as List?;
+        if (anchor['kind'] == 'pdf-region' && region != null) {
+          return (region[1] as num) + (region[3] as num);
+        }
         final boxes = segment?['boxes'] as List?;
         if (boxes?.isNotEmpty == true) return (boxes!.first as List)[1] as num;
         return (anchor['point'] as List?)?[1] as num? ?? double.infinity;
@@ -49,6 +77,13 @@ int compareAnnotationLocations(Map first, Map second) {
     }
     final length = left.length.compareTo(right.length);
     if (length != 0) return length;
+  }
+  if (a['kind'] == b['kind'] && a['region'] is List && b['region'] is List) {
+    final left = a['region'] as List, right = b['region'] as List;
+    final vertical = (left[1] as num).compareTo(right[1] as num);
+    if (vertical != 0) return a['kind'] == 'pdf-region' ? -vertical : vertical;
+    final horizontal = (left[0] as num).compareTo(right[0] as num);
+    if (horizontal != 0) return horizontal;
   }
   return (first['created'] as num? ?? 0).compareTo(
     second['created'] as num? ?? 0,
@@ -76,7 +111,8 @@ List<num> _cfiSteps(String cfi, bool end) {
   // Relative endpoints extend the common parent, including an empty endpoint.
   // Comparing their concatenated digits would instead mix start/end positions.
   final point = range.first + (range.length == 3 ? range[end ? 2 : 1] : '');
-  return RegExp(
-    r'\d+(?:\.\d+)?',
-  ).allMatches(point).map((m) => num.parse(m[0]!)).toList();
+  return RegExp(r'\d+(?:\.\d+)?')
+      .allMatches(point)
+      .map((m) => num.parse(m[0]!))
+      .toList();
 }

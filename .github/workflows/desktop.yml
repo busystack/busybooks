@@ -42,7 +42,8 @@ jobs:
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
         with:
           channel: stable
-          flutter-version: '3.47.5'
+          flutter-version: '3.50.1'
+          cache: false
       - name: Qualify Linux release
         run: bash tools/qualify_linux.sh
   windows:
@@ -60,7 +61,8 @@ jobs:
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
         with:
           channel: stable
-          flutter-version: '3.47.5'
+          flutter-version: '3.50.1'
+          cache: false
       - name: Validate source identity and official SDK
         run: |
           python tools/release_metadata.py --check-event --toolchain --evidence build/release/windows
@@ -91,7 +93,7 @@ jobs:
         env:
           RELEASE_VERSION: ${{ needs.identity.outputs.version }}
         run: |
-          python tools/release_metadata.py --check-event --toolchain --evidence build/release/windows --package "build/distributions/BusyBooks-$env:RELEASE_VERSION-windows-x64.exe"
+          python tools/release_metadata.py --check-event --toolchain-receipt build/release/windows/flutter-version.json --evidence build/release/windows --package "build/distributions/BusyBooks-$env:RELEASE_VERSION-windows-x64.exe"
           if ($LASTEXITCODE) { throw 'Installer provenance failed' }
           $artifact = 'build/artifacts/Windows'
           New-Item -ItemType Directory -Force "$artifact/provenance" | Out-Null
@@ -99,7 +101,7 @@ jobs:
             Copy-Item "build/distributions/$name", "build/distributions/$name.sha256" $artifact
           }
           Copy-Item build/release/windows/*.json, build/release/windows/*.txt, build/release/windows/pubspec.lock "$artifact/provenance"
-          python tools/release_metadata.py --check-event --package "build/distributions/busybooks-$env:RELEASE_VERSION-windows-x64.zip" |
+          python tools/release_metadata.py --check-event --toolchain-receipt build/release/windows/flutter-version.json --package "build/distributions/busybooks-$env:RELEASE_VERSION-windows-x64.zip" |
             Set-Content -Encoding utf8 "$artifact/provenance/portable-zip.json"
           if ($LASTEXITCODE) { throw 'Portable ZIP provenance failed' }
       - name: Upload qualified Windows packages

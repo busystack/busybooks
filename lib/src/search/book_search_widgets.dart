@@ -1,4 +1,5 @@
 import 'package:yaru/yaru.dart';
+
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -16,13 +17,13 @@ import '../app/product_actions.dart';
 import '../book_workspace/application/book_sidebar_controller.dart';
 import '../book_workspace/application/book_presentation.dart';
 import '../library/application/collection_view_controller.dart';
-import '../notebook/presentation/book_view_selector.dart';
+import '../book_workspace/presentation/book_navigation.dart';
 import '../reading/application/reader_controller.dart';
 import 'book_search_session.dart';
 
 const searchCategoryCommands = {
   BusyBooksCommandIds.searchBookText: BookSearchCategory.bookText,
-  BusyBooksCommandIds.searchNotebook: BookSearchCategory.notebook,
+  BusyBooksCommandIds.searchAnnotations: BookSearchCategory.annotations,
   BusyBooksCommandIds.searchBookmarks: BookSearchCategory.bookmarks,
   BusyBooksCommandIds.searchChapters: BookSearchCategory.chapters,
   BusyBooksCommandIds.searchBooks: BookSearchCategory.books,
@@ -35,7 +36,7 @@ String bookSearchCategoryLabel(
   BookSearchCategory category,
 ) => switch (category) {
   BookSearchCategory.bookText => context.l10n.bookText,
-  BookSearchCategory.notebook => context.l10n.notebook,
+  BookSearchCategory.annotations => context.l10n.annotations,
   BookSearchCategory.bookmarks => context.l10n.bookmarks,
   BookSearchCategory.chapters => context.l10n.chapters,
   BookSearchCategory.books => context.l10n.books,
@@ -127,12 +128,6 @@ Future<void> _activate(
       BusyBooksSizes.workspaceSidebarBreakpoint;
   final search = container.read(bookSearchSessionProvider.notifier);
   final state = container.read(bookSearchSessionProvider);
-  final origin = container
-      .read(appRouterProvider)
-      .routeInformationProvider
-      .value
-      .uri
-      .path;
   var wantsPassage = false;
   String? targetRoute, targetBookId;
   switch (result) {
@@ -142,23 +137,21 @@ Future<void> _activate(
           (passage ?? state.category == BookSearchCategory.bookmarks) &&
           (result.book?.available == true ||
               result.book?.status == 'unverified');
-      targetRoute = wantsPassage
-          ? readingTargetRoute(origin, targetBookId)
-          : notebookTargetRoute(origin, targetBookId);
+      targetRoute = readingRoute(targetBookId);
     case BookMetadataSearchResult():
       targetBookId = result.book.id;
-      targetRoute = readingTargetRoute(origin, targetBookId);
+      targetRoute = readingRoute(targetBookId);
     case RecentBookSearchResult():
       targetBookId = result.resource.bookId;
       targetRoute = targetBookId == null
           ? '/workspace'
-          : readingTargetRoute(origin, targetBookId);
+          : readingRoute(targetBookId);
     case BookTextSearchResult():
       targetBookId = result.bookId;
-      targetRoute = readingTargetRoute(origin, targetBookId);
+      targetRoute = readingRoute(targetBookId);
     case ChapterSearchResult():
       targetBookId = result.bookId;
-      targetRoute = readingTargetRoute(origin, targetBookId);
+      targetRoute = readingRoute(targetBookId);
     case BookActionSearchResult():
       break;
   }
@@ -230,14 +223,19 @@ Future<void> _activate(
               onDeferred: search.retainDeferredActivation,
             );
           } else {
-            await openNotebook(
+            await showAnnotations(
               operationContext,
               ref,
               targetBookId!,
               annotationId: result.annotation.id,
+              capturedAnnotation: result.annotation,
+              originalUnavailable:
+                  result.book?.available == false &&
+                  result.book?.status != 'unverified',
               canActivate: current,
               validateActivation: () =>
                   search.validateResult(result, generation),
+              onDeferred: search.retainDeferredActivation,
             );
           }
         case BookMetadataSearchResult():
@@ -435,7 +433,7 @@ class BookSearchSidebar extends ConsumerWidget {
             padding: BusyBooksInsets.sectionLabel,
             child:
                 const [
-                      BookSearchCategory.notebook,
+                      BookSearchCategory.annotations,
                       BookSearchCategory.bookmarks,
                       BookSearchCategory.books,
                     ].contains(state.category) &&
@@ -785,10 +783,13 @@ class _BookSearchResultListState extends ConsumerState<BookSearchResultList> {
               ),
           ],
         ),
-        menuTooltip: result is AnnotationSearchResult ? l.notebook : null,
+        menuTooltip: result is AnnotationSearchResult ? l.annotations : null,
         menuItemsBuilder: result is AnnotationSearchResult
             ? (_) => [
-                BusyBooksPopupMenuItem(value: 'notebook', label: l.notebook),
+                BusyBooksPopupMenuItem(
+                  value: 'annotation',
+                  label: l.annotations,
+                ),
                 BusyBooksPopupMenuItem(
                   value: 'passage',
                   label: l.reading,

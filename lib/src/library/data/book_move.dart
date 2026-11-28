@@ -1,7 +1,9 @@
 import 'dart:io';
 import 'dart:math';
+
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
+
 import '../../core/linux_atomic_file_api.dart';
 import '../../core/windows_atomic_file_api.dart';
 import 'file_identity.dart';

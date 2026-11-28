@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+
 import 'package:archive/archive.dart';
 import 'package:busybooks/src/library/data/book_xml.dart';
 import 'package:busybooks/src/library/data/book_inspection.dart';
@@ -135,9 +136,8 @@ void main() {
       final bytes = await File('test/fixtures/formats/$name').readAsBytes();
       books.add(prepareFb2(unwrapFb2(bytes, originalBookSuffix(name)!)));
     }
-    final littleEndian = await File(
-      'test/fixtures/formats/fiction-utf16.fb2',
-    ).readAsBytes();
+    final littleEndian = await File('test/fixtures/formats/fiction-utf16.fb2')
+        .readAsBytes();
     final bigEndian = Uint8List(littleEndian.length);
     for (var offset = 0; offset < littleEndian.length; offset += 2) {
       bigEndian[offset] = littleEndian[offset + 1];
@@ -179,9 +179,8 @@ void main() {
         throwsA(isA<Exception>()),
       );
     }
-    final original = await File(
-      'test/fixtures/formats/fiction-utf8.fb2',
-    ).readAsString();
+    final original = await File('test/fixtures/formats/fiction-utf8.fb2')
+        .readAsString();
     final duplicate = original.replaceFirst(
       '<binary id="cover"',
       '<binary id="cover" content-type="image/unsupported">AA==</binary><binary id="cover"',
@@ -191,30 +190,25 @@ void main() {
       throwsFormatException,
     );
   });
-  test(
-    'XML rejects unsupported encoding, invalid UTF16, entities and excessive nesting',
-    () {
-      for (final bytes in [
-        Uint8List.fromList([255, 254, 60]),
-        Uint8List.fromList(
-          utf8.encode('<?xml version="1.0" encoding="KOI8-R"?><x/>'),
-        ),
-        Uint8List.fromList(
-          utf8.encode('<!DOCTYPE x [<!ENTITY e "x">]><x>&e;</x>'),
-        ),
-        Uint8List.fromList(utf8.encode('${'<x>' * 129}${'</x>' * 129}')),
-        Uint8List.fromList(utf8.encode('${'<x>' * 20000}${'</x>' * 20000}')),
-        Uint8List.fromList(utf8.encode('<x a="${'a' * (256 * 1024 + 1)}"/>')),
-        Uint8List.fromList(
-          utf8.encode(
-            '<x ${List.generate(300, (i) => 'a$i="1"').join(' ')}/> ',
-          ),
-        ),
-      ]) {
-        expect(() => boundedBookXml(bytes), throwsA(isA<Exception>()));
-      }
-    },
-  );
+  test('XML rejects unsupported encoding, invalid UTF16, entities and excessive nesting', () {
+    for (final bytes in [
+      Uint8List.fromList([255, 254, 60]),
+      Uint8List.fromList(
+        utf8.encode('<?xml version="1.0" encoding="KOI8-R"?><x/>'),
+      ),
+      Uint8List.fromList(
+        utf8.encode('<!DOCTYPE x [<!ENTITY e "x">]><x>&e;</x>'),
+      ),
+      Uint8List.fromList(utf8.encode('${'<x>' * 129}${'</x>' * 129}')),
+      Uint8List.fromList(utf8.encode('${'<x>' * 20000}${'</x>' * 20000}')),
+      Uint8List.fromList(utf8.encode('<x a="${'a' * (256 * 1024 + 1)}"/>')),
+      Uint8List.fromList(
+        utf8.encode('<x ${List.generate(300, (i) => 'a$i="1"').join(' ')}/> '),
+      ),
+    ]) {
+      expect(() => boundedBookXml(bytes), throwsA(isA<Exception>()));
+    }
+  });
   test('comic order is natural, exact, locale independent and transitive', () {
     final names = [
       'p/10.png',
@@ -246,9 +240,8 @@ void main() {
   test(
     'comic ZIP preflight bounds allocation and resolves ZIP64 metadata',
     () async {
-      final source = await File(
-        'test/fixtures/formats/comic-stored.cbz',
-      ).readAsBytes();
+      final source = await File('test/fixtures/formats/comic-stored.cbz')
+          .readAsBytes();
       final end = source.length - 22, original = ByteData.sublistView(source);
       void preflight(
         Uint8List bytes, {
@@ -262,9 +255,8 @@ void main() {
       preflight(source);
       final directory = original.getUint32(end + 16, Endian.little);
       final huge = Uint8List.fromList(source);
-      ByteData.sublistView(
-        huge,
-      ).setUint32(end + 12, 16 * 1024 * 1024 + 1, Endian.little);
+      ByteData.sublistView(huge)
+          .setUint32(end + 12, 16 * 1024 * 1024 + 1, Endian.little);
       expect(() => preflight(huge), throwsFormatException);
       expect(() => preflight(source, maximumNames: 1), throwsFormatException);
       final falseCount = Uint8List.fromList(source),
@@ -317,9 +309,8 @@ void main() {
       data.setUint32(end + 76 + 16, 0xffffffff, Endian.little);
       preflight(zip64);
       final oversizedRecord = Uint8List.fromList(zip64);
-      ByteData.sublistView(
-        oversizedRecord,
-      ).setUint64(end + 4, 0x7fffffffffffffff, Endian.little);
+      ByteData.sublistView(oversizedRecord)
+          .setUint64(end + 4, 0x7fffffffffffffff, Endian.little);
       expect(() => preflight(oversizedRecord), throwsFormatException);
       // A ZIP64 local-header offset can also appear with an ordinary EOCD.
       final filenameSize = original.getUint16(directory + 28, Endian.little),
@@ -351,9 +342,8 @@ void main() {
       );
       final owned = await Directory.systemTemp.createTemp('busybooks-zip64-');
       try {
-        final archive = await File(
-              '${owned.path}/forced.cbz',
-            ).writeAsBytes(zip64),
+        final archive = await File('${owned.path}/forced.cbz')
+                .writeAsBytes(zip64),
             stage = await Directory('${owned.path}/stage').create();
         final prepared = await extractComic(
           archive.path,

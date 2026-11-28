@@ -21,3 +21,16 @@ dialog.footnote article{max-width:100%}
 
 #content.loading{display:grid;place-items:center;font:menu}
 #region-hint{position:fixed;inset:12px 12px auto;padding:10px;background:var(--canvas,#fff);color:var(--foreground,#242424);border:1px solid var(--accent,#3584e4);font:menu;pointer-events:none;z-index:10}
+
+#busybooks-region-layer,.visual-region-picker{position:fixed;inset:0;pointer-events:none}
+#busybooks-region-layer{z-index:3}
+.visual-region-picker{z-index:8;pointer-events:auto;cursor:crosshair;touch-action:none;outline:none}
+.visual-region-mark,.visual-region-selection{position:absolute;box-sizing:border-box;background:transparent;padding:0;border:2px solid var(--accent,#3584e4)}
+.visual-region-mark{pointer-events:auto;border-radius:2px}
+.visual-region-selection{pointer-events:none}
+.visual-region-mark:focus-visible{outline:2px solid var(--accent,#3584e4);outline-offset:2px}
+.visual-region-mark.has-annotation-note::after{content:'✎';position:absolute;right:2px;top:2px;color:var(--foreground,#242424);background:var(--canvas,#fff);border-radius:2px;padding:0 3px}
+.annotation-indicator{position:fixed;z-index:4;box-sizing:border-box;border:1px solid var(--annotation-color);border-radius:3px;background:var(--canvas,#fff);color:var(--foreground,#242424);padding:0;font:menu;line-height:1;cursor:pointer}
+.annotation-indicator:not(.has-annotation-note):not(.annotation-bookmark):not(:focus-visible):not(:hover){opacity:.45}
+.annotation-bookmark{background:var(--annotation-color);color:#242424}
+.annotation-indicator:focus-visible{outline:2px solid var(--accent,#3584e4);outline-offset:2px}

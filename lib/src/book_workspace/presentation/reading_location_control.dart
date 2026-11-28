@@ -51,9 +51,8 @@ class ReadingLocationControl extends ConsumerWidget {
           key: const ValueKey('reader-location'),
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-            color: busyBooksLinuxHeaderForeground(context),
-          ),
+          style: Theme.of(context).textTheme.bodyMedium
+              ?.copyWith(color: busyBooksLinuxHeaderForeground(context)),
         ),
       ),
     );

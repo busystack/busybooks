@@ -1,4 +1,5 @@
 import 'shortcut_binding.dart';
+
 import 'package:flutter/widgets.dart';
 
 class BusyBooksShortcutDefinition {

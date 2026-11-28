@@ -58,7 +58,7 @@ Future<void> main() async {
         ]);
       }
       final id = (await workspace.openPath(file.path)).books.single.id;
-      router.go('/notebook/$id');
+      router.go('/read/$id');
       container
           .read(bookSidebarProvider(id).notifier)
           .publication(
@@ -119,11 +119,9 @@ Future<void> main() async {
                     },
                   ),
             );
-            final response =
-                jsonDecode(
-                      await utf8.decoder.bind(await request.close()).join(),
-                    )
-                    as Map;
+            final response = jsonDecode(
+              await utf8.decoder.bind(await request.close()).join(),
+            ) as Map;
             if (response['error'] != null) {
               throw StateError('VM allocation query failed');
             }

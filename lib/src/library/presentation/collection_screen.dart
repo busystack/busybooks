@@ -1,4 +1,5 @@
 import 'package:yaru/yaru.dart';
+
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -14,7 +15,7 @@ import '../../app/linux/linux_header_style.dart';
 import '../../app/linux/linux_page_frame.dart';
 import '../../app/localization.dart';
 import '../../app/product_actions.dart';
-import '../../notebook/presentation/book_view_selector.dart';
+import '../../book_workspace/presentation/book_navigation.dart';
 import '../../search/book_search_session.dart';
 import '../../search/book_search_widgets.dart';
 import '../../workspace/workspace_controller.dart';
@@ -74,9 +75,8 @@ class _CollectionScreenState extends ConsumerState<_CollectionWorkspace> {
       collectionViewProvider(widget.path).select((s) => s.sidebarOpen),
     );
     final presentation = ref.watch(
-      collectionViewProvider(
-        widget.path,
-      ).select((s) => (s.filter, s.selectedBook, s.sort)),
+      collectionViewProvider(widget.path)
+          .select((s) => (s.filter, s.selectedBook, s.sort)),
     );
     final filter = presentation.$1;
     void open(Book book) {
@@ -573,7 +573,7 @@ class _BookMenu extends ConsumerWidget {
       icon: BusyBooksGlyphs.menuVertical,
       itemBuilder: (_) => [
         if (known) ...[
-          BusyBooksPopupMenuItem(value: 'notebook', label: l.notebook),
+          BusyBooksPopupMenuItem(value: 'annotations', label: l.annotations),
           BusyBooksPopupMenuItem(value: 'move', label: l.moveBook),
           BusyBooksPopupMenuItem(value: 'properties', label: l.properties),
           BusyBooksPopupMenuItem(value: 'original', label: l.exportOriginal),
@@ -600,8 +600,8 @@ class _BookMenu extends ConsumerWidget {
       onSelected: (value) async {
         try {
           switch (value) {
-            case 'notebook':
-              await openNotebook(context, ref, book.id);
+            case 'annotations':
+              await showAnnotations(context, ref, book.id);
             case 'move':
               await moveBook(context, ref, book);
             case 'properties':

@@ -13,7 +13,6 @@ import 'package:busybooks/src/app/system_accent.dart';
 import 'package:busybooks/src/book_workspace/presentation/book_workspace_screen.dart';
 import 'package:busybooks/src/library/data/library_store.dart';
 import 'package:busybooks/src/library/domain/book.dart';
-import 'package:busybooks/src/book_workspace/application/book_presentation.dart';
 import 'package:busybooks/src/reading/application/reader_controller.dart';
 import 'package:busybooks/src/workspace/presentation/welcome_screen.dart';
 import 'package:busybooks/src/workspace/workspace_controller.dart';
@@ -238,9 +237,8 @@ Future<void> _profileHome(WidgetTester tester, bool historical) async {
         snapshot.values.every((value) => (value as List).isEmpty),
         isTrue,
       );
-      final original = await File(
-        'test/fixtures/reflowable.epub',
-      ).copy(p.join(owned.path, 'original.epub'));
+      final original = await File('test/fixtures/reflowable.epub')
+          .copy(p.join(owned.path, 'original.epub'));
       id = (await controller().openPath(original.path)).books.single.id;
       await controller().updateBook(id, {'anchor': anchor, 'progress': .37});
       await controller().saveAnnotation(
@@ -292,20 +290,39 @@ Future<void> _profileHome(WidgetTester tester, bool historical) async {
       final missing = await controller().loadBook(id);
       expectSync(missing.available, isFalse);
     });
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(readerChannel, (_) async => null);
+    addTearDown(() => messenger.setMockMethodCallHandler(readerChannel, null));
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
         child: MaterialApp(
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
-          home: BookWorkspaceScreen(view: BookView.notebook, id: id),
+          home: BookWorkspaceScreen(showAnnotations: true, id: id),
         ),
       ),
     );
-    await _workspaceAction(tester, () => controller().flush());
+    await _workspaceAction(tester, () async {
+      await controller().flush();
+      final unavailable = Completer<void>();
+      final reader = container.listen(
+        readerControllerProvider.select((state) => state.error),
+        (_, error) {
+          if (error != null && !unavailable.isCompleted) unavailable.complete();
+        },
+        fireImmediately: true,
+      );
+      try {
+        await unavailable.future.timeout(const Duration(seconds: 20));
+      } finally {
+        reader.close();
+      }
+    });
     await tester.pumpAndSettle();
     expect(find.textContaining('original book is unavailable'), findsOneWidget);
-    expect(find.text(note), findsOneWidget);
+    expect(find.text(note), findsNothing);
     await home();
     await _workspaceAction(tester, () async {
       final backup = p.join(owned.path, 'reading-data.busybooks');
@@ -407,9 +424,8 @@ void main() {
       ReadingDataStore? store;
       const anchor = {'cfi': 'epubcfi(/6/2!/4/2/1:6)', 'index': 0};
       try {
-        final original = await File(
-          'test/fixtures/reflowable.epub',
-        ).copy(p.join(owned.path, 'original.epub'));
+        final original = await File('test/fixtures/reflowable.epub')
+            .copy(p.join(owned.path, 'original.epub'));
         final id = sha256.convert(await original.readAsBytes()).toString();
         final current = sqlite3.open(p.join(profile, 'reading-data.sqlite'));
         try {

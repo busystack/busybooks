@@ -7,7 +7,7 @@
   "reading": "Wird gelesen",
   "finished": "Beendet",
   "searchBook": "Im Buch suchen",
-  "annotations": "Markierungen und Notizen",
+  "annotations": "Anmerkungen",
   "appearance": "Darstellung",
   "bookmark": "Lesezeichen",
   "highlight": "Hervorheben",
@@ -43,6 +43,8 @@
   "grid": "Coveransicht",
   "list": "Kompakte Liste",
   "sort": "Sortieren",
+  "filter": "Filter",
+  "noFilteredAnnotations": "Keine Anmerkungen entsprechen diesen Filtern",
   "general": "Allgemein",
   "theme": "Darstellung der Anwendung",
   "system": "Systemsprache",
@@ -91,6 +93,9 @@
   "searching": "Suche läuft",
   "note": "Notiz",
   "editNote": "Notiz bearbeiten",
+  "deleteNote": "Notiz löschen",
+  "deleteAnnotation": "Anmerkung löschen",
+  "annotationLocationUnavailable": "Anmerkungsort nicht verfügbar",
   "yellow": "Gelb",
   "green": "Grün",
   "blue": "Blau",
@@ -168,7 +173,7 @@
   "removeReference": "Aus Sammlung entfernen",
   "removeReferenceHelp": "Diese Zuordnung entfernen? Buchdatei und Lesedaten bleiben erhalten.",
   "locateBook": "Buch suchen",
-  "locateBookHelp": "Buch am gespeicherten Ort nicht gefunden. Es wurde möglicherweise verschoben oder gelöscht oder befindet sich auf einem nicht verfügbaren Laufwerk. Das passende Original suchen, um es neu zuzuordnen. Gespeicherte Notizbuchdaten bleiben verfügbar.",
+  "locateBookHelp": "Buch am gespeicherten Ort nicht gefunden. Es wurde möglicherweise verschoben oder gelöscht oder befindet sich auf einem nicht verfügbaren Laufwerk. Das passende Original suchen, um es neu zuzuordnen. Gespeicherte Anmerkungen bleiben verfügbar.",
   "fileUnavailable": "Datei nicht verfügbar",
   "fileChanged": "Buchinhalt geändert",
   "fileChangedHelp": "Vorhandene Positionen und Anmerkungen gehören zu anderem Inhalt und bleiben erhalten. Suchen Sie das Original oder öffnen Sie das geänderte Buch mit eigenen Lesedaten.",
@@ -182,6 +187,7 @@
   "readingForward": "Im Leseverlauf vorwärts",
   "returnToPassage": "Zur vorherigen Textstelle",
   "addNote": "Notiz hinzufügen",
+  "addRegion": "Region hinzufügen",
   "removeBookmark": "Lesezeichen entfernen",
   "highlightColor": "Markierungsfarbe",
   "regionColor": "Bereichsfarbe",
@@ -214,17 +220,15 @@
   "renameCollection": "Sammlung umbenennen",
   "deleteCollection": "Sammlung löschen",
   "deleteCollectionHelp": "Diese Sammlung und ihre Zuordnungen löschen? Bücher und Lesedaten bleiben erhalten.",
-  "notebook": "Notizbuch",
   "viewMode": "Ansicht",
   "highlights": "Markierungen",
   "bookmarks": "Lesezeichen",
   "withNotes": "Mit Notizen",
-  "searchNotebook": "Im Notizbuch suchen",
-  "missingBookNotebook": "Das Originalbuch ist nicht verfügbar. Gespeicherte Passagen und Notizen bleiben bearbeitbar. Das passende Original suchen, um eine Passage zu öffnen.",
+  "searchAnnotations": "Anmerkungen durchsuchen",
+  "originalBookUnavailable": "Das Originalbuch ist nicht verfügbar. Gespeicherte Passagen und Notizen bleiben bearbeitbar. Das passende Original suchen, um eine Passage zu öffnen.",
   "section": "Abschnitt",
   "savedLocation": "Gespeicherte Textstelle",
   "savedPassage": "Zitat aus dem Buch",
-  "privateNote": "Private Notiz",
   "unsavedNote": "Ungespeicherte Notiz",
   "noteInputLimit": "Diese Änderung wurde nicht übernommen. Notizen unterstützen bis zu 1.000.000 Texteinheiten und dürfen kein Nullzeichen enthalten. Der bisherige Text bleibt erhalten.",
   "noteDeliveryRejected": "Ihr Text befindet sich noch in diesem Editor. Erneut speichern oder mit Schließen in den gemeinsamen Entwurf übertragen. Schlägt die Übertragung fehl, bleibt der Editor geöffnet.",
@@ -310,19 +314,18 @@
   "fontSampleItalic": "Eine kursive Stimme.",
   "noInstalledFonts": "In dieser Umgebung sind keine installierten Schriftfamilien verfügbar.",
   "rememberedFont": "Gespeicherte Schrift",
-  "regionNote": "Bereichsnotiz",
-  "regionNotes": "Bereichsnotizen",
+  "region": "Bereich",
+  "regions": "Bereiche",
   "comicDefaults": "Comic-Lesevorgaben",
   "readingDirection": "Leserichtung",
   "directionAuto": "Aus dem Buch",
   "directionLtr": "Von links nach rechts",
   "directionRtl": "Von rechts nach links",
-  "regionInstructions": "Ein Rechteck auf einer Seite auswählen. Pfeiltasten verschieben es; Umschalt+Pfeil ändert die Größe; Eingabe bestätigt; Escape bricht ab.",
+  "regionInstructions": "Ein Rechteck auf einer Seite oder Abbildung auswählen. Pfeiltasten verschieben es, Umschalt+Pfeiltaste ändert die Größe, Eingabetaste bestätigt und Esc bricht ab.",
   "protectedBookHelp": "Geschützte Bücher und verschlüsselte Archive können nicht geöffnet werden. Lesedaten bleiben erhalten.",
   "bookResourceLimitHelp": "Dieses Buch überschreitet eine Ressourcengrenze. Die Details nennen die betroffene Datei oder Ressource.",
   "damagedBookHelp": "Das Buch ist beschädigt oder hat ungültige Inhalte. Eine vollständige, lesbare Kopie desselben Originals suchen, um seine Lesedaten zu behalten.",
   "home": "Startseite",
-  "marks": "Markierungen",
   "bookText": "Buchtext",
   "chapters": "Kapitel",
   "searchCategory": "Suchkategorie",
@@ -333,11 +336,8 @@
   "allTypes": "Alle Typen",
   "bookOrder": "Buchreihenfolge",
   "type": "Typ",
-  "noNotebookResults": "Keine Einträge entsprechen diesen Filtern.",
   "clearFilters": "Filter zurücksetzen",
   "saved": "Gespeichert",
-  "showFullNote": "Vollständige Notiz anzeigen",
-  "showLess": "Weniger anzeigen",
   "bookActions": "Buchaktionen",
   "aboutBusyBooks": "Über BusyBooks",
   "data": "Daten",
@@ -345,14 +345,6 @@
   "motionReduced": "Reduziert",
   "motionEnabled": "Animationen aktiviert",
   "moreReadingSettings": "Weitere Leseeinstellungen…",
-  "bareBookmarks": "{count, plural, one{1 Lesezeichen ohne Notiz} other{{count} Lesezeichen ohne Notizen}}",
-  "@bareBookmarks": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
   "search": "Suche",
   "actions": "Aktionen",
   "sortBy": "Sortieren nach",
@@ -387,44 +379,6 @@
   },
   "searchMoreAvailable": "Weitere Ergebnisse sind verfügbar.",
   "searchEarlierResults": "Frühere Ergebnisse liegen außerhalb dieses Bereichs. Erneut suchen, um zum Anfang zurückzukehren.",
-  "split": "Geteilte Ansicht",
-  "resizeSplitPanes": "Bereiche für Lesen und Notizbuch anpassen",
-  "splitPaneRatio": "Lesen {reading} %, Notizbuch {notebook} %",
-  "resizeSplitPanesHelp": "Mit Pfeil nach links und rechts die Bereiche anpassen.",
-  "@splitPaneRatio": {
-    "placeholders": {
-      "reading": {
-        "type": "int"
-      },
-      "notebook": {
-        "type": "int"
-      }
-    }
-  },
-  "splitMinimumWidth": "Benötigt {width} px Inhaltsbreite.",
-  "splitCollapsed": "Die geteilte Ansicht zeigt wegen des begrenzten Platzes vorübergehend {pane}.",
-  "showSplitPane": "{pane} anzeigen",
-  "@splitMinimumWidth": {
-    "placeholders": {
-      "width": {
-        "type": "int"
-      }
-    }
-  },
-  "@splitCollapsed": {
-    "placeholders": {
-      "pane": {
-        "type": "String"
-      }
-    }
-  },
-  "@showSplitPane": {
-    "placeholders": {
-      "pane": {
-        "type": "String"
-      }
-    }
-  },
   "menuUnavailable": "Das Menü konnte nicht geöffnet werden. Bitte erneut versuchen.",
   "shortcutAssign": "Zuweisen",
   "shortcutConflicts": "Dieses Tastenkürzel überschneidet sich mit diesen Aktionen:",
