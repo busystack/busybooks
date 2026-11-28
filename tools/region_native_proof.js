@@ -71,7 +71,13 @@
         const {page, cfi, index, section, format} = selection.anchor
         const anchor = page != null ? position ?? {page} :
             format === 'fb2' ? {kind:'fb2',version:1,cfi,index,section} : {cfi,index}
-        post({type:'formatSaved',anchor,annotations:[annotation]})
+        const saved=[annotation]
+        if(view&&format==='epub'){
+            const missingCfi=cfi.split(/[!)]/)[0]+'!/4/20000)'
+            saved.push({id:'annotation-unresolved-highlight',annotationKind:'highlight',
+                anchor:{cfi:missingCfi,index},color:'yellow',text:'Unavailable fixture passage',reference:''})
+        }
+        post({type:'formatSaved',anchor,annotations:saved})
     }
     const before = geometry(await poll(mark, 'Annotation unavailable before resize'))
     post({type: 'formatResize'})
@@ -114,6 +120,17 @@
         'Native keyboard activation did not open the overlapping region')
     const checks=['native-region-click','native-region-keyboard','overlap-hit-targets']
     if(!window.nativeSavedProof) checks.push('native-selection-cancel-and-drag')
+    const unavailable=window.nativeSavedProof?.annotations?.find(a=>a.id==='annotation-unresolved-highlight')
+    if(unavailable){
+        await busybooks.dispatch({action:'annotations',value:[annotation,unavailable]})
+        await busybooks.dispatch({action:'activateAnnotation',id:unavailable.id,request:31})
+        const result=await poll(()=>events.find(e=>e.type==='annotationResult'&&e.request===31),
+            'The unavailable highlight did not return a terminal result')
+        assert(result.outcome==='unresolved','Invalid CFI did not resolve to an unavailable highlight')
+        assert(mark(),'The saved region disappeared because a different annotation was unavailable')
+        checks.push('unresolved-highlight-does-not-block-publication')
+        await busybooks.dispatch({action:'goto',anchor:annotation.anchor})
+    }
     const textSpan=[...document.querySelectorAll('.textLayer span')].find(span=>{
         const rect=span.getBoundingClientRect()
         return rect.width>60&&rect.top>12&&rect.right<innerWidth-8&&rect.bottom<innerHeight-12

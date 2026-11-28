@@ -97,8 +97,7 @@ function receiveAnnotations(command){
     const operation=annotationOperation.catch(()=>{}).then(async()=>{
         if(revision!==annotationRevision)return
         if(view)for(const a of annotations)if(a.anchor?.cfi&&a.annotationKind==='highlight'){
-            if(fixedLayout)for(const part of getContents(view))part.overlayer?.remove(a.anchor.cfi)
-            else await view.deleteAnnotation({value:a.anchor.cfi})
+            for(const part of getContents(view))part.overlayer?.remove(a.anchor.cfi)
         }
         annotations=value
         scheduleVisualRegions()
@@ -1155,11 +1154,16 @@ async function paintEpub(){
     if(!view)return
     if(isComic()){paintRegions();return}
     for(const a of annotations)if(a.anchor?.cfi&&a.annotationKind==='highlight'){
-        if(fixedLayout){
-            const resolved=await view.resolveNavigation(a.anchor.cfi)
-            const part=getContents(view).find(part=>part.index===resolved?.index)
-            if(part?.overlayer){part.overlayer.remove(a.anchor.cfi);part.overlayer.add(a.anchor.cfi,resolved.anchor(part.doc),Overlayer.highlight,{color:colors[a.color]??colors.yellow})}
-        }else await view.addAnnotation({value:a.anchor.cfi,color:a.color})
+        try{
+            if(fixedLayout){
+                const resolved=await view.resolveNavigation(a.anchor.cfi)
+                const part=getContents(view).find(part=>part.index===resolved?.index)
+                if(part?.overlayer){part.overlayer.remove(a.anchor.cfi);part.overlayer.add(a.anchor.cfi,resolved.anchor(part.doc),Overlayer.highlight,{color:colors[a.color]??colors.yellow})}
+            }else await view.addAnnotation({value:a.anchor.cfi,color:a.color})
+        }catch{
+            // An old CFI may refer to nodes absent from this edition or frame.
+            // The document must open so the sidebar can recover its note.
+        }
     }
     await paintSpeaking()
 }

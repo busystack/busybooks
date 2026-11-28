@@ -25,7 +25,7 @@ const EncodableValue* Field(const EncodableMap& args, const char* key) {
 int64_t Integer(const EncodableMap& args, const char* key) {
   const auto* field = Field(args, key);
   if (!field) return -1;
-  if (const auto* small = std::get_if<int32_t>(field)) return *small;
+  if (const auto* narrow_value = std::get_if<int32_t>(field)) return *narrow_value;
   if (const auto* large = std::get_if<int64_t>(field)) return *large;
   return -1;
 }
