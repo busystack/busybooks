@@ -36,6 +36,7 @@ import 'package:busybooks/src/app/system_accent.dart';
 import 'package:busybooks/src/app/window_control_service.dart';
 import 'package:busybooks/src/book_workspace/application/book_sidebar_controller.dart';
 import 'package:busybooks/src/book_workspace/presentation/book_header.dart';
+import 'package:busybooks/src/book_workspace/presentation/book_navigation.dart';
 import 'package:busybooks/src/book_workspace/presentation/book_workspace_screen.dart';
 import 'package:busybooks/src/book_workspace/application/book_presentation.dart';
 import 'package:busybooks/src/core/typography.dart';
@@ -78,6 +79,28 @@ Future<void> _until(bool Function() done) async {
     }
     await Future<void>.delayed(const Duration(milliseconds: 5));
   }
+}
+
+Future<void> _annotationHostEvent(
+  int id,
+  String action, {
+  String? text,
+  int? inputRevision,
+}) async {
+  final reply = Completer<void>();
+  ServicesBinding.instance.channelBuffers.push(
+    annotationPopoverChannel.name,
+    annotationPopoverChannel.codec.encodeMethodCall(
+      MethodCall('event', {
+        'id': id,
+        'action': action,
+        'value': text,
+        'inputRevision': inputRevision,
+      }),
+    ),
+    (_) => reply.complete(),
+  );
+  await reply.future;
 }
 
 Future<void> _pumpUntil(
@@ -1393,6 +1416,327 @@ void main() {
       }
     },
   );
+  for (final outcome in ['unresolved', 'geometryUnavailable']) {
+    testWidgets('explicit note action recovers $outcome at the sidebar row', (
+      tester,
+    ) async {
+      late _ReaderFixture f;
+      late ReadingAnnotation annotation;
+      await _readerAction(tester, () async {
+        f = await _ReaderFixture.create(
+          'text.pdf',
+          windowControls: WindowControlService(nativeWindow: _HeaderWindow()),
+        );
+        await f.openSelectionNote();
+        await f.reader.annotation('highlight', note: 'Saved note for recovery');
+        annotation = f.reader.annotations.single;
+      });
+      final calls = <MethodCall>[];
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(annotationPopoverChannel, (
+        call,
+      ) async {
+        calls.add(call);
+        return call.method == 'show' ? true : null;
+      });
+      try {
+        await _mountHeaderApplication(tester, f, '/read/${annotation.bookId}');
+        await _pumpUntil(tester, () => f.reader.interactive);
+        f.onDispatch = (command) async {
+          if (command['action'] == 'activateAnnotation') {
+            await f.checkedEvent('annotationResult', {
+              'request': command['request'],
+              'id': command['id'],
+              'outcome': outcome,
+            });
+          }
+        };
+        final header = tester.element(find.byType(BookHeader));
+        await _readerAction(
+          tester,
+          () => showAnnotations(
+            header,
+            header as WidgetRef,
+            annotation.bookId,
+            annotationId: annotation.id,
+            editNote: true,
+          ),
+        );
+        await _pumpUntil(
+          tester,
+          () => calls.any((call) => call.method == 'show'),
+        );
+        final popup =
+            calls.singleWhere((call) => call.method == 'show').arguments as Map;
+        expect(popup['unavailable'], true);
+        expect(popup['editing'], true);
+        expect(popup['note'], 'Saved note for recovery');
+        final row = tester.getRect(
+          find.byKey(ValueKey('annotation-row-${annotation.id}')),
+        );
+        final anchor = popup['anchor'] as List;
+        expect(
+          row.contains(Offset(anchor[0] as double, anchor[1] as double)),
+          isTrue,
+          reason: 'Native anchor $anchor must start in the laid-out row $row',
+        );
+        await _readerAction(tester, () async {
+          await _annotationHostEvent(
+            popup['id'] as int,
+            'change',
+            text: 'Recovered edit',
+            inputRevision: 1,
+          );
+          await f.notes.flush();
+        });
+        expect(f.reader.annotations.single.note, 'Recovered edit');
+        expect(f.reader.annotations.single.anchor, annotation.anchor);
+        expect(
+          f.dispatches.any((command) => '$command'.contains('Recovered edit')),
+          false,
+        );
+      } finally {
+        await _disposeHeaderApplication(tester, f);
+        messenger.setMockMethodCallHandler(annotationPopoverChannel, null);
+      }
+    });
+  }
+
+  for (final (initial, operation) in [
+    ('Original note', 'confirm'),
+    ('', 'confirm'),
+    ('Original note', 'cancel'),
+    ('Original note', 'fail'),
+    ('Original note', 'newer'),
+  ]) {
+    testWidgets(
+      'failed native edit preserves the right buffer after $operation (${initial.isEmpty ? 'empty' : 'saved'} baseline)',
+      (tester) async {
+        late _ReaderFixture f;
+        late AnnotationStoreGate gate;
+        await _readerAction(tester, () async {
+          f = await _ReaderFixture.create(
+            'text.pdf',
+            windowControls: WindowControlService(nativeWindow: _HeaderWindow()),
+            wrapStore: (store) => gate = AnnotationStoreGate(store),
+          );
+          await f.openSelectionNote();
+          await f.reader.annotation('highlight', note: initial);
+        });
+        final calls = <MethodCall>[];
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(annotationPopoverChannel, (
+          call,
+        ) async {
+          calls.add(call);
+          return ['show', 'restoreEditor'].contains(call.method) ? true : null;
+        });
+        try {
+          final annotation = f.reader.annotations.single;
+          await _mountHeaderApplication(
+            tester,
+            f,
+            '/read/${annotation.bookId}',
+          );
+          await _pumpUntil(tester, () => f.reader.interactive);
+          await _readerAction(
+            tester,
+            () => f.checkedEvent('annotation', {
+              'id': annotation.id,
+              'activation': 1,
+              'rect': {'x': 12, 'y': 16, 'width': 48, 'height': 20},
+            }),
+          );
+          final id =
+              (calls.singleWhere((call) => call.method == 'show').arguments
+                      as Map)['id']
+                  as int;
+          await _readerAction(tester, () async {
+            await _annotationHostEvent(id, 'edit');
+            gate.fail = true;
+            await _annotationHostEvent(
+              id,
+              'change',
+              text: 'Failed edit',
+              inputRevision: 6,
+            );
+            await expectLater(
+              f.notes.save(annotation.id),
+              throwsA(isA<FileSystemException>()),
+            );
+          });
+          expect(
+            calls.where((call) => call.method == 'restoreEditor'),
+            isEmpty,
+          );
+          expect(
+            calls.where(
+              (call) =>
+                  call.method == 'status' &&
+                  (call.arguments as Map).containsKey('note'),
+            ),
+            isEmpty,
+          );
+          gate.fail = operation == 'fail';
+          final discard = _annotationHostEvent(id, 'discard');
+          await _pumpUntil(
+            tester,
+            () => find.byType(BusyBooksDialogShell).evaluate().isNotEmpty,
+          );
+          if (operation == 'newer') {
+            await _readerAction(
+              tester,
+              () => _annotationHostEvent(
+                id,
+                'change',
+                text: 'Newer buffered input',
+                inputRevision: 7,
+              ),
+            );
+          }
+          await tester.tap(
+            find.widgetWithText(
+              BusyBooksDialogButton,
+              operation == 'cancel' ? 'Cancel' : 'Discard',
+            ),
+          );
+          await _readerAction(tester, () => discard);
+          expect(calls.where((call) => call.method == 'resume'), hasLength(1));
+          final restores = calls.where(
+            (call) => call.method == 'restoreEditor',
+          );
+          if (operation == 'confirm') {
+            expect(restores.single.arguments, {
+              'id': id,
+              'inputRevision': 6,
+              'note': initial,
+              'hasNote': initial.isNotEmpty,
+              'editing': false,
+            });
+            expect(f.drafts.drafts[annotation.id], isNull);
+            expect(f.reader.annotations.single.note, initial);
+          } else if (operation == 'newer') {
+            expect(restores.single.arguments, {
+              'id': id,
+              'inputRevision': 7,
+              'note': 'Newer buffered input',
+              'hasNote': true,
+              'editing': true,
+            });
+            await _readerAction(tester, f.notes.flush);
+            expect(f.reader.annotations.single.note, 'Newer buffered input');
+          } else {
+            expect(restores, isEmpty);
+            expect(f.drafts.drafts[annotation.id]!.text, 'Failed edit');
+          }
+          expect(
+            f.dispatches.any((command) => '$command'.contains('Failed edit')),
+            false,
+          );
+        } finally {
+          gate.fail = false;
+          await _disposeHeaderApplication(tester, f);
+          messenger.setMockMethodCallHandler(annotationPopoverChannel, null);
+        }
+      },
+    );
+  }
+  test('a superseded annotation result cannot open another note', () async {
+    final f = await _ReaderFixture.create('text.pdf');
+    final popovers = <Map<String, dynamic>>[];
+    final listener = f.reader.events.stream
+        .where((e) => e['type'] == 'annotationPopover')
+        .listen(popovers.add);
+    try {
+      await f.openSelectionNote();
+      await f.reader.annotation('highlight', note: 'First note');
+      final first = f.reader.annotations.single;
+      final second = first.copy({
+        'id': 'annotation-second-open',
+        'note': 'Second note',
+      });
+      await f.container
+          .read(workspaceControllerProvider.notifier)
+          .saveAnnotation(second);
+      Future<void> navigate(AnnotationOpenRequest request) =>
+          f.reader.navigateFromSidebar(
+            request.annotation.anchor,
+            bookId: request.annotation.bookId,
+            annotation: request,
+          );
+      final old = f.reader.beginAnnotationOpen(
+        first,
+        editing: true,
+        ownsRoute: () => true,
+      );
+      final oldDispatch = navigate(old);
+      await _until(
+        () => f.dispatches.any(
+          (d) => d['request'] == old.id && d['action'] == 'activateAnnotation',
+        ),
+      );
+      final current = f.reader.beginAnnotationOpen(
+        second,
+        editing: false,
+        ownsRoute: () => true,
+      );
+      final currentDispatch = navigate(current);
+      await _until(
+        () => f.dispatches.any(
+          (d) =>
+              d['request'] == current.id && d['action'] == 'activateAnnotation',
+        ),
+      );
+      await f.checkedEvent('annotationResult', {
+        'request': old.id,
+        'id': first.id,
+        'outcome': 'unresolved',
+      });
+      await f.checkedEvent('annotationResult', {
+        'request': current.id,
+        'id': second.id,
+        'outcome': 'activated',
+        'activation': 1,
+        'rect': {'x': 5, 'y': 5, 'width': 16, 'height': 16},
+      });
+      await Future.wait([oldDispatch, currentDispatch]);
+      expect(await old.finished, AnnotationOpenOutcome.superseded);
+      expect(await current.finished, AnnotationOpenOutcome.activated);
+      expect(
+        (popovers.single['annotation'] as ReadingAnnotation).id,
+        second.id,
+      );
+      expect(f.reader.ownsAnnotationRecovery(old), false);
+    } finally {
+      await listener.cancel();
+      await f.dispose();
+    }
+  });
+
+  test('English and German annotation help use Note terminology', () {
+    final en = lookupAppLocalizations(const Locale('en'));
+    final de = lookupAppLocalizations(const Locale('de'));
+    expect(en.addNote, 'Add Note');
+    expect(en.editNote, 'Edit Note');
+    expect(en.backupHelp, contains('annotations, notes and preferences'));
+    expect(en.removeAnnotationHelp, 'Delete this annotation and its note?');
+    expect(
+      en.regionPreviewUnavailable,
+      'Region preview unavailable. The note is still accessible.',
+    );
+    expect(en.annotationLocationUnavailable, isNotEmpty);
+    expect(de.addNote, contains('Notiz'));
+    expect(de.editNote, contains('Notiz'));
+    expect(de.backupHelp, contains('Anmerkungen, Notizen und Einstellungen'));
+    expect(de.removeAnnotationHelp, 'Diese Anmerkung und ihre Notiz löschen?');
+    expect(
+      de.regionPreviewUnavailable,
+      'Bereichsvorschau nicht verfügbar. Die Notiz bleibt zugänglich.',
+    );
+    expect(de.annotationLocationUnavailable, isNotEmpty);
+  });
   testWidgets(
     'native publication focus survives geometry and a legacy Split redirect',
     (tester) async {
@@ -3597,6 +3941,26 @@ void main() {
         expect(bookmarkRow, findsOneWidget);
         expect(find.textContaining('Protected B'), findsNothing);
         expect(find.text('Saved A'), findsNothing);
+        Future<List<dynamic>> labels(Finder annotationRow) async =>
+            (await _chooseNativeMenu(
+              tester,
+              find.descendant(
+                of: annotationRow,
+                matching: find.byType(BusyBooksHeaderPopupMenuButton<String>),
+              ),
+              null,
+            )).map((entry) => entry['label']).toList();
+        expect(await labels(row), contains('Edit Note'));
+        expect(await labels(bookmarkRow), contains('Add Note'));
+        for (final (input, label) in [
+          ('   ', 'Add Note'),
+          ('Pending note', 'Edit Note'),
+          ('', 'Add Note'),
+        ]) {
+          f.notes.edit(bookmark, input);
+          await tester.pump();
+          expect(await labels(bookmarkRow), contains(label));
+        }
         final sort = find.byWidgetPredicate(
           (w) =>
               w is BusyBooksToolbarMenuButton<AnnotationSort> &&
@@ -6244,18 +6608,29 @@ void _professionalWorkspaceTests() {
         final close = find.byWidgetPredicate(
           (widget) => widget is Tooltip && widget.message == 'Close Search',
         );
+        final beforeCloseHover = f.calls.length;
         await pointer.moveTo(tester.getCenter(close));
         await tester.pump(const Duration(seconds: 1));
         await _pumpUntil(
           tester,
-          () => f.calls.any(
-            (c) =>
-                c.method == 'headerHint' &&
-                (c.arguments as Map)['message'] == 'Close Search',
-          ),
+          () => f.calls
+              .skip(beforeCloseHover)
+              .any(
+                (c) =>
+                    c.method == 'headerHint' &&
+                    (c.arguments as Map)['message'] == 'Close Search',
+              ),
         );
         final closeHint =
-            f.calls.lastWhere((c) => c.method == 'headerHint').arguments as Map;
+            f.calls
+                    .skip(beforeCloseHover)
+                    .firstWhere(
+                      (c) =>
+                          c.method == 'headerHint' &&
+                          (c.arguments as Map)['message'] == 'Close Search',
+                    )
+                    .arguments
+                as Map;
         expect(closeHint['message'], 'Close Search');
         await tester.sendKeyEvent(LogicalKeyboardKey.escape);
         await tester.pumpAndSettle();

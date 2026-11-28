@@ -16,6 +16,7 @@ import '../../app/busybooks_design.dart';
 import '../../app/busybooks_glyphs.dart';
 import '../../app/command_registry.dart';
 import '../../app/localization.dart';
+import '../../app/linux/linux_page_frame.dart';
 import '../../app/product_actions.dart';
 import '../../book_workspace/application/book_sidebar_controller.dart';
 import '../../library/data/record_validation.dart' show annotationColors;
@@ -704,6 +705,53 @@ class _AnnotationsPanel extends ConsumerStatefulWidget {
 }
 
 class _AnnotationsPanelState extends _RetainedPanelState<_AnnotationsPanel> {
+  final _recoveryRow = GlobalKey();
+  AnnotationOpenRequest? _presentingRecovery;
+
+  Future<void> _presentRecovery(
+    AnnotationOpenRequest request,
+    double rowOffset,
+    ReaderController reader,
+  ) async {
+    final view = ref.read(bookSidebarProvider(bookId).notifier);
+    bool current() =>
+        mounted &&
+        reader.stateBookId == bookId &&
+        reader.ownsAnnotationRecovery(request) &&
+        identical(
+          ref.read(bookSidebarProvider(bookId)).annotationRecovery,
+          request,
+        ) &&
+        ref.read(bookSidebarProvider(bookId)).open;
+    try {
+      await WidgetsBinding.instance.endOfFrame;
+      if (!current() || !scroll.hasClients) return;
+      if (_recoveryRow.currentContext == null) {
+        final limits = scroll.position;
+        scroll.jumpTo(
+          rowOffset.clamp(limits.minScrollExtent, limits.maxScrollExtent),
+        );
+        await WidgetsBinding.instance.endOfFrame;
+      }
+      final rowContext = _recoveryRow.currentContext;
+      if (!current() || rowContext == null || !rowContext.mounted) return;
+      await Scrollable.ensureVisible(rowContext);
+      if (!mounted || !current() || !rowContext.mounted) return;
+      final row = rowContext.findRenderObject();
+      if (row is RenderBox && row.hasSize) {
+        reader.recoverAnnotation(
+          request.annotation,
+          row.localToGlobal(Offset.zero) & row.size,
+          Offset.zero & MediaQuery.sizeOf(context),
+          editing: request.editing,
+        );
+      }
+    } finally {
+      if (mounted) view.finishAnnotationRecovery(request);
+      if (identical(_presentingRecovery, request)) _presentingRecovery = null;
+    }
+  }
+
   @override
   String get bookId => widget.bookId;
   @override
@@ -712,8 +760,18 @@ class _AnnotationsPanelState extends _RetainedPanelState<_AnnotationsPanel> {
   Widget build(BuildContext context) {
     ref.watch(workspaceControllerProvider);
     ref.watch(
-      bookSidebarProvider(bookId)
-          .select((v) => (v.sort, v.filter, v.withNotes, v.selectedAnnotation)),
+      bookSidebarProvider(bookId).select(
+        (v) => (
+          v.sort,
+          v.filter,
+          v.withNotes,
+          v.selectedAnnotation,
+          v.annotationRecovery,
+        ),
+      ),
+    );
+    final readerBook = ref.watch(
+      readerControllerProvider.select((s) => s.bookId),
     );
     ref.watch(annotationDraftsProvider.select((s) => (s.drafts, s.sources)));
     final notes = ref.read(annotationDraftsProvider),
@@ -735,6 +793,28 @@ class _AnnotationsPanelState extends _RetainedPanelState<_AnnotationsPanel> {
             )
             .toList()
           ..sort((a, b) => compareAnnotations(a, b, ui.sort));
+    final recovery = ui.annotationRecovery;
+    if (LinuxPageFrame.sidebarReadyOf(context) &&
+        recovery != null &&
+        readerBook == bookId &&
+        !identical(_presentingRecovery, recovery)) {
+      final index = annotations.indexWhere(
+        (a) => a.id == recovery.annotation.id,
+      );
+      if (index != -1) {
+        _presentingRecovery = recovery;
+        var offset = BusyBooksInsets.sidebarList.top;
+        for (final entry in annotations.take(index)) {
+          offset +=
+              2 * BusyBooksStroke.hairline +
+              _rowHeight(context) *
+                  (entry.text.isNotEmpty || notes.drafts.containsKey(entry.id)
+                      ? 1.65
+                      : 1);
+        }
+        unawaited(_presentRecovery(recovery, offset, reader));
+      }
+    }
     return Column(
       children: [
         Padding(
@@ -846,6 +926,7 @@ class _AnnotationsPanelState extends _RetainedPanelState<_AnnotationsPanel> {
                   );
                 },
                 child: Padding(
+                  key: a.id == recovery?.annotation.id ? _recoveryRow : null,
                   padding: const EdgeInsetsDirectional.only(
                     start: BusyBooksSpacing.sm,
                   ),
@@ -901,7 +982,7 @@ class _AnnotationsPanelState extends _RetainedPanelState<_AnnotationsPanel> {
                         itemBuilder: (_) => [
                           BusyBooksPopupMenuItem(
                             value: 'edit',
-                            label: l.editNote,
+                            label: hasNote ? l.editNote : l.addNote,
                           ),
                           if (a.kind != 'bookmark')
                             for (final color in annotationColors)
@@ -925,24 +1006,13 @@ class _AnnotationsPanelState extends _RetainedPanelState<_AnnotationsPanel> {
                         onSelected: (action) async {
                           try {
                             if (action == 'edit') {
-                              if (book?.available == false ||
-                                  !reader.interactive) {
-                                final row = c.findRenderObject();
-                                if (row is RenderBox && row.hasSize) {
-                                  reader.recoverAnnotation(
-                                    a,
-                                    row.localToGlobal(Offset.zero) & row.size,
-                                    Offset.zero & MediaQuery.sizeOf(context),
-                                  );
-                                }
-                              } else {
-                                await showAnnotations(
-                                  context,
-                                  ref,
-                                  bookId,
-                                  annotationId: a.id,
-                                );
-                              }
+                              await showAnnotations(
+                                context,
+                                ref,
+                                bookId,
+                                annotationId: a.id,
+                                editNote: true,
+                              );
                             } else if (action == 'delete') {
                               await actions.deleteAnnotation(context, ref, a);
                               if (reader.stateBookId == bookId &&

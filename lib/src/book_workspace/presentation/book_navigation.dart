@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/widgets.dart';
@@ -29,7 +30,7 @@ Future<void> openReading(
   String id, {
   Map<String, dynamic>? anchor,
   String? annotationId,
-  bool openAnnotation = false,
+  AnnotationOpenRequest? annotationRequest,
   bool showAnnotationSidebar = false,
   bool Function()? canActivate,
   Future<bool> Function()? validateActivation,
@@ -100,7 +101,7 @@ Future<void> openReading(
     if (!await valid() || !annotationAvailable()) return;
     final reader = container.read(readerControllerProvider.notifier);
     final unavailable =
-        openAnnotation &&
+        annotationRequest != null &&
         container.read(workspaceControllerProvider).bookById(id)?.available ==
             false;
     final passage = unavailable ? null : anchor;
@@ -130,7 +131,7 @@ Future<void> openReading(
             bookId: id,
             validateNavigation: () async =>
                 await valid() && await sourceValid() && await valid(),
-            openAnnotationId: openAnnotation ? annotationId : null,
+            annotation: annotationRequest,
           );
           return;
         }
@@ -179,7 +180,7 @@ Future<void> openReading(
             container.read(workspaceControllerProvider).openedBook?.id == id &&
             (canActivate?.call() ?? true),
         validate: validateJump,
-        openAnnotationId: openAnnotation ? annotationId : null,
+        annotation: annotationRequest,
         onReleased: () => routes.removeListener(routeChanged),
       );
       pending = request;
@@ -201,6 +202,9 @@ Future<void> openReading(
       }
       router.go(target.toString());
     }
+    if (unavailable) {
+      annotationRequest.finish(AnnotationOpenOutcome.geometryUnavailable);
+    }
   });
 }
 
@@ -211,6 +215,7 @@ Future<void> showAnnotations(
   String? annotationId,
   ReadingAnnotation? capturedAnnotation,
   bool originalUnavailable = false,
+  bool editNote = false,
   bool Function()? canActivate,
   Future<bool> Function()? validateActivation,
   void Function(ReaderJumpRequest)? onDeferred,
@@ -235,18 +240,59 @@ Future<void> showAnnotations(
       !originalUnavailable &&
       data.bookById(bookId)?.available != false &&
       (draft?.creating != true || draft?.creationWritten == true);
-  await openReading(
-    context,
-    ref,
-    bookId,
-    anchor: openPopover ? annotation.anchor : null,
-    annotationId: annotation?.id,
-    openAnnotation: openPopover,
-    showAnnotationSidebar: !openPopover,
-    canActivate: canActivate,
-    validateActivation: validateActivation,
-    onDeferred: onDeferred,
-  );
+  final reader = container.read(readerControllerProvider.notifier);
+  bool ownsRoute() =>
+      bookIdForRoute(router.routeInformationProvider.value.uri.path) == bookId;
+  final request = annotation == null
+      ? null
+      : reader.beginAnnotationOpen(
+          annotation,
+          editing: editNote,
+          ownsRoute: ownsRoute,
+        );
+  if (request != null) {
+    unawaited(
+      request.finished.then((outcome) async {
+        if (!outcome.recoverable || !reader.ownsAnnotationRecovery(request)) {
+          return;
+        }
+        container
+            .read(bookSearchSessionProvider.notifier)
+            .dismissForActivation();
+        final sidebar = container.read(bookSidebarProvider(bookId).notifier);
+        await sidebar.selectPanel(BookSidebarPanel.annotations);
+        if (reader.ownsAnnotationRecovery(request)) {
+          sidebar.recoverAnnotation(request);
+        }
+      }),
+    );
+  }
+  try {
+    await openReading(
+      context,
+      ref,
+      bookId,
+      anchor: openPopover ? annotation.anchor : null,
+      annotationId: annotation?.id,
+      annotationRequest: request,
+      showAnnotationSidebar: !openPopover,
+      canActivate: canActivate,
+      validateActivation: validateActivation,
+      onDeferred: onDeferred,
+    );
+    if (!openPopover &&
+        ownsRoute() &&
+        (canActivate?.call() ?? true) &&
+        (validateActivation == null || await validateActivation()) &&
+        ownsRoute() &&
+        (canActivate?.call() ?? true)) {
+      request?.finish(AnnotationOpenOutcome.geometryUnavailable);
+    }
+  } finally {
+    if (request != null && !request.deferred) {
+      request.finish(AnnotationOpenOutcome.cancelled);
+    }
+  }
   if (bookIdForRoute(router.routeInformationProvider.value.uri.path) !=
           bookId ||
       !(canActivate?.call() ?? true)) {

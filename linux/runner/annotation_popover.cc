@@ -5,6 +5,11 @@
 #include <cstring>
 
 namespace {
+bool Flag(FlValue* args, const char* key) {
+  auto* value = fl_value_lookup_string(args, key);
+  return value && fl_value_get_type(value) == FL_VALUE_TYPE_BOOL &&
+         fl_value_get_bool(value);
+}
 const char* String(FlValue* data, const char* key) {
   auto* value = fl_value_lookup_string(data, key);
   return value && fl_value_get_type(value) == FL_VALUE_TYPE_STRING
@@ -68,7 +73,8 @@ AnnotationPopover::AnnotationPopover(GtkOverlay* overlay, GtkWidget* reader,
   for (auto* widget : {reader_, chrome_}) {
     g_signal_connect(widget, "button-press-event",
         G_CALLBACK(+[](GtkWidget*, GdkEventButton*, gpointer data) -> gboolean {
-          static_cast<AnnotationPopover*>(data)->Dismiss(false);
+          auto* self = static_cast<AnnotationPopover*>(data);
+          if (!self->suspended_) self->Dismiss(false);
           return FALSE;
         }), this);
   }
@@ -105,15 +111,47 @@ void AnnotationPopover::Handle(FlMethodCall* call) {
     } else if (strcmp(method, "anchor") == 0) {
       if (Rectangle(args, "anchor", &anchor_) &&
           Rectangle(args, "viewport", &viewport_)) Position();
+    } else if (strcmp(method, "suspend") == 0) {
+      suspended_ = true;
+      gtk_widget_hide(panel_);
+    } else if (strcmp(method, "resume") == 0 && suspended_) {
+      suspended_ = false;
+      gtk_widget_show(panel_);
+      gtk_widget_grab_focus(editing_ ? text_ : edit_);
+    } else if (strcmp(method, "restoreEditor") == 0) {
+      auto* revision = fl_value_lookup_string(args, "inputRevision");
+      const bool restored_revision =
+          revision && fl_value_get_type(revision) == FL_VALUE_TYPE_INT &&
+          fl_value_get_int(revision) == input_revision_;
+      if (restored_revision) {
+        const std::string restored = String(args, "note");
+        has_note_ = Flag(args, "hasNote");
+        if (restored != note_) {
+          note_ = restored;
+          SyncNote();
+        }
+        SetEditing(Flag(args, "editing"));
+      }
+      g_autoptr(FlValue) result = fl_value_new_bool(restored_revision);
+      fl_method_call_respond_success(call, result, nullptr);
+      return;
     } else if (strcmp(method, "status") == 0) {
       const auto* message = String(args, "message");
       gtk_label_set_text(GTK_LABEL(status_), message);
       for (auto* widget : {status_, retry_, discard_})
         gtk_widget_set_visible(widget, *message != '\0');
       const auto* note = fl_value_lookup_string(args, "note");
+      has_note_ = Flag(args, "hasNote");
       if (note && !editing_) {
-        note_ = String(args, "note");
-        SyncNote();
+        const std::string updated = String(args, "note");
+        if (updated != note_) {
+          note_ = updated;
+          SyncNote();
+        }
+        gtk_widget_set_visible(remove_note_, has_note_);
+        gtk_widget_set_visible(scroll_, has_note_);
+        gtk_button_set_label(GTK_BUTTON(edit_),
+                             has_note_ ? edit_label_.c_str() : add_label_.c_str());
       }
       Position();
     }
@@ -136,6 +174,7 @@ GtkWidget* AnnotationPopover::Button(const char* label, const char* action,
           self->Send(self->editing_ ? "edit" : "read");
         } else if (strcmp(action, "deleteNote") == 0) {
           self->note_.clear();
+          self->has_note_ = false;
           self->SetEditing(false);
           self->SyncNote();
           self->Send(action);
@@ -163,6 +202,9 @@ void AnnotationPopover::Open(FlValue* args) {
       !gtk_widget_get_mapped(recovery ? chrome_ : reader_)) return;
   Dismiss(false, false);
   id_ = id;
+  input_revision_ = 0;
+  suspended_ = false;
+  has_note_ = Flag(args, "hasNote");
   editing_ = false;
   note_ = note;
   anchor_ = anchor;
@@ -190,8 +232,18 @@ void AnnotationPopover::Open(FlValue* args) {
   gtk_widget_set_valign(panel_, GTK_ALIGN_START);
   gtk_widget_set_no_show_all(panel_, TRUE);
   auto* content = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+  content_ = content;
   gtk_container_set_border_width(GTK_CONTAINER(content), 12);
-  gtk_container_add(GTK_CONTAINER(panel_), content);
+  auto* outer_scroll = gtk_scrolled_window_new(nullptr, nullptr);
+  gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(outer_scroll),
+                                GTK_POLICY_AUTOMATIC, GTK_POLICY_AUTOMATIC);
+  gtk_container_add(GTK_CONTAINER(outer_scroll), content);
+  auto* viewport_widget = gtk_bin_get_child(GTK_BIN(outer_scroll));
+  gtk_container_set_focus_vadjustment(GTK_CONTAINER(viewport_widget),
+      gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(outer_scroll)));
+  gtk_container_set_focus_hadjustment(GTK_CONTAINER(viewport_widget),
+      gtk_scrolled_window_get_hadjustment(GTK_SCROLLED_WINDOW(outer_scroll)));
+  gtk_container_add(GTK_CONTAINER(panel_), outer_scroll);
   auto* title = gtk_label_new(String(args, "title"));
   gtk_label_set_xalign(GTK_LABEL(title), 0);
   gtk_label_set_ellipsize(GTK_LABEL(title), PANGO_ELLIPSIZE_END);
@@ -215,6 +267,7 @@ void AnnotationPopover::Open(FlValue* args) {
         gtk_text_buffer_get_bounds(buffer, &start, &end);
         g_autofree char* note = gtk_text_buffer_get_text(buffer, &start, &end, FALSE);
         self->note_ = note;
+        ++self->input_revision_;
         self->Send("change", note);
         self->Position();
       }), this);
@@ -255,12 +308,12 @@ void AnnotationPopover::Open(FlValue* args) {
         return TRUE;
       }), this);
   gtk_overlay_add_overlay(overlay_, panel_);
-  gtk_widget_show_all(content);
+  gtk_widget_show_all(outer_scroll);
   gtk_widget_show(panel_);
   for (auto* widget : {status_, retry_, discard_})
     gtk_widget_set_visible(widget, *String(args, "message") != '\0');
   SyncNote();
-  SetEditing(false);
+  SetEditing(Flag(args, "editing"));
 }
 
 void AnnotationPopover::SyncNote() {
@@ -269,21 +322,21 @@ void AnnotationPopover::SyncNote() {
                            note_.c_str(), -1);
   syncing_ = false;
   gtk_button_set_label(GTK_BUTTON(edit_),
-                       note_.empty() ? add_label_.c_str() : edit_label_.c_str());
-  gtk_widget_set_visible(remove_note_, !note_.empty());
-  gtk_widget_set_visible(scroll_, editing_ || !note_.empty());
+                       has_note_ ? edit_label_.c_str() : add_label_.c_str());
+  gtk_widget_set_visible(remove_note_, has_note_ && !editing_);
+  gtk_widget_set_visible(scroll_, editing_ || has_note_);
 }
 
 void AnnotationPopover::SetEditing(bool editing) {
   editing_ = editing;
   gtk_text_view_set_editable(GTK_TEXT_VIEW(text_), editing);
   gtk_text_view_set_cursor_visible(GTK_TEXT_VIEW(text_), editing);
-  gtk_widget_set_visible(scroll_, editing_ || !note_.empty());
-  gtk_widget_set_visible(remove_note_, !note_.empty() && !editing_);
+  gtk_widget_set_visible(scroll_, editing_ || has_note_);
+  gtk_widget_set_visible(remove_note_, has_note_ && !editing_);
   gtk_button_set_label(GTK_BUTTON(edit_),
-                       note_.empty() ? add_label_.c_str() : edit_label_.c_str());
+                       has_note_ ? edit_label_.c_str() : add_label_.c_str());
   Position();
-  if (panel_) gtk_widget_grab_focus(editing_ ? text_ : edit_);
+  if (panel_ && !suspended_) gtk_widget_grab_focus(editing_ ? text_ : edit_);
 }
 
 void AnnotationPopover::Position() {
@@ -307,11 +360,12 @@ void AnnotationPopover::Position() {
       pango_layout_set_wrap(layout, PANGO_WRAP_WORD_CHAR);
       pango_layout_get_pixel_size(layout, nullptr, &height);
     }
-    gtk_widget_set_size_request(scroll_, -1, std::clamp(height + 6, 24, 138));
+    const int limit = std::clamp(viewport_.height / 2, 24, 138);
+    gtk_widget_set_size_request(scroll_, -1, std::clamp(height + 6, 24, limit));
   }
   int natural = 0;
-  gtk_widget_get_preferred_height_for_width(panel_, width, nullptr, &natural);
-  const int height = std::clamp(natural, 1, viewport_.height - 2 * inset);
+  gtk_widget_get_preferred_height_for_width(content_, width, nullptr, &natural);
+  const int height = std::clamp(natural + 2, 1, viewport_.height - 2 * inset);
   const int min_y = viewport_.y + inset;
   const int max_y = viewport_.y + viewport_.height - height - inset;
   const int below = visible.y + visible.height + inset;
@@ -328,6 +382,7 @@ void AnnotationPopover::Send(const char* action, const char* value) {
   g_autoptr(FlValue) event = fl_value_new_map();
   fl_value_set_string_take(event, "id", fl_value_new_int(id_));
   fl_value_set_string_take(event, "action", fl_value_new_string(action));
+  fl_value_set_string_take(event, "inputRevision", fl_value_new_int(input_revision_));
   if (value) fl_value_set_string_take(event, "value", fl_value_new_string(value));
   fl_method_channel_invoke_method(channel_, "event", event, nullptr, nullptr,
                                   nullptr);

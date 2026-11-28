@@ -60,7 +60,7 @@ class _ReadingContentState extends ConsumerState<ReadingContent> {
     _events = _reader.events.stream.listen((event) {
       if (event['session'] == _reader.sessionId) {
         if (event['type'] == 'annotationSurfaceHidden') {
-          unawaited(_annotationPopover.dismiss());
+          _annotationPopover.surfaceHidden(modal: event['modal'] == true);
         } else if (event['type'] == 'annotationViewport') {
           unawaited(_annotationPopover.updateViewport());
         }
@@ -79,6 +79,7 @@ class _ReadingContentState extends ConsumerState<ReadingContent> {
               event['rect'] as Rect,
               null,
               readerBounds: event['area'] as Rect,
+              editing: event['editing'] == true,
             ),
           ),
         );
@@ -99,6 +100,7 @@ class _ReadingContentState extends ConsumerState<ReadingContent> {
                   annotation,
                   event['rect'] as Rect,
                   event['activation'] as int,
+                  editing: event['editing'] == true,
                 ) &&
                 mounted &&
                 widget.visible &&

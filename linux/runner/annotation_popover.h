@@ -28,6 +28,7 @@ class AnnotationPopover {
   FlMethodChannel* channel_;
   GtkCssProvider* styles_ = nullptr;
   GtkWidget* panel_ = nullptr;
+  GtkWidget* content_ = nullptr;
   GtkWidget* text_ = nullptr;
   GtkWidget* scroll_ = nullptr;
   GtkWidget* edit_ = nullptr;
@@ -37,8 +38,11 @@ class AnnotationPopover {
   GtkWidget* status_ = nullptr;
   GdkRectangle anchor_{}, viewport_{}, bounds_{};
   gint64 id_ = 0;
+  gint64 input_revision_ = 0;
   bool editing_ = false;
   bool syncing_ = false;
+  bool has_note_ = false;
+  bool suspended_ = false;
   std::string note_, add_label_, edit_label_;
 };
 

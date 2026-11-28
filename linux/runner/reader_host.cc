@@ -271,7 +271,7 @@ static void call(FlMethodChannel*, FlMethodCall* method, gpointer data) {
     }
     auto* widget=GTK_WIDGET(h->web);
     auto* window=gtk_widget_get_toplevel(widget);
-    if(h->session == fl_value_get_string(session) &&
+    if(!h->annotation_popover->visible() && h->session == fl_value_get_string(session) &&
         gtk_widget_get_mapped(widget)&&GTK_IS_WINDOW(window)&&gtk_window_is_active(GTK_WINDOW(window)))gtk_widget_grab_focus(widget);
   } else if (strcmp(name, "open") == 0) {
     h->annotation_popover->Dismiss(false);

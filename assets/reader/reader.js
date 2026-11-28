@@ -6,7 +6,7 @@ import { fitScale, validPage, cssColor, tabTarget } from './reading_geometry.mjs
 import { noTypography, reflowableTypography, createLocalFont, prepareLocalFont, installLocalFont, typographyCSS, protectSpecializedFonts, applyFontFamily, validateTypographyUpdate, TypographyWork } from './typography.mjs'
 import * as CFI from './vendor/foliate/epubcfi.js'
 import { makePreparedFB2 } from './prepared_book.mjs'
-import { box,intersection,toAbsolute,toRelative,pdfRegion,renderedPdfRegion,structuralPath,structuralElement,fittedArtwork } from './region_geometry.mjs'
+import { box,intersection,toAbsolute,toRelative,pdfRegion,renderedPdfRegion,structuralPath,structuralElement,fittedArtwork,regionIndicatorPosition } from './region_geometry.mjs'
 import { makeComicBook, comicAnchor, normalizedRegion, decodeComicImage } from './comic_book.mjs'
 import { makeEpubBook } from './epub_integration.mjs'
 import { FixedLayoutIntegration, readerContents } from './fixed_layout_integration.mjs'
@@ -125,14 +125,16 @@ function stopAnnotationGeometry(activation){
     annotationGeometryTimer=null
     annotationTarget=null
 }
-function activateAnnotation(id,measure){
+function activateAnnotation(id,measure,report=true){
     if(!annotations.some(a=>a.id===id))return
     const rect=measure()
     if(!rect)return
     stopAnnotationGeometry()
     const activation=++annotationActivation
     annotationTarget={id,activation,measure,rect:JSON.stringify(rect)}
-    emit('annotation',{id,activation,rect})
+    const result={id,activation,rect}
+    if(report)emit('annotation',result)
+    return result
 }
 function activateTextAnnotation(cfi,range,doc,event){
     if(!event.isTrusted)return
@@ -486,13 +488,12 @@ function setupComicPage(doc,index){
             regionSelection.start=[x,y];regionSelection.rect=[Math.min(x,.999),Math.min(y,.999),.001,.001];regionSelection.pointer=event.pointerId;img.setPointerCapture(event.pointerId);paintRegions();return
         }
         // Drag panning belongs to the normal reader, outside selection mode.
-        const region=event.target.closest('[data-region-id]'),target=region??img
+        const target=img
         let x=event.screenX,y=event.screenY,moved=false
-        delete target.dataset.regionDragged
         try{target.setPointerCapture(event.pointerId)}catch{} // A cancelled/replaced pointer may already be gone.
         const move=e=>{if(!moved&&Math.hypot(x-e.screenX,y-e.screenY)<3)return;moved=true;view.renderer.scrollBy({left:x-e.screenX,top:y-e.screenY});x=e.screenX;y=e.screenY}
-        const up=()=>{target.removeEventListener('pointermove',move);target.removeEventListener('pointerup',up);target.removeEventListener('pointercancel',up);if(moved&&region){target.dataset.regionDragged='true';setTimeout(()=>delete target.dataset.regionDragged,0)}}
-        target.addEventListener('pointermove',move);target.addEventListener('pointerup',up);target.addEventListener('pointercancel',up);if(!region)event.preventDefault()
+        const up=()=>{target.removeEventListener('pointermove',move);target.removeEventListener('pointerup',up);target.removeEventListener('pointercancel',up)}
+        target.addEventListener('pointermove',move);target.addEventListener('pointerup',up);target.addEventListener('pointercancel',up);event.preventDefault()
     })
     img.addEventListener('pointermove',event=>{
         const state=regionSelection;if(!state||state.index!==index||state.pointer!==event.pointerId)return
@@ -500,6 +501,7 @@ function setupComicPage(doc,index){
         state.rect=[Math.min(sx,x),Math.min(sy,y),Math.abs(sx-x),Math.abs(sy-y)];paintRegions()
     })
     img.addEventListener('pointerup',event=>{if(regionSelection?.pointer===event.pointerId){regionSelection.pointer=null;try{normalizedRegion(regionSelection.rect);confirmRegion()}catch{}}})
+    img.addEventListener('pointercancel',event=>{if(regionSelection?.pointer===event.pointerId)cancelRegion()})
     doc.addEventListener('dragstart',e=>e.preventDefault())
     paintRegions()
 }
@@ -647,34 +649,56 @@ function markerMeasurement(annotation){
     }
     return null
 }
+function comicRegionBounds(annotation) {
+    const part=getContents(view).find(part=>part.index===annotation.anchor.page)
+    const mark=part&&[...part.doc.querySelectorAll('[data-region-id]')].find(node=>node.dataset.regionId===annotation.id)
+    return mark?annotationBounds(mark.getBoundingClientRect(),part.doc):null
+}
+function regionMeasurement(annotation,targets) {
+    if(annotation.anchor.kind==='comic')return comicRegionBounds(annotation)
+    const rect=visualRegionRect(annotation,targets)
+    return rect?annotationBounds(rect):null
+}
 async function paintAnnotationIndicators(){
     const revision=++indicatorRevision
     const publication=view,rendererPdf=pdf
-    const source=annotations.filter(a=>a.annotationKind==='highlight'||a.annotationKind==='bookmark')
+    const source=[...annotations.filter(a=>a.annotationKind!=='region'),...annotations.filter(a=>a.annotationKind==='region')]
     const owned=new Set()
+    const occupied=[]
+    const targets=isComic()?undefined:visualRegionTargets()
     for(const annotation of source){
-        let rect=markerMeasurement(annotation)
-        if(!rect&&publication&&!isComic()&&annotation.anchor.cfi){
+        const region=annotation.annotationKind==='region'
+        const regionRect=region?regionMeasurement(annotation,targets):null
+        let rect=region?(regionRect&&box(regionRect.x,regionRect.y,regionRect.width,regionRect.height)):markerMeasurement(annotation)
+        if(!rect&&!region&&publication&&!isComic()&&annotation.anchor.cfi){
             const part=getContents(publication).find(part=>part.index===annotation.anchor.index)
             if(!part)continue
-            const resolved=await publication.resolveNavigation(annotation.anchor.cfi)
+            let local
+            try{
+                const resolved=await publication.resolveNavigation(annotation.anchor.cfi)
+                local=resolved?.anchor?.(part.doc)?.getBoundingClientRect?.()
+            }catch{continue}
             if(revision!==indicatorRevision||publication!==view||rendererPdf!==pdf)return
-            const location=resolved?.anchor?.(part.doc)
-            const local=location?.getBoundingClientRect?.()
             if(local?.height>0)rect=frameBox(part.doc,box(local.left,local.top,Math.max(1,local.width),local.height))
         }
         const bookmark=annotation.annotationKind==='bookmark'
-        const placed=indicationPosition(rect,bookmark)
+        const placed=region?regionIndicatorPosition(rect,regionViewport(),occupied):indicationPosition(rect,bookmark)
         if(!placed)continue
+        occupied.push(placed)
         owned.add(annotation.id)
         let marker=annotationIndicators.get(annotation.id)
         if(!marker){
             marker=document.createElement('button')
             marker.className='annotation-indicator'
+            marker.dataset.annotationId=annotation.id
             marker.addEventListener('click',event=>{
                 if(!event.isTrusted)return
                 event.preventDefault();event.stopPropagation()
                 activateAnnotation(annotation.id,()=>{
+                    if(region){
+                        const current=annotations.find(a=>a.id===annotation.id)
+                        return current?regionMeasurement(current):null
+                    }
                     const node=annotationIndicators.get(annotation.id)
                     return node?annotationBounds(node.getBoundingClientRect()):null
                 })
@@ -683,9 +707,10 @@ async function paintAnnotationIndicators(){
             annotationIndicators.set(annotation.id,marker)
         }
         marker.classList.toggle('annotation-bookmark',bookmark)
+        marker.disabled=region&&(visualRegionMode!=null||regionSelection!=null)
         marker.classList.toggle('has-annotation-note',annotation.hasNote===true)
-        marker.textContent=bookmark?'◆':annotation.hasNote?'✎':'·'
-        const kind=bookmark?(strings.bookmark??'Bookmark'):(strings.highlight??'Highlight')
+        marker.textContent=bookmark?'◆':annotation.hasNote?'✎':region?'□':'·'
+        const kind=bookmark?(strings.bookmark??'Bookmark'):region?(strings.region??'Region'):(strings.highlight??'Highlight')
         marker.setAttribute('aria-label',annotation.hasNote?`${kind}. ${strings.note??'Note'}`:kind)
         marker.style.setProperty('--annotation-color',colors[annotation.color]??colors.yellow)
         placeRegion(marker,placed)
@@ -735,24 +760,14 @@ function paintVisualRegions(){
         if(!rect)continue
         let mark=current.get(a.id)
         if(!mark){
-            mark=document.createElement('button')
+            mark=document.createElement('div')
             mark.className='visual-region-mark'
             mark.dataset.id=a.id
-            mark.addEventListener('click',event=>{
-                event.preventDefault();event.stopPropagation()
-                if(!event.isTrusted)return
-                activateAnnotation(a.id,()=>{
-                    const current=annotations.find(item=>item.id===a.id)
-                    const rect=current&&visualRegionRect(current)
-                    return rect?annotationBounds(rect):null
-                })
-            })
+            mark.setAttribute('aria-hidden','true')
             layer.append(mark)
         }
         current.delete(a.id)
-        mark.setAttribute('aria-label',a.hasNote?`${strings.region}. ${strings.note}`:strings.region??'Region')
         mark.style.borderColor=colors[a.color]??colors.yellow
-        mark.classList.toggle('has-annotation-note',a.hasNote===true)
         placeRegion(mark,rect)
     }
     for(const mark of current.values())mark.remove()
@@ -776,6 +791,7 @@ function beginVisualRegion(request){
     document.body.append(overlay,hint)
     const state=visualRegionMode={target,request,mark,overlay,hint,visible:viewport,
         rect:[viewport[0]+viewport[2]*.25,viewport[1]+viewport[3]*.25,viewport[2]*.5,viewport[3]*.5]}
+    scheduleVisualRegions()
     const point=(event,limit)=>[Math.max(limit.left,Math.min(limit.right,event.clientX)),
         Math.max(limit.top,Math.min(limit.bottom,event.clientY))]
     overlay.addEventListener('pointerdown',event=>{
@@ -819,6 +835,7 @@ function cancelVisualRegion(){
     visualRegionMode=null
     state.overlay.remove()
     state.hint.remove()
+    scheduleVisualRegions()
 }
 function confirmVisualRegion(){
     const state=visualRegionMode
@@ -893,16 +910,14 @@ function paintRegions(){
         const items=annotations.filter(a=>a.annotationKind==='region'&&a.anchor?.page===index&&a.anchor.pageId===view.book.sections[index]?.pageId)
         if(regionSelection?.index===index)items.push({id:null,anchor:{region:regionSelection.rect},color:'blue'})
         for(const annotation of items){
-            const [x,y,w,h]=annotation.anchor.region,mark=doc.createElement(annotation.id?'button':'div')
-            if(annotation.id){mark.dataset.regionId=annotation.id;mark.setAttribute('aria-label',annotation.hasNote?`${strings.region}. ${strings.note}`:strings.region??'Region');if(annotation.hasNote){const indicator=doc.createElement('span');indicator.textContent='✎';indicator.setAttribute('aria-hidden','true');Object.assign(indicator.style,{position:'absolute',right:'2px',top:'2px',background:'white',color:'#242424',borderRadius:'2px',padding:'0 3px'});mark.append(indicator)}}else mark.dataset.regionSelection='true'
-            Object.assign(mark.style,{position:'absolute',boxSizing:'border-box',left:`${img.offsetLeft+x*img.clientWidth}px`,top:`${img.offsetTop+y*img.clientHeight}px`,width:`${w*img.clientWidth}px`,height:`${h*img.clientHeight}px`,border:`3px solid ${colors[annotation.color]??colors.yellow}`,background:'transparent',padding:'0',pointerEvents:annotation.id&&!regionSelection?'auto':'none'})
-            mark.addEventListener('click',event=>{event.preventDefault();event.stopPropagation();if(!event.isTrusted||mark.dataset.regionDragged&&event.detail!==0)return;activateAnnotation(annotation.id,()=>{
-                const visible=getContents(view).find(part=>part.index===index)?.doc
-                const node=visible&&[...visible.querySelectorAll('[data-region-id]')].find(node=>node.dataset.regionId===annotation.id)
-                return node?annotationBounds(node.getBoundingClientRect(),visible):null
-            })});doc.body.append(mark)
+            const [x,y,w,h]=annotation.anchor.region,mark=doc.createElement('div')
+            mark.setAttribute('aria-hidden','true')
+            if(annotation.id)mark.dataset.regionId=annotation.id;else mark.dataset.regionSelection='true'
+            Object.assign(mark.style,{position:'absolute',boxSizing:'border-box',left:`${img.offsetLeft+x*img.clientWidth}px`,top:`${img.offsetTop+y*img.clientHeight}px`,width:`${w*img.clientWidth}px`,height:`${h*img.clientHeight}px`,border:`3px solid ${colors[annotation.color]??colors.yellow}`,background:'transparent',padding:'0',pointerEvents:'none'})
+            doc.body.append(mark)
         }
     }
+    scheduleVisualRegions()
 }
 async function mountFoliate(book,config){
     book.transformTarget?.addEventListener('data', e=>{
@@ -1746,6 +1761,7 @@ function keys(e){
         selected.modify?.('extend',direction,['PageUp','PageDown'].includes(e.key)?'paragraph':inline?'character':'line')
         e.preventDefault();return
     }
+    if(e.key===' '&&e.target?.matches?.('.annotation-indicator'))return
     if(!modified&&['ArrowRight','ArrowLeft','PageDown','PageUp',' '].includes(e.key)){
         e.preventDefault();emit('key',{key:e.key,control:false,alt:false,shift:e.shiftKey,meta:false})
     } else if(modified||/^F(?:[1-9]|1[0-9]|2[0-4])$/.test(e.key)||e.key==='Escape'||e.key==='Tab'){
@@ -1758,7 +1774,8 @@ function keys(e){
                 const r=el.getBoundingClientRect(),left=(origin?.left??0)+r.left*sx,top=(origin?.top??0)+r.top*sy
                 return r.width>0&&r.height>0&&left+r.width*sx>0&&top+r.height*sy>0&&left<content.clientWidth&&top<content.clientHeight
             })
-            const target=tabTarget(items,doc.activeElement,e.shiftKey)
+            const target=tabTarget(items,doc.activeElement,e.shiftKey)??(
+                frame&&!e.shiftKey?[...annotationIndicators.values()].find(marker=>!marker.disabled):null)
             if(target)target.focus({preventScroll:true});else emit('focusChrome',{backwards:e.shiftKey});return
         }
         if(e.ctrlKey&&!e.shiftKey&&!e.altKey&&!e.metaKey&&['c','a'].includes(e.key.toLowerCase()))return
@@ -1792,9 +1809,16 @@ function emitPassage(request,ignoreSelection=false){
 function queueNavigation(operation){
     const work=navigationTail.catch(()=>{}).then(operation);navigationTail=work;return work
 }
+const navigationActions=['goto','back','forward','next','previous','advanceSpeech']
+let annotationNavigationRevision=0
 async function dispatch(c){
     if(c.session!=null&&c.session!==session)return
     try{c=receiveCommand(c);if(!c)return}catch(error){emit('bridgeError',{direction:'command',message:String(error)});return}
+    if(c.action==='activateAnnotation'&&c.request!=null){
+        const revision=++annotationNavigationRevision
+        return queueNavigation(()=>openAnnotation(c,revision))
+    }
+    if(navigationActions.includes(c.action))++annotationNavigationRevision
     // Accepted navigation supersedes selection immediately, before a previous
     // geometry operation can finish and restore its obsolete source range.
     if(pdf&&['open','goto','back','forward','next','previous','advanceSpeech'].includes(c.action)){
@@ -1824,44 +1848,70 @@ async function dispatch(c){
     }
     return dispatchCommand(c)
 }
+async function measureAnnotation(annotation){
+    if(annotation.annotationKind==='region')return ()=>regionMeasurement(annotation)
+    if(annotation.annotationKind==='bookmark'){
+        await paintAnnotationIndicators()
+        return ()=>{
+            const marker=annotationIndicators.get(annotation.id)
+            return marker?annotationBounds(marker.getBoundingClientRect()):null
+        }
+    }
+    if(pdf)return ()=>{
+        for(const segment of annotation.anchor.segments??[{page:annotation.anchor.page}]){
+            const page=pages[segment.page]
+            const marks=page?.element.querySelectorAll('.annotation-mark[data-id]')??[]
+            for(const mark of marks){
+                if(mark.dataset.id!==annotation.id)continue
+                const rect=annotationBounds(mark.getBoundingClientRect())
+                if(rect)return rect
+            }
+        }
+        return null
+    }
+    if(!view||!annotation.anchor.cfi)return null
+    const resolved=await view.resolveNavigation(annotation.anchor.cfi)
+    const part=resolved&&getContents(view).find(part=>part.index===resolved.index)
+    const range=part&&resolved.anchor?.(part.doc)
+    return range?.getClientRects?()=>[...range.getClientRects()].map(rect=>annotationBounds(rect,part.doc)).find(Boolean):null
+}
+async function openAnnotation(command,revision){
+    const {id,request}=command
+    const reply=(outcome,geometry)=>emit('annotationResult',{id,request,outcome,...geometry})
+    const owns=()=>revision===annotationNavigationRevision
+    if(!owns())return reply('superseded')
+    const annotation=annotations.find(a=>a.id===id)
+    if(!annotation)return reply('deleted')
+    if(pdf&&pdfLayoutPaused)return reply('geometryUnavailable')
+    if(pdf)clearPdfSelection()
+    if(!await dispatchCommand({action:'goto',anchor:annotation.anchor,forAnnotation:true})){
+        return reply(owns()?'unresolved':'superseded')
+    }
+    // Section mounting and PDF text/canvas painting can complete after goto.
+    // Briefly allow those existing render jobs to produce visible geometry.
+    for(let attempt=0;attempt<12;attempt++){
+        if(!owns())return reply('superseded')
+        if(!annotations.some(a=>a.id===id))return reply('deleted')
+        try{
+            const measure=await measureAnnotation(annotation)
+            if(!owns())return reply('superseded')
+            const geometry=measure&&activateAnnotation(id,measure,false)
+            if(geometry)return reply('activated',geometry)
+        }catch(error){return reply('unresolved')}
+        await new Promise(resolve=>setTimeout(resolve,50))
+    }
+    return reply(owns()?'geometryUnavailable':'superseded')
+}
 async function dispatchCommand(c){
     if(c.session!=null&&c.session!==session)return
     try{
     if(['goto','back','forward','next','previous','advanceSpeech'].includes(c.action)){cancelRegion();userNavigation();noteGeneration++;for(const dialog of document.querySelectorAll('dialog[open]'))dialog.close()}
     switch(c.action){
     case 'activateAnnotation':{
-        const a=annotations.find(item=>item.id===c.id)
-        if(!a)break
-        await paintAnnotationIndicators()
-        const marker=annotationIndicators.get(a.id)
-        if(marker&&a.annotationKind==='bookmark'){
-            activateAnnotation(a.id,()=>{
-                const marker=annotationIndicators.get(a.id)
-                return marker?annotationBounds(marker.getBoundingClientRect()):null
-            })
-        }else if(a.annotationKind==='region'&&a.anchor.kind!=='comic'){
-            activateAnnotation(a.id,()=>{
-                const rect=visualRegionRect(a)
-                return rect?annotationBounds(rect):null
-            })
-        }else if(isComic()&&a.annotationKind==='region'){
-            activateAnnotation(a.id,()=>{
-                const part=getContents(view).find(part=>part.index===a.anchor.page)
-                const mark=part&&[...part.doc.querySelectorAll('[data-region-id]')].find(mark=>mark.dataset.regionId===a.id)
-                return mark?annotationBounds(mark.getBoundingClientRect(),part.doc):null
-            })
-        }else if(pdf){
-            activateAnnotation(a.id,()=>{
-                const page=pages[a.anchor.page]
-                const mark=page&&[...page.element.querySelectorAll('.annotation-mark[data-id]')].find(mark=>mark.dataset.id===a.id)
-                return mark?annotationBounds(mark.getBoundingClientRect()):null
-            })
-        }else if(view&&a.anchor.cfi){
-            const part=getContents(view).find(part=>part.index===a.anchor.index)
-            const resolved=part&&await view.resolveNavigation(a.anchor.cfi)
-            const anchor=resolved?.anchor?.(part.doc)
-            const sample=()=>anchor?.getClientRects&&[...anchor.getClientRects()].map(rect=>annotationBounds(rect,part.doc)).find(Boolean)
-            if(part&&anchor)activateAnnotation(a.id,sample)
+        const annotation=annotations.find(a=>a.id===c.id)
+        if(annotation){
+            const measure=await measureAnnotation(annotation)
+            if(measure)activateAnnotation(c.id,measure)
         }
         break
     }
@@ -1897,7 +1947,18 @@ async function dispatchCommand(c){
             await gotoEpub(visual&&source.format==='fb2'?{...source,kind:'fb2'}:source)
             if(visual){
                 const target=regionTarget(source,visualRegionTargets())
-                if(!target)throw Error(strings.navigationInterrupted)
+                if(!target){
+                    const part=getContents(view).find(part=>part.index===source.index)
+                    if(part&&source.kind==='illustration-region'&&
+                        structuralElement(part.doc.body,source.elementPath)?.localName!==source.elementKind){
+                        throw Error(strings.navigationInterrupted)
+                    }
+                    if(part&&source.kind==='fixed-region'&&!intrinsicSize(part.doc,part.doc.defaultView.frameElement)
+                        .every((value,index)=>Math.abs(value-source.intrinsicSize[index])<1e-6)){
+                        throw Error(strings.navigationInterrupted)
+                    }
+                    if(!c.forAnnotation)throw Error(strings.navigationInterrupted)
+                }
                 scheduleVisualRegions()
             }
             if(fixedLayout)remember()
@@ -1914,7 +1975,7 @@ async function dispatchCommand(c){
             remember()
         }
         if(c.request!=null&&owner===session)emit('navigationResult',{request:c.request})
-        break
+        return true
     }
     case 'back':if(fixedLayout){if(historyIndex>0){const target=historyIndex-1;await gotoEpub(history[target]);historyIndex=target;reportNavigation()}}else if(view)view.history.back();else if(historyIndex>0){historyIndex--;await gotoPdf(history[historyIndex])}break
     case 'forward':if(fixedLayout){if(historyIndex<history.length-1){const target=historyIndex+1;await gotoEpub(history[target]);historyIndex=target;reportNavigation()}}else if(view)view.history.forward();else if(historyIndex<history.length-1){historyIndex++;await gotoPdf(history[historyIndex])}break
@@ -1928,7 +1989,7 @@ async function dispatchCommand(c){
     case 'thumbnailWindow':setThumbnailWindow(c.pages,c.request);break
     case 'thumbnail':if((pdf||isComic())&&validPage(c.page,pdf?.numPages??view.book.sections.length))queueThumbnail(c.page,c.request);break
     case 'flush':await appearanceOperation;await annotationOperation;if(isComic())captureComicLocation();else if(pdf)capturePdfLocation();emit('location',location);emit('flushed',{request:c.request});break
-    }}catch(e){if(isComic()&&view?.book?.releaseExcept)view.book.releaseExcept(new Set(getContents(view).map(x=>x.index)));if(c.action==='appearance'){if(c.request!=null)emit('appearanceResult',{request:c.request,message:String(e)});else emit('navigationError',{message:String(e)});return}if(c.action==='goto'&&c.request!=null)emit('navigationResult',{request:c.request,message:String(e)});if(e.cacheFailureReported||c.action==='open'&&cacheFailureReported)return;emit(['goto','back','forward','next','previous','advanceSpeech'].includes(c.action)?'navigationError':'error',{message:String(e),cacheFailure:c.action==='open'&&c.format!=='pdf'})}
+    }}catch(e){if(c.forAnnotation)return false;if(isComic()&&view?.book?.releaseExcept)view.book.releaseExcept(new Set(getContents(view).map(x=>x.index)));if(c.action==='appearance'){if(c.request!=null)emit('appearanceResult',{request:c.request,message:String(e)});else emit('navigationError',{message:String(e)});return}if(c.action==='goto'&&c.request!=null)emit('navigationResult',{request:c.request,message:String(e)});if(e.cacheFailureReported||c.action==='open'&&cacheFailureReported)return;emit(['goto','back','forward','next','previous','advanceSpeech'].includes(c.action)?'navigationError':'error',{message:String(e),cacheFailure:c.action==='open'&&c.format!=='pdf'})}
 }
 const thumbnails=[],thumbnailPending=new Map(),thumbnailTasks=new Map();let thumbnailRunning=0,thumbnailEpoch=0,thumbnailRequest=0
 function setThumbnailWindow(indices,request){

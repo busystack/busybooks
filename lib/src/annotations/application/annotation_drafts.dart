@@ -330,7 +330,7 @@ class AnnotationDraftController extends Notifier<AnnotationDraftState> {
     }
   }
 
-  Future<void> discard(
+  Future<bool> discard(
     String id, {
     required Future<bool> Function() confirm,
   }) async {
@@ -340,17 +340,19 @@ class AnnotationDraftController extends Notifier<AnnotationDraftState> {
       );
     }
     final target = state.drafts[id], source = state.sources[id];
-    if (target == null || source == null) return;
+    if (target == null || source == null) return false;
     if (target.creating) {
       // The hold starts before confirmation and settles any insertion. Only
       // this explicit creation can be removed; later edits keep their intent.
-      return ref
+      var accepted = false;
+      await ref
           .read(workspaceControllerProvider.notifier)
           .deleteAnnotation(
             id,
-            confirm: confirm,
+            confirm: () async => accepted = await confirm(),
             discardedCreationRevision: target.revision,
           );
+      return accepted;
     }
     // Capture the edit and its baseline before displaying the confirmation.
     final hold = _hold(id);
@@ -360,7 +362,7 @@ class AnnotationDraftController extends Notifier<AnnotationDraftState> {
     try {
       final accepted = await confirm();
       await _settleSave(id);
-      if (!accepted) return;
+      if (!accepted) return false;
       baseline ??= (await baselineLookup!).note;
       await ref.read(workspaceControllerProvider.notifier).updateAnnotation(
         id,
@@ -378,6 +380,7 @@ class AnnotationDraftController extends Notifier<AnnotationDraftState> {
           },
         );
       }
+      return true;
     } catch (error) {
       failure = error;
       final current = state.drafts[id];

@@ -25,6 +25,9 @@ class AnnotationPopover {
               std::unique_ptr<flutter::MethodResult<Value>> result);
   bool Open(const Map& args);
   void Position();
+  void UpdateFont(UINT dpi);
+  void ScrollTo(int offset);
+  void RevealControl(HWND control);
   void SetEditing(bool editing);
   void Send(const char* action, const std::wstring* value = nullptr);
   HWND Button(const Map& args, const char* label, int command);
@@ -53,9 +56,16 @@ class AnnotationPopover {
   std::array<double, 4> anchor_{}, viewport_{};
   std::wstring note_, add_label_, edit_label_;
   int64_t id_ = 0;
+  int64_t input_revision_ = 0;
+  UINT font_dpi_ = 0;
+  int content_height_ = 0;
+  int client_height_ = 0;
+  int scroll_offset_ = 0;
   bool editing_ = false;
   bool syncing_ = false;
   bool failed_ = false;
+  bool has_note_ = false;
+  bool suspended_ = false;
 };
 
 #endif  // RUNNER_ANNOTATION_POPOVER_H_

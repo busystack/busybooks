@@ -33,6 +33,13 @@ final class AnnotationPopoverPresentation {
   bool _inputRejected = false;
   bool _unavailable = false;
   Rect? _readerAnchor;
+  int _inputRevision = 0;
+  int? _confirmingDiscard;
+
+  void surfaceHidden({required bool modal}) {
+    if (modal && _confirmingDiscard == _id) return;
+    unawaited(dismiss());
+  }
 
   void attach() => annotationPopoverChannel.setMethodCallHandler(_event);
 
@@ -64,6 +71,7 @@ final class AnnotationPopoverPresentation {
     Rect anchor,
     int? activation, {
     Rect? readerBounds,
+    bool editing = false,
   }) async {
     final session = reader.sessionId;
     final viewport = readerBounds ?? reader.viewport;
@@ -81,8 +89,9 @@ final class AnnotationPopoverPresentation {
     _session = session;
     _bookId = annotation.bookId;
     _annotationId = annotation.id;
-    _editing = false;
+    _editing = editing;
     _inputRejected = false;
+    _inputRevision = 0;
     _unavailable = activation == null;
     _readerAnchor = activation == null ? null : anchor.shift(-viewport.topLeft);
     final labels = context.l10n;
@@ -105,6 +114,8 @@ final class AnnotationPopoverPresentation {
       'border': surface.floatingBorder.toARGB32(),
       'foreground': surface.foreground.toARGB32(),
       'note': drafts.effectiveNote(annotation),
+      'hasNote': drafts.effectiveNote(annotation).trim().isNotEmpty,
+      'editing': editing,
       'message': drafts.drafts[annotation.id]?.error == null
           ? ''
           : labels.noteSaveFailed,
@@ -205,6 +216,7 @@ final class AnnotationPopoverPresentation {
           ? ''
           : context.l10n.noteSaveFailed,
       if (!_editing) 'note': drafts.effectiveNote(annotation),
+      'hasNote': drafts.effectiveNote(annotation).trim().isNotEmpty,
     });
   }
 
@@ -229,6 +241,9 @@ final class AnnotationPopoverPresentation {
       case 'change':
         final value = event['value'];
         if (!_editing || value is! String) return;
+        if (event['inputRevision'] case final int inputRevision) {
+          _inputRevision = inputRevision;
+        }
         _inputRejected = !validAnnotationText(value);
         if (!_inputRejected) notes.edit(annotation, value);
         await refresh();
@@ -246,18 +261,7 @@ final class AnnotationPopoverPresentation {
         }
         await refresh();
       case 'discard':
-        if (context.mounted) {
-          await notes.discard(
-            annotation.id,
-            confirm: () => confirm(
-              context,
-              context.l10n.discard,
-              context.l10n.discardNoteHelp,
-              destructive: true,
-            ),
-          );
-          await refresh();
-        }
+        await _discard(annotation, notes);
       case final String action when action.startsWith('color:'):
         final color = action.substring('color:'.length);
         if (!const {'yellow', 'green', 'blue', 'pink'}.contains(color)) return;
@@ -269,6 +273,59 @@ final class AnnotationPopoverPresentation {
         if (reader.stateBookId == annotation.bookId) {
           await reader.syncAnnotations();
         }
+    }
+  }
+
+  Future<void> _discard(
+    ReadingAnnotation annotation,
+    AnnotationDraftController notes,
+  ) async {
+    final id = _id!;
+    if (_confirmingDiscard == id) return;
+    _confirmingDiscard = id;
+    try {
+      final restored = await notes.discard(
+        annotation.id,
+        confirm: () async {
+          await _invoke<void>('suspend', {'id': id});
+          if (!context.mounted || _id != id) return false;
+          return confirm(
+            context,
+            context.l10n.discard,
+            context.l10n.discardNoteHelp,
+            destructive: true,
+            acceptLabel: context.l10n.discard,
+          );
+        },
+      );
+      if (!restored || _id != id) return;
+      final current = _annotation;
+      if (current == null) {
+        await dismiss();
+        return;
+      }
+      final drafts = ref.read(annotationDraftsProvider);
+      final text = drafts.effectiveNote(current);
+      final keepEditing = _editing && drafts.drafts[current.id] != null;
+      final revision = _inputRevision;
+      final synchronized = await _invoke<bool>('restoreEditor', {
+        'id': id,
+        'inputRevision': revision,
+        'note': text,
+        'hasNote': text.trim().isNotEmpty,
+        'editing': keepEditing,
+      });
+      if (_id != id) return;
+      if (synchronized == true && revision == _inputRevision) {
+        _editing = keepEditing;
+        _inputRejected = false;
+      }
+      await refresh();
+    } catch (_) {
+      if (_id == id) await refresh();
+    } finally {
+      if (_confirmingDiscard == id) _confirmingDiscard = null;
+      if (_id == id) await _invoke<void>('resume', {'id': id});
     }
   }
 

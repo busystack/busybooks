@@ -780,7 +780,7 @@ abstract class AppLocalizations {
   /// No description provided for @backupHelp.
   ///
   /// In en, this message translates to:
-  /// **'Backup & Restore Reading Data includes collections, reading positions, annotations, private notes and preferences. Original book files are excluded.'**
+  /// **'Backup & Restore Reading Data includes collections, reading positions, annotations, notes and preferences. Original book files are excluded.'**
   String get backupHelp;
 
   /// No description provided for @restoreWarning.
@@ -1536,7 +1536,7 @@ abstract class AppLocalizations {
   /// No description provided for @removeAnnotationHelp.
   ///
   /// In en, this message translates to:
-  /// **'Delete this saved item and its private note?'**
+  /// **'Delete this annotation and its note?'**
   String get removeAnnotationHelp;
 
   /// No description provided for @moveBook.
@@ -2178,7 +2178,7 @@ abstract class AppLocalizations {
   /// No description provided for @regionPreviewUnavailable.
   ///
   /// In en, this message translates to:
-  /// **'Region preview unavailable. The private note is still accessible.'**
+  /// **'Region preview unavailable. The note is still accessible.'**
   String get regionPreviewUnavailable;
 
   /// No description provided for @regionPreviewLoading.

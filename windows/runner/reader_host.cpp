@@ -169,7 +169,7 @@ ReaderHost::ReaderHost(HWND parent,flutter::BinaryMessenger* messenger):parent_(
       const auto* session=value?std::get_if<std::string>(value):nullptr;
       if(!session){result->Error("reader-focus","Missing focus owner");return;}
       HWND owner=GetAncestor(parent_,GA_ROOT);
-      if(*session==session_&&controller_&&visible_&&!IsIconic(owner)&&GetForegroundWindow()==owner)controller_->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+      if(!annotation_popover_->visible()&&*session==session_&&controller_&&visible_&&!IsIconic(owner)&&GetForegroundWindow()==owner)controller_->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
     }else if(name=="visible"){
       auto value=call.arguments()?std::get_if<bool>(call.arguments()):nullptr;visible_=value&&*value;if(!visible_){focused_=false;}if(controller_)controller_->put_IsVisible(visible_);
       // Leave an open note editor in control while the reader's bounds settle.

@@ -31,6 +31,7 @@ class BookSidebarState {
     this.scroll = const {},
     this.focusedOutline,
     this.selectedAnnotation,
+    this.annotationRecovery,
     this.filter = AnnotationTypeFilter.all,
     this.sort = AnnotationSort.bookOrder,
     this.withNotes = false,
@@ -46,6 +47,7 @@ class BookSidebarState {
   final Set<String> expanded, knownBranches;
   final Map<String, double> scroll;
   final String? focusedOutline, selectedAnnotation;
+  final AnnotationOpenRequest? annotationRecovery;
   final AnnotationTypeFilter filter;
   final AnnotationSort sort;
   final int reveal;
@@ -62,6 +64,8 @@ class BookSidebarState {
     Map<String, double>? scroll,
     String? focusedOutline,
     String? selectedAnnotation,
+    AnnotationOpenRequest? annotationRecovery,
+    bool clearRecovery = false,
     AnnotationTypeFilter? filter,
     AnnotationSort? sort,
     bool clearAnnotation = false,
@@ -82,6 +86,9 @@ class BookSidebarState {
     selectedAnnotation: clearAnnotation
         ? null
         : selectedAnnotation ?? this.selectedAnnotation,
+    annotationRecovery: clearRecovery
+        ? null
+        : annotationRecovery ?? this.annotationRecovery,
     filter: filter ?? this.filter,
     sort: sort ?? this.sort,
     withNotes: withNotes ?? this.withNotes,
@@ -275,6 +282,27 @@ class BookSidebarController extends Notifier<BookSidebarState> {
 
   void selectAnnotation(String id) =>
       state = state.copy(selectedAnnotation: id);
+
+  void recoverAnnotation(AnnotationOpenRequest request) {
+    final annotation = request.annotation;
+    if (!state.open || state.panel != BookSidebarPanel.annotations) return;
+    final notes = ref.read(annotationDraftsProvider);
+    state = state.copy(
+      selectedAnnotation: annotation.id,
+      filter: state.filter.includes(annotation)
+          ? state.filter
+          : AnnotationTypeFilter.all,
+      withNotes:
+          state.withNotes && notes.effectiveNote(annotation).trim().isNotEmpty,
+      annotationRecovery: request,
+    );
+  }
+
+  void finishAnnotationRecovery(AnnotationOpenRequest request) {
+    if (identical(state.annotationRecovery, request)) {
+      state = state.copy(clearRecovery: true);
+    }
+  }
 }
 
 final bookSidebarProvider = NotifierProvider.autoDispose

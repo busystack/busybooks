@@ -359,7 +359,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get backupHelp =>
-      'Backup & Restore Reading Data includes collections, reading positions, annotations, private notes and preferences. Original book files are excluded.';
+      'Backup & Restore Reading Data includes collections, reading positions, annotations, notes and preferences. Original book files are excluded.';
 
   @override
   String get restoreWarning =>
@@ -763,8 +763,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get showInReading => 'Show in Reading';
 
   @override
-  String get removeAnnotationHelp =>
-      'Delete this saved item and its private note?';
+  String get removeAnnotationHelp => 'Delete this annotation and its note?';
 
   @override
   String get moveBook => 'Move Book';
@@ -1114,7 +1113,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get regionPreviewUnavailable =>
-      'Region preview unavailable. The private note is still accessible.';
+      'Region preview unavailable. The note is still accessible.';
 
   @override
   String get regionPreviewLoading => 'Loading region preview';

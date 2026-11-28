@@ -34,6 +34,10 @@ class LinuxPageFrame extends StatefulWidget {
   final int sidebarTransitionGeneration;
   final VoidCallback? onSidebarDismiss;
 
+  static bool sidebarReadyOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_SidebarReady>()?.ready ??
+      true;
+
   @override
   State<LinuxPageFrame> createState() => _LinuxPageFrameState();
 }
@@ -249,7 +253,10 @@ class _LinuxPageFrameState extends State<LinuxPageFrame>
                         excluding: !sidebarInteractive,
                         child: ColoredBox(
                           color: colors.sidebar,
-                          child: retainedSidebar,
+                          child: _SidebarReady(
+                            ready: sidebarInteractive,
+                            child: retainedSidebar,
+                          ),
                         ),
                       ),
                     ),
@@ -287,7 +294,10 @@ class _LinuxPageFrameState extends State<LinuxPageFrame>
                             widthFactor: widthFactor,
                             child: Offstage(
                               offstage: presentedWidth == 0,
-                              child: sidebar,
+                              child: _SidebarReady(
+                                ready: sidebarInteractive,
+                                child: sidebar,
+                              ),
                             ),
                           ),
                         ),
@@ -344,4 +354,13 @@ class BusyBooksLinuxBrandHeader extends StatelessWidget {
       ),
     );
   }
+}
+
+class _SidebarReady extends InheritedWidget {
+  const _SidebarReady({required this.ready, required super.child});
+
+  final bool ready;
+
+  @override
+  bool updateShouldNotify(_SidebarReady oldWidget) => ready != oldWidget.ready;
 }

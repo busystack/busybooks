@@ -361,7 +361,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get backupHelp =>
-      'Sicherung und Wiederherstellung von Lesedaten umfasst Sammlungen, Lesepositionen, Anmerkungen, private Notizen und Einstellungen. Originalbuchdateien sind ausgeschlossen.';
+      'Sicherung und Wiederherstellung von Lesedaten umfasst Sammlungen, Lesepositionen, Anmerkungen, Notizen und Einstellungen. Originalbuchdateien sind ausgeschlossen.';
 
   @override
   String get restoreWarning =>
@@ -770,8 +770,7 @@ class AppLocalizationsDe extends AppLocalizations {
   String get showInReading => 'In Leseansicht zeigen';
 
   @override
-  String get removeAnnotationHelp =>
-      'Diesen gespeicherten Eintrag und seine private Notiz löschen?';
+  String get removeAnnotationHelp => 'Diese Anmerkung und ihre Notiz löschen?';
 
   @override
   String get moveBook => 'Buch verschieben';
@@ -1128,7 +1127,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get regionPreviewUnavailable =>
-      'Bereichsvorschau nicht verfügbar. Die private Notiz bleibt zugänglich.';
+      'Bereichsvorschau nicht verfügbar. Die Notiz bleibt zugänglich.';
 
   @override
   String get regionPreviewLoading => 'Bereichsvorschau wird geladen';

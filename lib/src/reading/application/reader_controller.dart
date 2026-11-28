@@ -36,6 +36,42 @@ final readerStartupTimeoutProvider = Provider<Duration>(
   (_) => const Duration(seconds: 45),
 );
 
+enum AnnotationOpenOutcome {
+  activated,
+  unresolved,
+  geometryUnavailable,
+  deleted,
+  cancelled,
+  superseded,
+  sessionChanged;
+
+  bool get recoverable => this == unresolved || this == geometryUnavailable;
+}
+
+final class AnnotationOpenRequest {
+  AnnotationOpenRequest._(
+    this.id,
+    this.annotation,
+    this.editing,
+    this._ownsRoute,
+  );
+
+  final int id;
+  final ReadingAnnotation annotation;
+  final bool editing;
+  final bool Function() _ownsRoute;
+  final _finished = Completer<AnnotationOpenOutcome>();
+  final _geometry = Completer<Map<String, dynamic>>();
+  String? _session;
+  bool deferred = false;
+
+  Future<AnnotationOpenOutcome> get finished => _finished.future;
+
+  void finish(AnnotationOpenOutcome outcome) {
+    if (!_finished.isCompleted) _finished.complete(outcome);
+  }
+}
+
 /// One passage activation, claimed by exactly one publication opening. The
 /// source validator remains live until dispatch, including across route handoff.
 class ReaderJumpRequest {
@@ -44,7 +80,7 @@ class ReaderJumpRequest {
     Map<String, dynamic> anchor,
     this._isCurrent,
     this._validate,
-    this._annotationId,
+    this._annotation,
     this._onReleased,
   ) : _anchor = Map.unmodifiable(
         jsonDecode(jsonEncode(anchor)) as Map<String, dynamic>,
@@ -54,7 +90,7 @@ class ReaderJumpRequest {
   final Map<String, dynamic> _anchor;
   final bool Function()? _isCurrent;
   final Future<bool> Function()? _validate;
-  final String? _annotationId;
+  final AnnotationOpenRequest? _annotation;
   final VoidCallback _onReleased;
   final _finished = Completer<void>();
   int? _openingRevision;
@@ -62,8 +98,11 @@ class ReaderJumpRequest {
   bool _consuming = false;
   Future<void> get finished => _finished.future;
   bool get _live => !_finished.isCompleted && (_isCurrent?.call() ?? true);
-  void cancel() {
+  void cancel([
+    AnnotationOpenOutcome outcome = AnnotationOpenOutcome.cancelled,
+  ]) {
     if (_finished.isCompleted) return;
+    _annotation?.finish(outcome);
     _onReleased();
     _finished.complete();
   }
@@ -451,6 +490,126 @@ class ReaderController extends Notifier<ReaderState> {
       _workspaceVisible &&
       !_suspended;
   ReaderJumpRequest? _pendingJump;
+  AnnotationOpenRequest? _annotationRequest;
+  int _annotationRequestId = 0;
+
+  AnnotationOpenRequest beginAnnotationOpen(
+    ReadingAnnotation annotation, {
+    required bool editing,
+    required bool Function() ownsRoute,
+  }) {
+    _cancelAnnotationOpen(AnnotationOpenOutcome.superseded);
+    return _annotationRequest = AnnotationOpenRequest._(
+      ++_annotationRequestId,
+      annotation,
+      editing,
+      ownsRoute,
+    );
+  }
+
+  void _cancelAnnotationOpen(AnnotationOpenOutcome outcome) {
+    _annotationRequest?.finish(outcome);
+    _annotationRequest = null;
+  }
+
+  ReadingAnnotation? _annotationSource(ReadingAnnotation expected) {
+    final current = ref
+        .read(annotationDraftsProvider)
+        .findAnnotation(
+          expected.bookId,
+          expected.id,
+          ref.read(workspaceControllerProvider).annotations,
+        );
+    return current != null && _sameAnchor(current.anchor, expected.anchor)
+        ? current
+        : null;
+  }
+
+  bool ownsAnnotationRecovery(AnnotationOpenRequest request) =>
+      ref.mounted &&
+      identical(_annotationRequest, request) &&
+      request._ownsRoute() &&
+      (request._session == null || request._session == _session) &&
+      _annotationSource(request.annotation) != null;
+
+  Future<void> _activateAnnotationRequest(
+    AnnotationOpenRequest request, {
+    required bool Function() isCurrent,
+    Future<bool> Function()? validateNavigation,
+  }) async {
+    final session = _session;
+    request._session = session;
+    bool current() =>
+        ref.mounted &&
+        identical(_annotationRequest, request) &&
+        !request._finished.isCompleted &&
+        session == _session &&
+        request._ownsRoute() &&
+        isCurrent();
+    if (!current() || !interactive) {
+      request.finish(AnnotationOpenOutcome.cancelled);
+      return;
+    }
+    try {
+      await _send(
+        'activateAnnotation',
+        {'id': request.annotation.id, 'request': request.id},
+        isCurrent: () => current() && interactive,
+        validateNavigation: validateNavigation,
+      );
+      final result = await Future.any<Map<String, dynamic>?>([
+        request._geometry.future,
+        request.finished.then((_) => null),
+      ]).timeout(const Duration(seconds: 8), onTimeout: () => null);
+      if (request._finished.isCompleted) return;
+      if (session != _session) {
+        request.finish(AnnotationOpenOutcome.sessionChanged);
+      } else if (!current() ||
+          (validateNavigation != null && !await validateNavigation()) ||
+          !current()) {
+        request.finish(AnnotationOpenOutcome.cancelled);
+      } else if (_annotationSource(request.annotation) case final annotation?) {
+        final rect = _selectionRect(result?['rect']);
+        final activation = result?['activation'];
+        switch (result?['outcome']) {
+          case 'activated'
+              when rect != null &&
+                  rect.isFinite &&
+                  rect.overlaps(viewport) &&
+                  activation is int &&
+                  activation > 0 &&
+                  interactive:
+            if (_annotationActivation case (final owner, final revision)
+                when owner == session && revision >= activation) {
+              request.finish(AnnotationOpenOutcome.superseded);
+              return;
+            }
+            _annotationActivation = (session, activation);
+            events.add({
+              'type': 'annotationPopover',
+              'annotation': annotation,
+              'session': session,
+              'activation': activation,
+              'editing': request.editing,
+              'rect': rect,
+              'sourceRect': result?['rect'],
+            });
+            request.finish(AnnotationOpenOutcome.activated);
+          case 'unresolved':
+            request.finish(AnnotationOpenOutcome.unresolved);
+          case 'superseded':
+            request.finish(AnnotationOpenOutcome.superseded);
+          default:
+            request.finish(AnnotationOpenOutcome.geometryUnavailable);
+        }
+      } else {
+        request.finish(AnnotationOpenOutcome.deleted);
+      }
+    } catch (_) {
+      request.finish(AnnotationOpenOutcome.cancelled);
+      rethrow;
+    }
+  }
 
   ReaderJumpRequest deferJump({
     required String bookId,
@@ -458,17 +617,18 @@ class ReaderController extends Notifier<ReaderState> {
     bool useCurrentOpening = false,
     bool Function()? isCurrent,
     Future<bool> Function()? validate,
-    String? openAnnotationId,
+    AnnotationOpenRequest? annotation,
     VoidCallback? onReleased,
   }) {
-    _pendingJump?.cancel();
+    _pendingJump?.cancel(AnnotationOpenOutcome.superseded);
+    if (annotation != null) annotation.deferred = true;
     late final ReaderJumpRequest request;
     request = ReaderJumpRequest._(
       bookId,
       anchor,
       isCurrent,
       validate,
-      openAnnotationId,
+      annotation,
       () {
         if (identical(_pendingJump, request)) _pendingJump = null;
         onReleased?.call();
@@ -490,7 +650,7 @@ class ReaderController extends Notifier<ReaderState> {
       if (state.phase != 'verifying') request._session = _session;
     }
     if (state.bookId == bookId && state.error != null && !_suspended) {
-      request.cancel();
+      request.cancel(AnnotationOpenOutcome.geometryUnavailable);
     }
     return request;
   }
@@ -541,18 +701,17 @@ class ReaderController extends Notifier<ReaderState> {
     try {
       if (request._validate != null && !await request._validate()) return;
       if (!owned() || !interactive) return;
-      await _send(
-        'goto',
-        {'anchor': request._anchor},
-        isCurrent: () => owned() && interactive,
-        validateNavigation: request._validate,
-      );
-      if (request._annotationId case final annotationId?
-          when owned() && interactive) {
-        await _send(
-          'activateAnnotation',
-          {'id': annotationId},
+      if (request._annotation case final annotation?) {
+        await _activateAnnotationRequest(
+          annotation,
           isCurrent: owned,
+          validateNavigation: request._validate,
+        );
+      } else {
+        await _send(
+          'goto',
+          {'anchor': request._anchor},
+          isCurrent: () => owned() && interactive,
           validateNavigation: request._validate,
         );
       }
@@ -669,6 +828,7 @@ class ReaderController extends Notifier<ReaderState> {
   }
 
   Future<void> suspend() async {
+    _cancelAnnotationOpen(AnnotationOpenOutcome.sessionChanged);
     _focusRevision++;
     _pendingJump?.cancel();
     if (state.bookId == null) {
@@ -815,7 +975,7 @@ class ReaderController extends Notifier<ReaderState> {
   ReaderState build() {
     listenSelf((previous, next) {
       if (next.error != null && _pendingJump?.bookId == next.bookId) {
-        _pendingJump?.cancel();
+        _pendingJump?.cancel(AnnotationOpenOutcome.geometryUnavailable);
       }
       if (previous?.error != next.error) {
         _invalidateLayoutVisibility();
@@ -871,6 +1031,17 @@ class ReaderController extends Notifier<ReaderState> {
           }
           return;
         }
+        if (msg['type'] == 'annotationResult') {
+          final request = _annotationRequest;
+          if (request != null &&
+              msg['request'] == request.id &&
+              msg['id'] == request.annotation.id &&
+              request._session == _session &&
+              !request._geometry.isCompleted) {
+            request._geometry.complete(msg);
+          }
+          return;
+        }
 
         final operation = _eventTail.then((_) => _event(msg));
         _eventTail = operation.catchError((Object error) {
@@ -887,6 +1058,7 @@ class ReaderController extends Notifier<ReaderState> {
       unawaited(_dismissSelectionMenu());
       unawaited(_dismissAppearanceMenu());
       _pendingJump?.cancel();
+      _cancelAnnotationOpen(AnnotationOpenOutcome.sessionChanged);
       _finishSearchWaiters(false);
       _invalidateLookup();
       for (final pending in _appearanceResults.values) {
@@ -913,6 +1085,18 @@ class ReaderController extends Notifier<ReaderState> {
         unawaited(syncAnnotations().catchError((Object _) {}));
       }
     });
+    ref.listen(annotationDraftsProvider, (before, after) {
+      if (state.ready &&
+          !_suspended &&
+          before != null &&
+          annotations.any(
+            (a) =>
+                before.effectiveNote(a).trim().isNotEmpty !=
+                after.effectiveNote(a).trim().isNotEmpty,
+          )) {
+        unawaited(syncAnnotations().catchError((Object _) {}));
+      }
+    });
     return const ReaderState();
   }
 
@@ -924,16 +1108,20 @@ class ReaderController extends Notifier<ReaderState> {
       .where((x) => x.bookId == state.bookId)
       .toList();
   // The publication surface receives only fields needed to draw annotations.
-  List<Map<String, dynamic>> get _rendererAnnotations => [
-    for (final a in annotations)
-      {
-        'id': a.id,
-        'annotationKind': a.kind,
-        'anchor': a.anchor,
-        'color': a.color,
-        'hasNote': a.note.trim().isNotEmpty,
-      },
-  ];
+  List<Map<String, dynamic>> get _rendererAnnotations {
+    final drafts = ref.read(annotationDraftsProvider);
+    return [
+      for (final a in annotations)
+        {
+          'id': a.id,
+          'annotationKind': a.kind,
+          'anchor': a.anchor,
+          'color': a.color,
+          'hasNote': drafts.effectiveNote(a).trim().isNotEmpty,
+        },
+    ];
+  }
+
   Map<String, dynamic> get appearance =>
       book?.appearance ??
       (ref.read(appSettingsControllerProvider).data[appearanceDefaultsKey]
@@ -967,6 +1155,12 @@ class ReaderController extends Notifier<ReaderState> {
     bool Function()? isCurrent,
   }) async {
     if (!cacheRecovery) _cacheRecoveryAttempted = false;
+    final annotation = _annotationRequest;
+    if (annotation != null &&
+        (annotation.annotation.bookId != id ||
+            annotation._session != null && (force || state.bookId != id))) {
+      _cancelAnnotationOpen(AnnotationOpenOutcome.sessionChanged);
+    }
     _suspended = false;
     final current = ref.read(workspaceControllerProvider).bookById(id);
     if (current == null || !(isCurrent?.call() ?? true)) {
@@ -1386,6 +1580,7 @@ class ReaderController extends Notifier<ReaderState> {
               rect.overlaps(viewport)) {
             final previous = _annotationActivation;
             if (previous?.$1 == _session && previous!.$2 >= activation) return;
+            _cancelAnnotationOpen(AnnotationOpenOutcome.superseded);
             _annotationActivation = (_session, activation);
             events.add({
               'type': 'annotationPopover',
@@ -1791,7 +1986,10 @@ class ReaderController extends Notifier<ReaderState> {
         return;
       }
       if (!current()) return;
-      if (navigation) _revealOnLocation = true;
+      if (navigation) {
+        _cancelAnnotationOpen(AnnotationOpenOutcome.superseded);
+        _revealOnLocation = true;
+      }
       await readerChannel.invokeMethod<void>(
         'dispatch',
         jsonEncode(frames.single),
@@ -1806,7 +2004,10 @@ class ReaderController extends Notifier<ReaderState> {
       }
       for (final frame in frames) {
         if (!current()) return;
-        if (navigation) _revealOnLocation = true;
+        if (navigation) {
+          _cancelAnnotationOpen(AnnotationOpenOutcome.superseded);
+          _revealOnLocation = true;
+        }
         await readerChannel.invokeMethod<void>('dispatch', jsonEncode(frame));
       }
     }
@@ -2067,7 +2268,11 @@ class ReaderController extends Notifier<ReaderState> {
           _suspended ||
           state.error != null ||
           state.modalFrame != null) {
-        events.add({'type': 'annotationSurfaceHidden', 'session': session});
+        events.add({
+          'type': 'annotationSurfaceHidden',
+          'session': session,
+          'modal': _routeVisible && !_suspended && state.modalFrame != null,
+        });
       }
       // PDF display tasks use the engine's normal animation-frame scheduler.
       // Drain while native frames are available, then prevent automatic layout
@@ -2200,8 +2405,11 @@ class ReaderController extends Notifier<ReaderState> {
     Map<String, dynamic> anchor, {
     required String bookId,
     Future<bool> Function()? validateNavigation,
-    String? openAnnotationId,
+    AnnotationOpenRequest? annotation,
   }) async {
+    if (annotation == null) {
+      _cancelAnnotationOpen(AnnotationOpenOutcome.superseded);
+    }
     if (state.bookId != bookId || !interactive) return;
     final session = _session;
     if (!await _dismissForSidebar() || !ref.mounted) return;
@@ -2225,22 +2433,22 @@ class ReaderController extends Notifier<ReaderState> {
       });
       return;
     }
-    await _send(
-      'goto',
-      {'anchor': anchor},
-      isCurrent: () =>
-          ref.mounted &&
-          session == _session &&
-          state.bookId == bookId &&
-          interactive,
-      validateNavigation: validateNavigation,
-    );
-    if (openAnnotationId != null) {
+    bool current() =>
+        ref.mounted &&
+        session == _session &&
+        state.bookId == bookId &&
+        interactive;
+    if (annotation != null) {
+      await _activateAnnotationRequest(
+        annotation,
+        isCurrent: current,
+        validateNavigation: validateNavigation,
+      );
+    } else {
       await _send(
-        'activateAnnotation',
-        {'id': openAnnotationId},
-        isCurrent: () =>
-            session == _session && state.bookId == bookId && interactive,
+        'goto',
+        {'anchor': anchor},
+        isCurrent: current,
         validateNavigation: validateNavigation,
       );
     }
@@ -2850,7 +3058,12 @@ class ReaderController extends Notifier<ReaderState> {
       _annotationActivation == (session, activation) &&
       interactive;
 
-  void recoverAnnotation(ReadingAnnotation annotation, Rect anchor, Rect area) {
+  void recoverAnnotation(
+    ReadingAnnotation annotation,
+    Rect anchor,
+    Rect area, {
+    bool editing = false,
+  }) {
     if (annotation.bookId != state.bookId ||
         !anchor.isFinite ||
         !area.isFinite ||
@@ -2863,6 +3076,7 @@ class ReaderController extends Notifier<ReaderState> {
       'annotation': annotation,
       'rect': anchor,
       'area': area,
+      'editing': editing,
     });
   }
 
@@ -2946,6 +3160,7 @@ class ReaderController extends Notifier<ReaderState> {
   }
 
   Future<void> close() async {
+    _cancelAnnotationOpen(AnnotationOpenOutcome.sessionChanged);
     await _dismissSelectionMenu();
     await _dismissAppearanceMenu();
     _focusRevision++;

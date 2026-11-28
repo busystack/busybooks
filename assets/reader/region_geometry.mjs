@@ -7,6 +7,30 @@ export function intersection(a,b) {
     const width=Math.min(a.right,b.right)-left,height=Math.min(a.bottom,b.bottom)-top
     return width>0&&height>0?box(left,top,width,height):null
 }
+
+// Place the button near the top edge of the visible mark. Spread coincident
+// buttons across rows so that each annotation retains its own hit target.
+export function regionIndicatorPosition(rect,viewport,occupied) {
+    if(!rect)return null
+    const size=18,gap=3,step=size+gap
+    if(viewport.width<size||viewport.height<size)return null
+    const right=viewport.right-size,bottom=viewport.bottom-size
+    const startX=Math.max(viewport.left,Math.min(right,rect.right-size))
+    const startY=Math.max(viewport.top,Math.min(bottom,rect.top-size-gap))
+    const columns=Math.floor(viewport.width/step)+1
+    const rows=Math.floor(viewport.height/step)+1
+    for(let row=0;row<rows;row++){
+        const y=startY+row*step<=bottom?startY+row*step:viewport.top+(row-Math.floor((bottom-startY)/step)-1)*step
+        if(y>bottom)continue
+        for(let column=0;column<columns;column++){
+            const x=startX-column*step>=viewport.left?startX-column*step:right-(column-Math.floor((startX-viewport.left)/step)-1)*step
+            if(x<viewport.left)continue
+            const candidate=box(x,y,size,size)
+            if(!occupied.some(other=>intersection(candidate,other)))return candidate
+        }
+    }
+    return null
+}
 export function toAbsolute(rect,bounds) {
     return box(bounds.left+rect[0]*bounds.width,bounds.top+rect[1]*bounds.height,
         rect[2]*bounds.width,rect[3]*bounds.height)
