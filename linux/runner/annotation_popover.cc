@@ -257,6 +257,7 @@ void AnnotationPopover::Open(FlValue* args) {
   gtk_box_pack_start(GTK_BOX(content), scroll_, FALSE, FALSE, 0);
   text_ = gtk_text_view_new();
   gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(text_), GTK_WRAP_WORD_CHAR);
+  gtk_text_view_set_accepts_tab(GTK_TEXT_VIEW(text_), FALSE);
   gtk_widget_set_name(text_, "busybooks-annotation-note");
   atk_object_set_name(gtk_widget_get_accessible(text_), String(args, "noteLabel"));
   gtk_container_add(GTK_CONTAINER(scroll_), text_);
