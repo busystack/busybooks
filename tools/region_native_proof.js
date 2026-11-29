@@ -80,9 +80,18 @@
         post({type:'formatSaved',anchor,annotations:saved})
     }
     const before = geometry(await poll(mark, 'Annotation unavailable before resize'))
+    const pdfPage = () => document.querySelector(`.pdf-page[data-index="${annotation.anchor.page}"]`)
+    const previousPage = pdfPage()
     post({type: 'formatResize'})
     await poll(() => innerWidth < 900, 'The native window did not resize')
-    await wait(200)
+    if (previousPage) {
+        await poll(() => {
+            const current = pdfPage()
+            return current !== previousPage && current?.querySelector('canvas')
+        }, 'The resized PDF did not replace and render its original page')
+    } else {
+        await wait(200)
+    }
     await busybooks.dispatch({action:'goto',anchor:annotation.anchor,request:25})
     const navigation = await poll(() => events.find(e => e.type === 'navigationResult' && e.request === 25),
         'Annotation navigation was not acknowledged')
