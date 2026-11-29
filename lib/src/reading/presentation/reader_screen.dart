@@ -665,6 +665,14 @@ class _NativeReaderSurfaceState extends ConsumerState<_NativeReaderSurface>
   Widget build(BuildContext context) {
     final colors = BusyBooksSurfaceColors.of(context),
         theme = Theme.of(context);
+    final readerState = ref.watch(readerControllerProvider);
+    // Flutter's Wayland subsurface is above the GTK parent buffer. Leave
+    // these pixels to the existing native reader and its annotation editor.
+    final showNativeContent =
+        theme.platform == TargetPlatform.linux &&
+        widget.active &&
+        readerState.surfaceVisible &&
+        readerState.modalFrame == null;
     final chrome = <String, dynamic>{
       'dark': theme.brightness == Brightness.dark,
       'accent': theme.colorScheme.primary.toARGB32(),
@@ -700,12 +708,9 @@ class _NativeReaderSurfaceState extends ConsumerState<_NativeReaderSurface>
       child: _ReaderSurfaceBounds(
         onBounds: _acceptBounds,
         child: ColoredBox(
-          color: BusyBooksSurfaceColors.of(context).view,
-          child: ref.watch(readerControllerProvider).modalFrame != null
-              ? RawImage(
-                  image: ref.watch(readerControllerProvider).modalFrame,
-                  fit: BoxFit.fill,
-                )
+          color: showNativeContent ? Colors.transparent : colors.view,
+          child: readerState.modalFrame != null
+              ? RawImage(image: readerState.modalFrame, fit: BoxFit.fill)
               : const SizedBox.expand(),
         ),
       ),

@@ -1,7 +1,7 @@
 // Adapted from BusyMark command registry. Product catalog is independent.
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter/services.dart';
 
 import 'busybooks_shortcuts.dart';

@@ -114,6 +114,9 @@ class _BookWorkspaceScreenState extends ConsumerState<BookWorkspaceScreen> {
         MediaQuery.sizeOf(context).width <
         BusyBooksSizes.workspaceSidebarBreakpoint;
     final open = search.active || sidebar.open;
+    final viewColor = BusyBooksSurfaceColors.of(context).view;
+    final nativeReaderBehindFlutter =
+        Theme.of(context).platform == TargetPlatform.linux;
     Widget content;
     if (_loading) {
       _setReaderVisible(false);
@@ -146,6 +149,7 @@ class _BookWorkspaceScreenState extends ConsumerState<BookWorkspaceScreen> {
       );
     }
     return Scaffold(
+      backgroundColor: nativeReaderBehindFlutter ? Colors.transparent : null,
       body: Focus(
         onKeyEvent: (_, event) {
           if (event is KeyDownEvent &&
@@ -180,7 +184,9 @@ class _BookWorkspaceScreenState extends ConsumerState<BookWorkspaceScreen> {
           ),
           header: BookHeader(bookId: widget.id),
           body: ColoredBox(
-            color: BusyBooksSurfaceColors.of(context).view,
+            color: nativeReaderBehindFlutter && !_loading && _error == null
+                ? Colors.transparent
+                : viewColor,
             child: content,
           ),
         ),

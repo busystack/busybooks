@@ -1053,6 +1053,31 @@ void main() {
           final navigator = rootNavigatorKey.currentState;
           final router = f.container.read(appRouterProvider);
           final workspace = find.byType(BookWorkspaceScreen).evaluate().single;
+          final readerScaffold = find.descendant(
+            of: find.byType(BookWorkspaceScreen),
+            matching: find.byType(Scaffold),
+          );
+          final nativeReaderBackground = find.descendant(
+            of: find.byType(ReadingContent),
+            matching: find.byWidgetPredicate(
+              (widget) => switch (widget) {
+                ColoredBox(
+                  color: Colors.transparent,
+                  child: SizedBox(
+                    width: double.infinity,
+                    height: double.infinity,
+                  ),
+                ) =>
+                  true,
+                _ => false,
+              },
+            ),
+          );
+          expect(
+            tester.widget<Scaffold>(readerScaffold).backgroundColor,
+            Colors.transparent,
+          );
+          expect(nativeReaderBackground, findsOneWidget);
           final session = f.reader.sessionId;
           final location = Map.of(f.state.location);
           final draft = f.drafts.drafts[annotation.id]!;
@@ -1067,6 +1092,7 @@ void main() {
             expect(tester.takeException(), isNull);
             expect(rootNavigatorKey.currentState, same(navigator));
             expect(f.state.modalFrame, isNotNull);
+            expect(nativeReaderBackground, findsNothing);
             expect(
               find.byWidgetPredicate(
                 (w) => w is RawImage && w.image == f.state.modalFrame,
@@ -1092,6 +1118,7 @@ void main() {
               () => f.state.modalFrame == null && f.reader.interactive,
             );
             expect(find.text('Book Properties'), findsNothing);
+            expect(nativeReaderBackground, findsOneWidget);
             expect(tester.takeException(), isNull);
             expect(f.container.read(appRouterProvider), same(router));
             expect(

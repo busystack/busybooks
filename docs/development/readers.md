@@ -141,6 +141,17 @@ Flutter owns routing, controls, dialogs and state. Native surfaces report bounds
 selection, metadata, content locations, search results and acknowledgements over
 BusyBooks-owned channels. A modal/route observer hides the child surface while
 Flutter popups/dialogs are presented. Focus returns through explicit commands.
+
+Under default OpenGL on Wayland, Flutter 3.50.1 presents its pixels above the
+GTK buffer. A GTK overlay can be mapped with valid bounds and still be hidden
+by an opaque Flutter background. The Linux workspace leaves the region of the
+visible native reader unpainted so the WebKit view and its GTK annotation
+editor show through the Flutter buffer. Loading, hidden-reader and error states
+paint the standard reader background. The existing modal handoff still paints
+its covered-reader frame before hiding the live reader. Widget tests check
+that the background returns while a modal owns the reader and becomes
+transparent again when the live view returns.
+
 The Linux WebKit view leaves caret browsing disabled. With caret browsing
 enabled, focusing a comic page can draw a blinking insertion caret the full
 height of the image. Keyboard selection uses DOM ranges in the reader, and

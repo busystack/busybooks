@@ -81,6 +81,30 @@ button/menu styling. Region guidance and loading use the existing platform menu
 font and resolved canvas/foreground variables. These publication presentations
 are preserved; vendor assets are untouched and separately integrity-checked.
 
+## Linux decoration and Flutter 3.50.1
+
+The GTK runner creates an `HdyApplicationWindow` with a transparent `FlView`
+inside a `GtkOverlay`. GTK and libhandy own the window decorations. Flutter
+3.50.1's default OpenGL renderer creates a Wayland subsurface above the GTK
+parent buffer. Libhandy's GTK drawing clip cannot clip that separate buffer.
+Normal windows in the same GNOME session had rounded corners with GTK
+content and with Flutter's XWayland OpenGL renderer. BusyBooks and a minimal
+Wayland `FlView` had square content corners. The same Wayland result held
+with and without BusyBooks' Yaru shadow rules and with a transparent
+`FlView` background. The decoration fix remains blocked on supported Flutter
+embedding support. See the [Flutter 3.50 release notes][flutter-linux-renderers],
+[Wayland subsurface protocol][wayland-subsurface] and
+[Flutter renderer tracking issue][flutter-linux-tracking].
+
+The entry point and feature files that use foundational Flutter APIs import
+`widgets.dart` or the narrower APIs they use. The shared design system retains
+`MaterialApp.router`, theme integration, localization and the framework
+primitives used to implement BusyBooks controls.
+
+[flutter-linux-renderers]: https://docs.flutter.dev/release/release-notes/release-notes-3.50.0
+[wayland-subsurface]: https://wayland.freedesktop.org/docs/html/apa.html#protocol-spec-wl_subsurface
+[flutter-linux-tracking]: https://github.com/flutter/flutter/issues/191245
+
 ## Verification boundaries
 
 Production BusyBooksApp/GoRouter tests reproduce backdrop/Escape dismissal while shortcut persistence is held, retain the Settings route, and cover the complete Reading Settings page,
