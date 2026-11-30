@@ -93,11 +93,12 @@ default. GTK falls back to native Wayland when it cannot open an X11 display.
 Backend selection occurs at startup.
 
 The runner defaults to GTK image surfaces (`GDK_RENDERING=image`) when X11
-leads the backend list and accepts a connection. This prevents black frames
-during X11 and XWayland window activation. Wayland-first launches and fallback
-after a failed X11 connection keep GTK's normal surface selection. An explicit
-`GDK_RENDERING` value takes precedence. Flutter and WebKit retain their existing
-renderer selection. See [GTK rendering options][gtk-backend].
+leads the backend list and accepts a connection. The connection check respects
+GTK's `--display` option. Image surfaces prevent black frames during X11 and
+XWayland window activation. Wayland-first launches and fallback after a failed
+X11 connection keep GTK's normal surface selection. An explicit `GDK_RENDERING`
+value takes precedence. Flutter and WebKit retain their existing renderer
+selection. See [GTK rendering options][gtk-backend].
 
 For a deliberate native Wayland launch, set `GDK_BACKEND=wayland` before
 starting the standalone executable or `flutter run -d linux`. For Snap
