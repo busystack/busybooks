@@ -5,8 +5,13 @@ cd "$(dirname "$0")/.."
 package=$(realpath "${1:?Supply the Snapcraft output}")
 mkdir -p build/release/snap build/distributions
 exec > >(tee build/release/snap/verification.log) 2>&1
+metadata=(python3 tools/release_metadata.py)
+# A disposable local run records local evidence. Hosted releases require event identity.
+if [[ ${GITHUB_ACTIONS:-} == true || -n ${GITHUB_EVENT_NAME:-} ]]; then
+  metadata+=(--check-event)
+fi
 version=$(python3 tools/release_metadata.py | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')
-python3 tools/release_metadata.py --check-event --evidence build/release/snap
+"${metadata[@]}" --evidence build/release/snap
 expected="busybooks_${version}_amd64.snap"
 test "$(basename "$package")" = "$expected"
 root="$PWD/build/release/snap/unpacked"
@@ -34,7 +39,7 @@ python3 tools/verify_distribution.py --platform linux --bundle "$root" \
   --snap-launcher "$root/meta/gui/busybooks.desktop" --output build/release/snap/distribution.json
 ( cd "$root" && sha256sum --strict -c share/busybooks/runtime-sha256 )
 toolchain_receipt="$root/share/busybooks/flutter-toolchain.json"
-python3 tools/release_metadata.py --check-event --toolchain-receipt "$toolchain_receipt"
+"${metadata[@]}" --toolchain-receipt "$toolchain_receipt"
 cp "$toolchain_receipt" build/release/snap/flutter-toolchain.json
 python3 tools/probe_linux_mime.py "$root/share/mime"
 find "$root/usr/lib" -name 'libwebkit2gtk-4.1.so*' -print -quit | rg .
@@ -66,6 +71,6 @@ trap 'rm -f "$authority"' EXIT
 xvfb-run -a -f "$authority" python3 tools/probe_linux_opening.py --snap
 sudo snap remove --purge busybooks
 cp "$package" "build/distributions/$expected"
-python3 tools/release_metadata.py --check-event --toolchain-receipt "$toolchain_receipt" --evidence build/release/snap --package "build/distributions/$expected"
+"${metadata[@]}" --toolchain-receipt "$toolchain_receipt" --evidence build/release/snap --package "build/distributions/$expected"
 printf '%s\n' '{"status":"passed","checks":["metadata","architecture","vendor bytes","runtime checksums","generated and installed launcher identity and icon decoding","strict installation","mounted inventory","Xvfb installed application launch and 19 rendered/saved fixtures through home interface","removal"],"manualAcceptance":"Real desktop portals/chooser, Wayland, removable-media, GPU, speech and complete GUI acceptance remain required"}' > build/release/snap/package-results.json
 rm -rf "$root"
