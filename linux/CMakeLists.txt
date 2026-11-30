@@ -53,6 +53,7 @@ add_subdirectory(${FLUTTER_MANAGED_DIR})
 # System-level dependencies.
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(GTK REQUIRED IMPORTED_TARGET gtk+-3.0)
+pkg_check_modules(XCB REQUIRED IMPORTED_TARGET xcb)
 pkg_check_modules(PANGOFONT REQUIRED IMPORTED_TARGET pangocairo>=1.48 pangoft2>=1.48 fontconfig>=2.13)
 pkg_check_modules(HANDY REQUIRED IMPORTED_TARGET libhandy-1)
 pkg_check_modules(WEBKIT REQUIRED IMPORTED_TARGET webkit2gtk-4.1)
