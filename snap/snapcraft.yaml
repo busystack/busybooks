@@ -38,7 +38,7 @@ apps:
     slots: [busybooks-dbus]
     plugs: [browser-support, desktop, desktop-legacy, audio-playback, gsettings, opengl, wayland, x11, home, network, removable-media]
     environment:
-      GDK_BACKEND: wayland,x11
+      GDK_BACKEND: x11,wayland
       XDG_CACHE_HOME: $SNAP_USER_DATA/.cache
       XDG_CONFIG_HOME: $SNAP_USER_DATA/.config
       XDG_DATA_HOME: $SNAP_USER_DATA/.local/share

@@ -4,6 +4,9 @@
 #include <dlfcn.h>
 
 int main(int argc, char** argv) {
+  // Prefer X11 or XWayland before GTK initializes, honoring an explicit override.
+  g_setenv("GDK_BACKEND", "x11,wayland", FALSE);
+
   // The locked sqlite3 system asset requests this exact loader name. Resolve it
   // from the executable (whose RUNPATH contains $ORIGIN/lib), before Flutter's
   // indirect dlopen. RUNPATH is not inherited by callers in libflutter_linux.so.

@@ -81,20 +81,36 @@ button/menu styling. Region guidance and loading use the existing platform menu
 font and resolved canvas/foreground variables. These publication presentations
 are preserved; vendor assets are untouched and separately integrity-checked.
 
-## Linux decoration and Flutter 3.50.1
+## Linux display backend and native decorations
+
+BusyBooks prefers X11, including XWayland on a Wayland desktop. The Linux
+runner sets `GDK_BACKEND=x11,wayland` before GTK initializes. This applies to
+Android Studio, `flutter run -d linux`, and bundled executable and desktop
+launcher starts. The strict Snap sets the same order and retains the `x11` and
+`wayland` interfaces. GTK falls back to native Wayland when it cannot open an
+X11 display. Backend selection occurs at startup.
+
+For a deliberate native Wayland launch, set `GDK_BACKEND=wayland` before
+starting the standalone executable or `flutter run -d linux`. For Snap
+diagnostics, open `snap run --shell busybooks` and run
+`GDK_BACKEND=wayland exec "$SNAP/busybooks"` inside that confined shell with a
+disposable profile. The Snap manifest supplies its preference during normal
+launcher use. See [GTK backend selection][gtk-backend],
+[Snap X11 interface][snap-x11], and [Snap debugging][snap-debug].
 
 The GTK runner creates an `HdyApplicationWindow` with a transparent `FlView`
 inside a `GtkOverlay`. GTK and libhandy own the window decorations. Flutter
 3.50.1's default OpenGL renderer creates a Wayland subsurface above the GTK
 parent buffer. Libhandy's GTK drawing clip cannot clip that separate buffer.
-Normal windows in the same GNOME session had rounded corners with GTK
-content and with Flutter's XWayland OpenGL renderer. BusyBooks and a minimal
-Wayland `FlView` had square content corners. The same Wayland result held
-with and without BusyBooks' Yaru shadow rules and with a transparent
-`FlView` background. The decoration fix remains blocked on supported Flutter
-embedding support. See the [Flutter 3.50 release notes][flutter-linux-renderers],
-[Wayland subsurface protocol][wayland-subsurface] and
-[Flutter renderer tracking issue][flutter-linux-tracking].
+XWayland uses Flutter's GTK OpenGL renderer and restores native corner clipping
+for normal windows. Native Wayland retains the reader transparency correction
+and remains affected by Flutter's corner and mixed-scale subsurface issues.
+XWayland can have compositor-dependent fractional scaling and provides weaker
+display-level isolation between X11 clients. The upstream X11 renderer mutex
+abort on shutdown remains a release blocker. See the
+[Flutter 3.50 release notes][flutter-linux-renderers],
+[Wayland subsurface protocol][wayland-subsurface],
+[mixed-scale issue][flutter-mixed-scale], and [XWayland architecture][xwayland].
 
 The entry point and feature files that use foundational Flutter APIs import
 `widgets.dart` or the narrower APIs they use. The shared design system retains
@@ -103,7 +119,11 @@ primitives used to implement BusyBooks controls.
 
 [flutter-linux-renderers]: https://docs.flutter.dev/release/release-notes/release-notes-3.50.0
 [wayland-subsurface]: https://wayland.freedesktop.org/docs/html/apa.html#protocol-spec-wl_subsurface
-[flutter-linux-tracking]: https://github.com/flutter/flutter/issues/191245
+[flutter-mixed-scale]: https://github.com/flutter/flutter/issues/196476
+[gtk-backend]: https://docs.gtk.org/gtk3/running.html
+[snap-x11]: https://snapcraft.io/docs/reference/interfaces/x11-interface/
+[snap-debug]: https://snapcraft.io/docs/how-to-guides/snap-development/debug-snaps/
+[xwayland]: https://wayland.freedesktop.org/docs/book/Xwayland.html
 
 ## Verification boundaries
 

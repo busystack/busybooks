@@ -145,7 +145,10 @@ The additional late binary-messenger warnings came from generated
 file selector and URL launcher plugin disposal during messenger cleanup.
 
 The implicit-view error identifies an SDK call that can occur during a
-successful close. The intermittent abort from earlier 3.50.1 qualification
-remains open until a failing stack or another controlled reproduction
-establishes its cause. The runner continues to use the existing retirement
-contract.
+successful close. In a separate strict Snap run on X11, an ordinary close
+aborted in `FlViewRendererOpenGL` disposal. GDB showed the raster thread still
+compositing a frame between the renderer's mutex lock and unlock while GTK
+called `g_mutex_clear` on that mutex. The pending note was present in SQLite
+after exit. The runner's retirement references protect finalization, while
+GTK can invoke the renderer's disposal before those references drain.
+This upstream shutdown defect still applies with X11 as the preferred backend.
