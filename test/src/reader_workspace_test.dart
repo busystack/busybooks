@@ -4314,12 +4314,18 @@ void main() {
           'Publication outline',
         );
         expect(ring(pointerRow), findsNothing);
+        expect(f.sidebar.focusedOutline, 'outline:0.1');
         expect(
           tester.getRect(pointerRow).left,
           BusyBooksInsets.sidebarList.left,
         );
         await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
         await tester.pumpAndSettle();
+        expect(f.sidebar.focusedOutline, 'outline:0.0');
+        expect(
+          FocusManager.instance.primaryFocus?.debugLabel,
+          'Publication outline',
+        );
         final keyboardRow = find.byKey(
           const ValueKey('outline-row-outline:0.0'),
         );

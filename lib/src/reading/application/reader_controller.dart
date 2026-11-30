@@ -1198,6 +1198,7 @@ class ReaderController extends Notifier<ReaderState> {
     final path = current.path.isNotEmpty
         ? current.path
         : (current.data['paths'] as List?)?.firstOrNull as String?;
+    final openingFocusRevision = _focusRevision;
     try {
       // Revalidate the original even when reusing a live renderer after routing.
       final descriptor = await _preparePublication({
@@ -1225,7 +1226,10 @@ class ReaderController extends Notifier<ReaderState> {
         await syncAnnotations();
         await _applyVisibility();
         await _consumePendingJump(id, revision);
-        if (ownedOpening() && _routeVisible && state.ready) {
+        if (ownedOpening() &&
+            _routeVisible &&
+            state.ready &&
+            openingFocusRevision == _focusRevision) {
           events.add(_publicationFocusEvent());
         }
         return;
