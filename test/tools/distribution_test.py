@@ -1,13 +1,14 @@
 """Validate native formats without depending on a host-specific compilation."""
 import io
 from pathlib import Path
+import shutil
 import struct
 import sys
 import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools'))
-from verify_distribution import APP_ID, ROOT, verify_linux_launcher, verify_native
+from verify_distribution import APP_ID, PORTABLE_DESKTOP, ROOT, verify_linux_launcher, verify_native
 
 
 def elf(machine=62, bits=2):
@@ -59,6 +60,17 @@ class DistributionNativeTest(unittest.TestCase):
 
 @unittest.skipUnless(sys.platform == 'linux', 'Desktop launcher checks use GdkPixbuf')
 class LinuxLauncherTest(unittest.TestCase):
+    def test_portable_launcher_resolves_packaged_svg(self):
+        with tempfile.TemporaryDirectory(prefix='busybooks-portable-launcher-') as directory:
+            root = Path(directory)
+            desktop = root / PORTABLE_DESKTOP
+            desktop.parent.mkdir(parents=True)
+            shutil.copyfile(ROOT / 'linux' / PORTABLE_DESKTOP.name, desktop)
+            icon = root / f'share/icons/hicolor/scalable/apps/{APP_ID}.svg'
+            icon.parent.mkdir(parents=True)
+            shutil.copyfile(ROOT / 'assets/branding/busybooks_logo.svg', icon)
+            self.assertEqual(verify_linux_launcher(root, desktop)['iconFile'], str(icon))
+
     def test_generated_launcher_resolves_its_own_icon(self):
         with tempfile.TemporaryDirectory(prefix='busybooks-snap-launcher-') as directory:
             root = Path(directory)

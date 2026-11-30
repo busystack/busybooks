@@ -38,7 +38,10 @@ jobs:
       - name: Install native verification prerequisites
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libhandy-1-dev libwebkit2gtk-4.1-dev libspeechd2 speech-dispatcher-espeak-ng libxtst6 libxml2-utils fonts-lato xvfb dbus-x11 desktop-file-utils
+          sudo apt-get install -y clang cmake ninja-build pkg-config \
+            libgtk-3-dev libhandy-1-dev libwebkit2gtk-4.1-dev librsvg2-common \
+            libspeechd2 speech-dispatcher-espeak-ng libxtst6 libxml2-utils \
+            fonts-lato xvfb dbus-x11 desktop-file-utils
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
         with:
           channel: stable
