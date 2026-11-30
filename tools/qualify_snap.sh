@@ -19,12 +19,16 @@ for key, expected in dict(name='busybooks', version=sys.argv[2], base='core24', 
     if metadata.get(key) != expected:
         raise SystemExit(f'Snap metadata {key}: expected {expected!r}, got {metadata.get(key)!r}')
 app = metadata['apps']['busybooks']
-if app.get('common-id') != 'io.busystack.busybooks' or app['command'] != 'busybooks':
+if app.get('common-id') != 'io.busystack.busybooks' or app['command'] != 'bin/busybooks-launch':
     raise SystemExit('Snap application identity differs')
+if app['environment'].get('GDK_BACKEND') != 'x11,wayland':
+    raise SystemExit('Snap backend preference differs')
 required = {'home', 'removable-media', 'x11', 'wayland', 'desktop', 'browser-support'}
 if not required <= set(app['plugs']):
     raise SystemExit('Snap filesystem/desktop interfaces differ')
 PY
+test -x "$root/bin/busybooks-launch"
+cmp snap/local/busybooks-launch "$root/bin/busybooks-launch"
 python3 tools/verify_distribution.py --platform linux --bundle "$root" --output build/release/snap/distribution.json
 toolchain_receipt="$root/share/busybooks/flutter-toolchain.json"
 python3 tools/release_metadata.py --check-event --toolchain-receipt "$toolchain_receipt"

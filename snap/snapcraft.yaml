@@ -31,7 +31,7 @@ slots:
     name: io.busystack.busybooks
 apps:
   busybooks:
-    command: busybooks
+    command: bin/busybooks-launch
     desktop: share/applications/io.busystack.busybooks.desktop
     common-id: io.busystack.busybooks
     extensions: [gnome]
@@ -76,6 +76,7 @@ parts:
       "$build_sdk/bin/flutter" --no-version-check build linux --release --no-pub --target lib/main.dart
       test "$(sha256sum pubspec.lock)" = "$lock_before"
       cp -r build/linux/*/release/bundle/* "$CRAFT_PART_INSTALL/"
+      install -Dm755 snap/local/busybooks-launch "$CRAFT_PART_INSTALL/bin/busybooks-launch"
   desktop-integration:
     after: [busybooks]
     plugin: nil

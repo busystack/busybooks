@@ -86,9 +86,11 @@ are preserved; vendor assets are untouched and separately integrity-checked.
 BusyBooks prefers X11, including XWayland on a Wayland desktop. The Linux
 runner sets `GDK_BACKEND=x11,wayland` before GTK initializes. This applies to
 Android Studio, `flutter run -d linux`, and bundled executable and desktop
-launcher starts. The strict Snap sets the same order and retains the `x11` and
-`wayland` interfaces. GTK falls back to native Wayland when it cannot open an
-X11 display. Backend selection occurs at startup.
+launcher starts. The strict Snap declares the same order and retains the
+`x11` and `wayland` interfaces. The Snap launcher clears the GNOME runtime's
+backend assignment after the command chain so the Linux runner can apply the
+default. GTK falls back to native Wayland when it cannot open an X11 display.
+Backend selection occurs at startup.
 
 For a deliberate native Wayland launch, set `GDK_BACKEND=wayland` before
 starting the standalone executable or `flutter run -d linux`. For Snap
