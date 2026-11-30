@@ -152,7 +152,11 @@ sudo snap connect busybooks:removable-media
 ```
 
 Confirm strict confinement, the BusyBooks name/icon and desktop app identity
-`io.busystack.busybooks`. Launch through the installed desktop entry. Open copied
+`io.busystack.busybooks`. Launch through the installed desktop entry and check
+the application grid, dock and overview before and after reopening the app.
+`tools/qualify_snap.sh` follows the generated and installed launcher icons and
+verifies the packaged runtime checksums. Run its install and purge cycle only
+on a disposable Ubuntu system. Open copied
 EPUB 2/3, PDF, raw/wrapped FB2, CBZ and CBR through command-line forwarding, chooser
 and drops from ordinary home directories. Confirm rendering, bookmarks, highlights,
 notes, saved locations and reopening after restart. Test the real desktop portal

@@ -158,6 +158,8 @@ install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../assets/branding/busybooks_logo.svg
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../LICENSE" "${CMAKE_CURRENT_SOURCE_DIR}/../NOTICE" DESTINATION "${CMAKE_INSTALL_PREFIX}/share/licenses/busybooks" COMPONENT Runtime)
 
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../README.md" DESTINATION "${CMAKE_INSTALL_PREFIX}/share/doc/busybooks" COMPONENT Runtime)
+install(PROGRAMS "${CMAKE_CURRENT_SOURCE_DIR}/../tools/install_linux_desktop.py"
+  DESTINATION "${CMAKE_INSTALL_PREFIX}/tools" COMPONENT Runtime)
 
 install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../docs/" DESTINATION "${CMAKE_INSTALL_PREFIX}/share/doc/busybooks/docs" COMPONENT Runtime)
 

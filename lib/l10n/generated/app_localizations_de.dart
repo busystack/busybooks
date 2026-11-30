@@ -578,6 +578,12 @@ class AppLocalizationsDe extends AppLocalizations {
   String get sidebar => 'Seitenleiste';
 
   @override
+  String get showSidebar => 'Seitenleiste anzeigen';
+
+  @override
+  String get hideSidebar => 'Seitenleiste ausblenden';
+
+  @override
   String get books => 'Bücher';
 
   @override
@@ -1082,6 +1088,9 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get bookActions => 'Buchaktionen';
+
+  @override
+  String get collectionActions => 'Sammlungsaktionen';
 
   @override
   String get aboutBusyBooks => 'Über BusyBooks';

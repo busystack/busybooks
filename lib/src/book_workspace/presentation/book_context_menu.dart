@@ -33,7 +33,7 @@ class BookContextMenu extends ConsumerWidget {
         );
     return BusyBooksHeaderPopupMenuButton<String>(
       tooltip: l.bookActions,
-      icon: BusyBooksGlyphs.menuHorizontal,
+      icon: BusyBooksGlyphs.bookActions,
       itemBuilder: (_) => [
         item(BusyBooksCommandIds.bookProperties, icon: BusyBooksGlyphs.info),
         const PopupMenuDivider(),

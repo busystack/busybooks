@@ -189,12 +189,13 @@ class BookSidebarController extends Notifier<BookSidebarState> {
   }
 
   Future<void> toggleOpen() => setOpen(!state.open);
-  Future<void> setOpen(bool open) async {
+
+  Future<void> setOpen(bool open, {bool Function()? isCurrent}) async {
     final reader = ref.read(readerControllerProvider.notifier);
     if (reader.stateBookId == bookId && !await reader.prepareChromeChange()) {
       return;
     }
-    if (!ref.mounted) return;
+    if (!ref.mounted || isCurrent?.call() == false) return;
     state = state.copy(open: open);
     if (!open) reader.requestThumbnailWindow(const []);
     await _persist();

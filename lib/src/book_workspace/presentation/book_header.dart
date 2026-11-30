@@ -73,36 +73,47 @@ class _BookHeaderState extends ConsumerState<BookHeader> {
             constraints.maxWidth -
             insets.leftObstruction -
             insets.rightObstruction -
-            BusyBooksSpacing.headerInset * 2;
-        final button = BusyBooksSizes.iconButton + BusyBooksSpacing.xs;
-        final compact =
-            available <
-            button * 9 + MediaQuery.textScalerOf(context).scale(120);
-        final paging = !search.active && available >= button * 8;
-        final location = paging && !compact;
-        final readingControls = book != null && !search.active && !compact;
+            BusyBooksSpacing.headerInset * 4;
+        const leadingButtons = 2; // Sidebar and Home.
+        const pagingButtons = 2;
+        const trailingButtons = 3; // Book Actions, Search and Main Menu.
+        final canShowRegion =
+            registry[BusyBooksCommandIds.addRegion]?.visible() == true;
+        final readingButtons = book == null ? 0 : (canShowRegion ? 3 : 2);
+        final location = !search.active
+            ? ReadingLocationControl.forReader(context, state, _reader)
+            : null;
+        final compactWidth =
+            BusyBooksLinuxHeaderControlGroup.widthFor(
+              leadingButtons + pagingButtons,
+            ) +
+            BusyBooksLinuxHeaderControlGroup.widthFor(trailingButtons);
+        final fullWidth =
+            BusyBooksLinuxHeaderControlGroup.widthFor(
+              leadingButtons + pagingButtons,
+              additionalControlWidth: location?.widthFor(context),
+            ) +
+            BusyBooksLinuxHeaderControlGroup.widthFor(
+              trailingButtons + readingButtons,
+            );
+        final full =
+            location != null &&
+            available >=
+                fullWidth + MediaQuery.textScalerOf(context).scale(120);
+        final paging =
+            full ||
+            (!search.active &&
+                available >= compactWidth + BusyBooksSizes.iconButton);
+        final readingControls = full && readingButtons > 0;
         return BusyBooksLinuxHeaderLayout(
           centerAllocation: search.active
               ? BusyBooksLinuxHeaderCenterAllocation.fillBetweenControls
               : BusyBooksLinuxHeaderCenterAllocation.centeredBetweenControls,
           leading: BusyBooksLinuxHeaderControlGroup(
-            tooltipPositionDelegate: tooltipPosition,
             children: [
-              BusyBooksHeaderIconButton(
+              BusyBooksLinuxSidebarToggle(
                 key: const ValueKey('book-sidebar-toggle'),
-                tooltip: l.sidebar,
-                shortcut: binding(BusyBooksCommandIds.sidebar),
-                icon: BusyBooksGlyphs.sidebar,
-                selected: sidebar.open || search.active,
-                onPressed: () => runAppAction(context, () async {
-                  if (search.active) {
-                    ref.read(bookSearchSessionProvider.notifier).close();
-                  } else {
-                    await ref
-                        .read(bookSidebarProvider(widget.bookId).notifier)
-                        .toggleOpen();
-                  }
-                }),
+                expanded: sidebar.open || search.active,
               ),
               BusyBooksHeaderIconButton(
                 key: const ValueKey('book-home'),
@@ -130,7 +141,7 @@ class _BookHeaderState extends ConsumerState<BookHeader> {
                       ? () => registry.execute(BusyBooksCommandIds.previous)
                       : null,
                 ),
-                if (location) const ReadingLocationControl(),
+                if (full) location,
                 BusyBooksLinuxHeaderIconButton(
                   key: const ValueKey('reader-next'),
                   tooltip: l.nextPage,
@@ -151,13 +162,13 @@ class _BookHeaderState extends ConsumerState<BookHeader> {
               ? BookSearchHeaderField(tooltipPositionDelegate: tooltipPosition)
               : BusyBooksLinuxHeaderTitle(book?.title ?? l.reader),
           trailing: BusyBooksLinuxHeaderControlGroup(
-            tooltipPositionDelegate: tooltipPosition,
             children: [
               if (readingControls) ...[
-                if (registry[BusyBooksCommandIds.addRegion]?.visible() == true)
+                if (canShowRegion)
                   BusyBooksHeaderIconButton(
                     key: const ValueKey('reader-add-region'),
                     tooltip: l.addRegion,
+                    shortcut: binding(BusyBooksCommandIds.addRegion),
                     icon: BusyBooksGlyphs.selectAll,
                     onPressed: _reader.canBeginRegion
                         ? () => registry.execute(BusyBooksCommandIds.addRegion)

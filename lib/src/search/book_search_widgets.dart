@@ -272,7 +272,7 @@ Future<void> _activate(
                   .read(
                     collectionViewProvider(result.resource.resourceId).notifier,
                   )
-                  .update(sidebarOpen: false);
+                  .update(sidebarOverlayOpen: false);
             }
           }
         case BookActionSearchResult():
@@ -673,6 +673,7 @@ class _BookSearchResultListState extends ConsumerState<BookSearchResultList> {
   Widget build(BuildContext context) => ListView.builder(
     key: const ValueKey('sidebar-search-results'),
     controller: _scroll,
+    padding: BusyBooksInsets.sidebarList,
     itemCount: widget.results.length,
     itemBuilder: (context, index) {
       final result = widget.results[index], l = context.l10n;
@@ -718,7 +719,7 @@ class _BookSearchResultListState extends ConsumerState<BookSearchResultList> {
           true,
         ),
         RecentBookSearchResult() => (
-          result.resource.title,
+          result.title,
           result.resource.isBook ? result.resource.path : l.collection,
           result.resource.isBook
               ? BusyBooksGlyphs.document

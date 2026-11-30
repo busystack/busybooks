@@ -358,6 +358,34 @@ void main() {
     },
   );
 
+  testWidgets(
+    'narrow overlay clips the same retained sidebar and respects reduced motion',
+    (tester) async {
+      final harness = GlobalKey<_FrameHarnessState>();
+      await tester.pumpWidget(_testApp(_FrameHarness(key: harness)));
+      final child = find.byType(_RetainedSidebar, skipOffstage: false);
+      final state = tester.state(child);
+      harness.currentState!.setOverlay(true);
+      await tester.pump();
+      harness.currentState!.toggle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 70));
+      expect(
+        _sidebarWidth(tester),
+        inExclusiveRange(0, BusyBooksSizes.sidebarWidth),
+      );
+      expect(tester.getRect(find.byKey(const ValueKey('frame-main'))).left, 0);
+      expect(tester.state(child), same(state));
+      harness.currentState!.setDisableAnimations(true);
+      await tester.pump();
+      expect(_sidebarWidth(tester), BusyBooksSizes.sidebarWidth);
+      harness.currentState!.toggle();
+      await tester.pump();
+      expect(_sidebarWidth(tester), 0);
+      expect(tester.state(child), same(state));
+    },
+  );
+
   testWidgets('header receives only the presented system-control obstruction', (
     tester,
   ) async {
@@ -515,6 +543,7 @@ class _FrameHarnessState extends State<_FrameHarness> {
   var generation = 0;
   var rebuildCount = 0;
   var disableAnimations = false;
+  var overlay = false;
 
   void toggle() => setState(() {
     expanded = !expanded;
@@ -522,6 +551,7 @@ class _FrameHarnessState extends State<_FrameHarness> {
   });
 
   void setAvailable(bool value) => setState(() => available = value);
+  void setOverlay(bool value) => setState(() => overlay = value);
   void setDisableAnimations(bool value) =>
       setState(() => disableAnimations = value);
   void rebuild() => setState(() => rebuildCount += 1);
@@ -547,6 +577,7 @@ class _FrameHarnessState extends State<_FrameHarness> {
         ),
         sidebarAvailable: available,
         sidebarExpanded: expanded,
+        sidebarOverlay: overlay,
         sidebarTransitionGeneration: generation,
       ),
     );

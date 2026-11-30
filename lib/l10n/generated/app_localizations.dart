@@ -1173,6 +1173,18 @@ abstract class AppLocalizations {
   /// **'Sidebar'**
   String get sidebar;
 
+  /// No description provided for @showSidebar.
+  ///
+  /// In en, this message translates to:
+  /// **'Show Sidebar'**
+  String get showSidebar;
+
+  /// No description provided for @hideSidebar.
+  ///
+  /// In en, this message translates to:
+  /// **'Hide Sidebar'**
+  String get hideSidebar;
+
   /// No description provided for @books.
   ///
   /// In en, this message translates to:
@@ -2090,6 +2102,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Book Actions'**
   String get bookActions;
+
+  /// No description provided for @collectionActions.
+  ///
+  /// In en, this message translates to:
+  /// **'Collection Actions'**
+  String get collectionActions;
 
   /// No description provided for @aboutBusyBooks.
   ///

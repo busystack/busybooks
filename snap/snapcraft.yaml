@@ -45,7 +45,7 @@ apps:
 parts:
   busybooks:
     plugin: flutter
-    build-attributes: [enable-patchelf]
+    build-attributes: [no-patchelf]
     source: .
     flutter-target: lib/main.dart
     flutter-channel: stable
@@ -75,17 +75,22 @@ parts:
       "$build_sdk/bin/flutter" --no-version-check gen-l10n
       "$build_sdk/bin/flutter" --no-version-check build linux --release --no-pub --target lib/main.dart
       test "$(sha256sum pubspec.lock)" = "$lock_before"
-      cp -r build/linux/*/release/bundle/* "$CRAFT_PART_INSTALL/"
+      bundle="$CRAFT_PART_BUILD/build/linux/x64/release/bundle"
+      engine="$build_sdk/bin/cache/artifacts/engine/linux-x64-release"
+      cmp "$engine/libflutter_linux_gtk.so" "$bundle/lib/libflutter_linux_gtk.so"
+      cmp "$build_sdk/bin/cache/artifacts/engine/linux-x64/icudtl.dat" "$bundle/data/icudtl.dat"
+      sqlite=$(sed -n 's/^BUSYBOOKS_SQLITE_RUNTIME:FILEPATH=//p' "$bundle/../CMakeCache.txt")
+      cmp "$sqlite" "$bundle/lib/libsqlite3.so.0"
+      (cd "$bundle" && sha256sum lib/*.so* data/icudtl.dat) > "$CRAFT_PART_INSTALL/share/busybooks/runtime-sha256"
+      cp -r "$bundle"/* "$CRAFT_PART_INSTALL/"
       install -Dm755 snap/local/busybooks-launch "$CRAFT_PART_INSTALL/bin/busybooks-launch"
   desktop-integration:
     after: [busybooks]
     plugin: nil
-    build-packages: [patchelf, shared-mime-info]
+    build-attributes: [no-patchelf]
+    build-packages: [shared-mime-info]
     override-prime: |
       craftctl default
       update-mime-database "$CRAFT_PRIME/share/mime"
-      # Preserve GNOME/Mesa runtime precedence, following BusyMark's correction.
-      for bundled_elf in "$CRAFT_PRIME/busybooks" "$CRAFT_PRIME/busybooks_comic_archive" "$CRAFT_PRIME/lib"/*.so; do
-        existing_rpath="$(patchelf --print-rpath "$bundled_elf")"
-        if [ -n "$existing_rpath" ]; then patchelf --set-rpath "$existing_rpath" "$bundled_elf"; fi
-      done
+      # The runner's CMake RUNPATH and the GNOME command chain supply library paths.
+      (cd "$CRAFT_PRIME" && sha256sum --strict -c share/busybooks/runtime-sha256)

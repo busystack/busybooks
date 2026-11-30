@@ -66,8 +66,13 @@ abstract final class BusyBooksGlyphs {
   static const IconData link = YaruIcons.insert_link;
   static const IconData markdownFile = YaruIcons.text_editor;
   static const IconData play = YaruIcons.media_play;
+  static const IconData bookActions = YaruIcons.book;
+  static const IconData collectionActions = YaruIcons.folder;
+  static const IconData mainMenu = YaruIcons.menu;
   static const IconData menuHorizontal = YaruIcons.view_more_horizontal;
   static const IconData menuVertical = YaruIcons.view_more;
+  static const IconData listView = YaruIcons.unordered_list;
+  static const IconData gridView = YaruIcons.app_grid;
   static const IconData newDocument = YaruIcons.document_new;
   static const IconData orderedList = YaruIcons.ordered_list;
   static const IconData outdent = YaruIcons.indent_less;

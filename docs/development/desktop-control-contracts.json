@@ -95,7 +95,7 @@
       "constructor": "YaruListTile",
       "count": 1,
       "reference": "lib/src/app/busymark_design.dart:_BusyMarkSidebarRecordRowState",
-      "construction": "YaruListTile.square in a clipped selected Material/InkWell, with neutral row hover, owned focus and native contextual menu."
+      "construction": "YaruListTile.square for standard records and a clipped Material for all densities. Recent records use the comfortable row geometry and a resource-owned native menu session."
     },
     {
       "source": "lib/src/app/busybooks_design.dart",
@@ -371,7 +371,7 @@
     },
     {
       "source": "lib/src/workspace/presentation/welcome_screen.dart",
-      "owner": "_WelcomeScreenState",
+      "owner": "WelcomeScreen",
       "constructor": "YaruLinearProgressIndicator",
       "count": 1,
       "reference": "lib/src/workspace/presentation/writerside_template_dialogs.dart in BusyMark: YaruLinearProgressIndicator loading state",

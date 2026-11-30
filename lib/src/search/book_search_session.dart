@@ -103,8 +103,9 @@ final class BookMetadataSearchResult extends BookSearchResult {
 }
 
 final class RecentBookSearchResult extends BookSearchResult {
-  const RecentBookSearchResult(this.resource);
+  const RecentBookSearchResult(this.resource, {required this.title});
   final RecentResource resource;
+  final String title;
   @override
   String get identity => '${resource.kind}:${resource.resourceId}';
 }
@@ -417,14 +418,19 @@ class BookSearchController extends Notifier<BookSearchState> {
         return;
       }
       if (state.category == BookSearchCategory.recent &&
-              previous?.recent != next.recent ||
-          state.category == BookSearchCategory.annotations ||
-          state.category == BookSearchCategory.bookmarks) {
-        if (previous?.annotations != next.annotations ||
-            state.category == BookSearchCategory.recent &&
-                previous?.recent != next.recent) {
-          _sourceChanged();
-        }
+          (previous?.recent != next.recent ||
+              previous?.readingData != next.readingData &&
+                  next.recent.any(
+                    (resource) =>
+                        previous?.recentTitle(resource) !=
+                        next.recentTitle(resource),
+                  ))) {
+        _sourceChanged();
+      }
+      if ((state.category == BookSearchCategory.annotations ||
+              state.category == BookSearchCategory.bookmarks) &&
+          previous?.annotations != next.annotations) {
+        _sourceChanged();
       }
     });
     ref.listen(annotationDraftsProvider.select((s) => (s.drafts, s.sources)), (
@@ -1389,9 +1395,11 @@ class BookSearchController extends Notifier<BookSearchState> {
       final results = <BookSearchResult>[if (append) ...state.results];
       var hasMore = false, added = 0;
       if (state.category == BookSearchCategory.recent) {
-        for (final resource in ref.read(workspaceControllerProvider).recent) {
-          if (expression.hasMatch('${resource.title}\n${resource.path}')) {
-            results.add(RecentBookSearchResult(resource));
+        final workspace = ref.read(workspaceControllerProvider);
+        for (final resource in workspace.recent) {
+          final title = workspace.recentTitle(resource);
+          if (expression.hasMatch('$title\n${resource.path}')) {
+            results.add(RecentBookSearchResult(resource, title: title));
           }
         }
       } else if (state.category == BookSearchCategory.chapters &&

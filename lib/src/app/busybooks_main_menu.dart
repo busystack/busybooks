@@ -49,7 +49,7 @@ class BusyBooksMainMenuButton extends ConsumerWidget {
 
     return BusyBooksHeaderPopupMenuButton<String>(
       tooltip: l.mainMenu,
-      icon: BusyBooksGlyphs.menuVertical,
+      icon: BusyBooksGlyphs.mainMenu,
       onError: (error) {
         debugPrint('Main menu presentation failed: $error');
         if (context.mounted) {

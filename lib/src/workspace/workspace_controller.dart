@@ -37,6 +37,8 @@ class WorkspaceState {
   final bool loading;
   final String? error;
   final Map<String, dynamic> progress;
+  String recentTitle(RecentResource resource) =>
+      readingData[resource.bookId]?.title ?? resource.title;
   Book merge(Book book) => Book({
     ...book.data,
     ...?readingData[book.id]?.data,
@@ -468,6 +470,20 @@ class WorkspaceController extends Notifier<WorkspaceState> {
     await store.call('flush');
   }
 }
+
+/// The Welcome overlay lasts only as long as its route. Desktop visibility
+/// uses the shared workspace sidebar preference.
+class WelcomeSidebarOverlay extends Notifier<bool> {
+  @override
+  bool build() => false;
+
+  void setOpen(bool open) => state = open;
+}
+
+final welcomeSidebarOverlayProvider =
+    NotifierProvider.autoDispose<WelcomeSidebarOverlay, bool>(
+      WelcomeSidebarOverlay.new,
+    );
 
 final workspaceControllerProvider =
     NotifierProvider<WorkspaceController, WorkspaceState>(

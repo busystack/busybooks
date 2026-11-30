@@ -16,6 +16,7 @@ class AppSettings {
     : data = normalizeAppPreferences(value ?? {});
   final Map<String, dynamic> data;
   static const defaults = busyBooksSettingsDefaults;
+  bool get workspaceSidebarOpen => data['sidebar'] == true;
   ThemeMode get themeMode => switch (data['theme']) {
     'light' => ThemeMode.light,
     'dark' => ThemeMode.dark,

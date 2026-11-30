@@ -218,6 +218,20 @@ Widget _app(
             BusyBooksCommandIds.backToCollection: () =>
                 returnToWorkspace(c, ref),
             BusyBooksCommandIds.welcome: () => closeWorkspace(c, ref),
+            BusyBooksCommandIds.sidebar: () async {
+              final path = ref
+                  .read(appRouterProvider)
+                  .routeInformationProvider
+                  .value
+                  .uri
+                  .path;
+              final bookId = bookIdForRoute(path);
+              if (bookId != null) {
+                await ref
+                    .read(bookSidebarProvider(bookId).notifier)
+                    .toggleOpen();
+              }
+            },
           },
         ),
         child: BusyBooksToastOverlay(child: child!),

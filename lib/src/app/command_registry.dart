@@ -152,7 +152,16 @@ class BusyBooksCommandRegistry {
   }
 
   /// Commands can receive shortcuts across overlapping workspace scopes.
-  static bool contextsOverlap(BusyBooksCommand a, BusyBooksCommand b) => true;
+  static bool contextsOverlap(BusyBooksCommand a, BusyBooksCommand b) {
+    const otherSearchRoutes = {
+      BusyBooksCommandIds.search,
+      BusyBooksCommandIds.searchCollection,
+    };
+    return !(a.id == BusyBooksCommandIds.searchHome &&
+            otherSearchRoutes.contains(b.id) ||
+        b.id == BusyBooksCommandIds.searchHome &&
+            otherSearchRoutes.contains(a.id));
+  }
 
   List<BusyBooksCommand> conflicts(String id, BusyBooksKeyBinding binding) {
     final command = this[id];
@@ -278,6 +287,7 @@ abstract final class BusyBooksCommandIds {
   static const closeWorkspace = 'workspace.close';
   static const refreshWorkspace = 'workspace.refresh';
   static const welcome = 'app.welcome';
+  static const searchHome = 'app.search';
   static const search = 'reader.search';
   static const searchCollection = 'workspace.search';
   static const searchBookText = 'search.bookText';
@@ -346,6 +356,7 @@ abstract final class BusyBooksCommandCatalog {
             ? BusyBooksCommandScope.documentView
             : BusyBooksCommandScope.application,
         defaultYieldsToOverrides: const {
+          BusyBooksCommandIds.searchHome,
           BusyBooksCommandIds.searchBooks,
           BusyBooksCommandIds.searchRecent,
         }.contains(id),
@@ -385,6 +396,13 @@ abstract final class BusyBooksCommandCatalog {
         LogicalKeyboardKey.keyL,
         control: true,
         alt: true,
+      ),
+      command(
+        BusyBooksCommandIds.searchHome,
+        (c) => c.l10n.search,
+        LogicalKeyboardKey.keyF,
+        control: true,
+        reader: false,
       ),
       command(
         BusyBooksCommandIds.searchCollection,
@@ -437,6 +455,7 @@ abstract final class BusyBooksCommandCatalog {
         BusyBooksCommandIds.sidebar,
         (c) => c.l10n.sidebar,
         LogicalKeyboardKey.f9,
+        reader: false,
       ),
       command(
         BusyBooksCommandIds.nextResult,

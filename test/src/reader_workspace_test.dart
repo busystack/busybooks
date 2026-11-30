@@ -9,7 +9,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:developer' as developer;
 import 'dart:io';
-import 'dart:ui' show PointerDeviceKind;
+import 'dart:ui' show PointerDeviceKind, Tristate;
 import 'dart:isolate';
 
 import 'package:busybooks/l10n/generated/app_localizations.dart';
@@ -30,6 +30,7 @@ import 'package:busybooks/src/app/keymap_controller.dart';
 import 'package:busybooks/src/app/product_actions.dart' as product;
 import 'package:busybooks/src/app/linux/linux_header_style.dart';
 import 'package:busybooks/src/app/linux/linux_page_frame.dart';
+import 'package:busybooks/src/app/linux/linux_window_host.dart';
 import 'package:busybooks/src/app/settings_screen.dart';
 import 'package:busybooks/src/app/shortcut_binding.dart';
 import 'package:busybooks/src/app/system_accent.dart';
@@ -163,6 +164,23 @@ class _Settings implements LocalSettingsStore {
   Future<Map<String, dynamic>> load() async => {};
   @override
   Future<void> save(Map<String, dynamic> json) async {}
+}
+
+class _HeldCollectionRefresh extends AnnotationStoreGate {
+  _HeldCollectionRefresh(super.inner);
+  final release = Completer<void>();
+  bool hold = false;
+  int refreshes = 0;
+  @override
+  Future<dynamic> call(String action, [Object? argument]) async {
+    if (hold &&
+        action == 'openCollection' &&
+        (argument as Map)['recordRecent'] == false) {
+      refreshes++;
+      await release.future;
+    }
+    return super.call(action, argument);
+  }
 }
 
 class _HeldShortcutSettings extends _Settings {
@@ -2991,7 +3009,7 @@ void main() {
         expect(
           find.descendant(
             of: main,
-            matching: find.byIcon(BusyBooksGlyphs.menuVertical),
+            matching: find.byIcon(BusyBooksGlyphs.mainMenu),
           ),
           findsOneWidget,
         );
@@ -3966,6 +3984,17 @@ void main() {
         );
         expect(row, findsOneWidget);
         expect(bookmarkRow, findsOneWidget);
+        await tester.tap(row);
+        await tester.pumpAndSettle();
+        expect(
+          tester.getSemantics(row).flagsCollection.isSelected,
+          Tristate.isTrue,
+        );
+        final rowAction = find.descendant(
+          of: row,
+          matching: find.bySemanticsLabel('More Actions'),
+        );
+        expect(tester.getSemantics(rowAction).flagsCollection.isButton, true);
         expect(find.textContaining('Protected B'), findsNothing);
         expect(find.text('Saved A'), findsNothing);
         Future<List<dynamic>> labels(Finder annotationRow) async =>
@@ -4268,6 +4297,42 @@ void main() {
           'page': 1,
           'point': [0, 300],
         });
+        final pointerRow = find.byKey(
+          const ValueKey('outline-row-outline:0.1'),
+        );
+        Finder ring(Finder row) => find.descendant(
+          of: row,
+          matching: find.byWidgetPredicate(
+            (widget) =>
+                widget is DecoratedBox &&
+                widget.decoration is BoxDecoration &&
+                (widget.decoration as BoxDecoration).border != null,
+          ),
+        );
+        expect(
+          FocusManager.instance.primaryFocus?.debugLabel,
+          'Publication outline',
+        );
+        expect(ring(pointerRow), findsNothing);
+        expect(
+          tester.getRect(pointerRow).left,
+          BusyBooksInsets.sidebarList.left,
+        );
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+        await tester.pumpAndSettle();
+        final keyboardRow = find.byKey(
+          const ValueKey('outline-row-outline:0.0'),
+        );
+        expect(ring(keyboardRow), findsOneWidget);
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await _pumpUntil(
+          tester,
+          () =>
+              f.dispatches.lastWhere(
+                (c) => c['action'] == 'goto',
+              )['anchor']['point'][1] ==
+              700,
+        );
         final menu = find.byKey(const ValueKey('reader-sidebar-view-menu'));
         expect(menu, findsOneWidget);
         final entries = await _chooseNativeMenu(tester, menu, 'Outline');
@@ -7542,6 +7607,21 @@ void _professionalWorkspaceTests() {
           tester.widget<ColoredBox>(content).color,
           BusyBooksSurfaceColors.of(tester.element(content)).view,
         );
+        for (final label in ['Back', 'Main Menu']) {
+          expect(
+            find.ancestor(
+              of: _headerButton(label),
+              matching: find.byType(BusyBooksLinuxHeaderControlGroup),
+            ),
+            findsOneWidget,
+          );
+        }
+        final category = find.byType(BusyBooksSidebarNavigationTile).first;
+        expect(tester.getRect(category).left, BusyBooksInsets.sidebarList.left);
+        expect(
+          tester.getRect(category).right,
+          BusyBooksSizes.sidebarWidth - BusyBooksInsets.sidebarList.right,
+        );
         tester.view.physicalSize = const Size(540, 850);
         tester.platformDispatcher.textScaleFactorTestValue = 2;
         addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
@@ -7573,7 +7653,265 @@ void _professionalWorkspaceTests() {
   );
 
   testWidgets(
-    'narrow Collection overlays dismiss without reserving the sidebar width',
+    'collection menus expose current reading status, disabled Refresh and effective accelerators',
+    (tester) async {
+      late _ReaderFixture f;
+      late _HeldCollectionRefresh gate;
+      late String active;
+      await _readerAction(tester, () async {
+        f = await _ReaderFixture.create(
+          'text.pdf',
+          windowControls: WindowControlService(nativeWindow: _HeaderWindow()),
+          wrapStore: (s) => gate = _HeldCollectionRefresh(s),
+        );
+        final workspace = f.container.read(
+          workspaceControllerProvider.notifier,
+        );
+        await workspace.createCollection('Menu collection');
+        active = f.reader.book!.id;
+        await workspace.addBooks([
+          f.reader.book!.path,
+          p.absolute('test/fixtures/long.pdf'),
+        ]);
+        await workspace.updateBook(active, {'state': 'unread'});
+        await f.container.read(appSettingsControllerProvider.notifier).update({
+          'grid': false,
+          'shortcuts': {
+            BusyBooksCommandIds.refreshWorkspace: const BusyBooksKeyBinding(
+              LogicalKeyboardKey.f6,
+            ).toJson(),
+            BusyBooksCommandIds.closeWorkspace: const BusyBooksKeyBinding(
+              LogicalKeyboardKey.keyE,
+              control: true,
+            ).toJson(),
+          },
+        });
+      });
+      try {
+        await _mountHeaderApplication(tester, f, '/workspace');
+        final view = find.byType(BusyBooksSidebarNavigation);
+        final listToggle = _headerButton('Cover grid');
+        expect(
+          find.descendant(
+            of: listToggle,
+            matching: find.byIcon(BusyBooksGlyphs.gridView),
+          ),
+          findsOneWidget,
+        );
+        await tester.tap(listToggle);
+        await tester.pumpAndSettle();
+        expect(
+          find.descendant(
+            of: _headerButton('Compact list'),
+            matching: find.byIcon(BusyBooksGlyphs.listView),
+          ),
+          findsOneWidget,
+        );
+        await tester.tap(_headerButton('Compact list'));
+        await tester.pumpAndSettle();
+        final book = find.byWidgetPredicate(
+          (widget) => widget is BookRow && widget.book.id == active,
+        );
+        final more = find.descendant(
+          of: book,
+          matching: find.byTooltip('More Actions'),
+        );
+        expect(
+          find.descendant(
+            of: more,
+            matching: find.byIcon(BusyBooksGlyphs.menuVertical),
+          ),
+          findsOneWidget,
+        );
+        final before = await _chooseNativeMenu(
+          tester,
+          more,
+          'Finished',
+          settle: false,
+        );
+        Map entry(List<Map> entries, String label) =>
+            entries.singleWhere((entry) => entry['label'] == label);
+        for (final label in ['Unread', 'Reading', 'Finished']) {
+          expect(entry(before, label)['checkable'], true);
+          expect(entry(before, label)['mutuallyExclusive'], true);
+          expect(entry(before, label)['selected'], label == 'Unread');
+        }
+        await _pumpUntil(
+          tester,
+          () =>
+              f.container
+                  .read(workspaceControllerProvider)
+                  .bookById(active)
+                  ?.state ==
+              'finished',
+        );
+        final after = await _chooseNativeMenu(tester, more, null);
+        expect(entry(after, 'Finished')['selected'], true);
+        expect(entry(after, 'Unread')['selected'], false);
+
+        final collection = find.byTooltip('Collection Actions');
+        expect(
+          find.descendant(
+            of: collection,
+            matching: find.byIcon(BusyBooksGlyphs.collectionActions),
+          ),
+          findsOneWidget,
+        );
+        final workspace = f.container.read(
+          workspaceControllerProvider.notifier,
+        );
+        gate.hold = true;
+        final refresh = workspace.refreshWorkspace();
+        await _pumpUntil(tester, () => gate.refreshes == 1, settle: false);
+        final blocked = await _chooseNativeMenu(
+          tester,
+          collection,
+          null,
+          settle: false,
+        );
+        expect(entry(blocked, 'Refresh')['enabled'], false);
+        expect(entry(blocked, 'Refresh')['gtkAccelerator'], 'F6');
+        expect(
+          entry(blocked, 'Close Collection')['gtkAccelerator'],
+          '<Primary>e',
+        );
+        gate.release.complete();
+        await _readerAction(tester, () => refresh);
+        final ready = await _chooseNativeMenu(tester, collection, null);
+        expect(entry(ready, 'Refresh')['enabled'], true);
+        expect(view, findsOneWidget);
+
+        final data = f.container.read(workspaceControllerProvider);
+        final other = data.books.singleWhere((book) => book.id != active).id;
+        final browsing = collectionViewProvider(data.workspace!.id);
+        f.container.read(browsing.notifier).update(selectedBook: other);
+        await _readerAction(
+          tester,
+          () => f.sidebarController.selectPanel(BookSidebarPanel.books),
+        );
+        f.container.read(appRouterProvider).go('/read/$active');
+        await _pumpUntil(
+          tester,
+          () => find.byType(ReadingContent).evaluate().isNotEmpty,
+        );
+        await tester.pumpAndSettle();
+        for (final id in [active, other]) {
+          final row = find.byKey(ValueKey(id));
+          expect(tester.widget<BookRow>(row).selected, id == active);
+          expect(
+            tester.getSemantics(row).flagsCollection.isSelected,
+            id == active ? Tristate.isTrue : Tristate.isFalse,
+          );
+          expect(tester.getRect(row).left, BusyBooksInsets.sidebarList.left);
+        }
+        expect(f.container.read(browsing).selectedBook, other);
+      } finally {
+        if (!gate.release.isCompleted) gate.release.complete();
+        await _disposeHeaderApplication(tester, f);
+      }
+    },
+  );
+
+  testWidgets(
+    'ready PDF header fits long German page labels beside native window controls',
+    (tester) async {
+      late _ReaderFixture f;
+      const pageLabel = 'Anlagenverzeichnis und Quellenangaben · Seite 212';
+      await _readerAction(tester, () async {
+        f = await _ReaderFixture.create(
+          'text.pdf',
+          windowControls: WindowControlService(nativeWindow: _HeaderWindow()),
+        );
+        await f.container.read(appSettingsControllerProvider.notifier).update({
+          'locale': 'de',
+          'theme': 'dark',
+        });
+        await f.checkedEvent('metadata', {
+          'pages': 2,
+          'labels': [pageLabel, '2'],
+          'fixed': true,
+        });
+        await f.checkedEvent('navigation', {'previous': true, 'next': true});
+        await f.checkedEvent('location', {
+          'anchor': {'page': 0},
+        });
+      });
+      try {
+        await _mountHeaderApplication(tester, f, '/read/${f.state.bookId}');
+        tester.platformDispatcher.textScaleFactorTestValue = 1.35;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await tester.pumpAndSettle();
+        final header = find.byType(BookHeader);
+        final controls = find.descendant(
+          of: header,
+          matching: find.byType(BusyBooksLinuxHeaderControlGroup),
+        );
+        final metrics = LinuxWindowMetricsScope.of(tester.element(header));
+        expect(
+          metrics.leftControlInset + metrics.rightControlInset,
+          greaterThan(0),
+        );
+        final l = AppLocalizations.of(tester.element(header));
+        final region = find.byKey(const ValueKey('reader-add-region'));
+        expect(region, findsOneWidget);
+        expect(find.text(pageLabel), findsOneWidget);
+        final bounds = tester.getRect(header);
+        void groupsFit() {
+          final leading = tester.getRect(controls.first);
+          final trailing = tester.getRect(controls.last);
+          final size = tester.getRect(header);
+          expect(
+            leading.right + 2 * BusyBooksSpacing.headerInset,
+            lessThan(trailing.left),
+          );
+          expect(
+            leading.left,
+            greaterThanOrEqualTo(size.left + metrics.leftControlInset),
+          );
+          expect(
+            trailing.right,
+            lessThanOrEqualTo(size.right - metrics.rightControlInset),
+          );
+          expect(tester.takeException(), isNull);
+        }
+
+        expect(bounds.width, greaterThan(1000));
+        groupsFit();
+        tester.view.physicalSize = const Size(600, 850);
+        await tester.pumpAndSettle();
+        groupsFit();
+        expect(region, findsNothing);
+        expect(find.text(pageLabel), findsNothing);
+        tester.view.physicalSize = const Size(410, 850);
+        await tester.pumpAndSettle();
+        groupsFit();
+        final actions = find.byTooltip(l.bookActions);
+        expect(
+          find.descendant(
+            of: actions,
+            matching: find.byIcon(BusyBooksGlyphs.bookActions),
+          ),
+          findsOneWidget,
+        );
+        final items = await _chooseNativeMenu(tester, actions, null);
+        expect(
+          items.map((item) => item['label']),
+          containsAll([
+            l.addRegion,
+            l.previousPage,
+            l.nextPage,
+            l.viewOptions,
+            l.bookmark,
+          ]),
+        );
+      } finally {
+        await _disposeHeaderApplication(tester, f);
+      }
+    },
+  );
+
+  testWidgets(
+    'Home and Collection share the desktop choice and dismiss only the narrow overlay',
     (tester) async {
       late _ReaderFixture f;
       await _readerAction(tester, () async {
@@ -7588,20 +7926,221 @@ void _professionalWorkspaceTests() {
         await workspace.addBooks([f.reader.book!.path]);
       });
       try {
-        await _mountHeaderApplication(tester, f, '/workspace');
+        await _mountHeaderApplication(tester, f, '/');
+        final frame = find.byType(LinuxPageFrame);
+        final settings = f.container.read(
+          appSettingsControllerProvider.notifier,
+        );
+        void sidebarIs(bool visible, {String key = 'F9'}) {
+          expect(tester.widget<LinuxPageFrame>(frame).sidebarExpanded, visible);
+          final label = visible ? 'Hide Sidebar' : 'Show Sidebar';
+          final toggle = _headerButton(label);
+          final iconButton = find
+              .descendant(of: toggle, matching: find.byType(IconButton))
+              .first;
+          expect(tester.getSemantics(iconButton).label, label);
+          expect(tester.getSemantics(iconButton).hint, key);
+          expect(
+            tester.getSemantics(iconButton).flagsCollection.isSelected,
+            visible ? Tristate.isTrue : isNot(Tristate.isTrue),
+          );
+        }
+
+        sidebarIs(true);
+        expect(_headerButton('Open Book'), findsNothing);
+        await tester.tap(_headerButton('Hide Sidebar'));
+        await tester.pumpAndSettle();
+        sidebarIs(false);
+        expect(
+          f.container.read(appSettingsControllerProvider).workspaceSidebarOpen,
+          false,
+        );
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pumpAndSettle();
+        expect(
+          FocusManager.instance.primaryFocus,
+          isA<BusyBooksSearchFocusNode>(),
+        );
+        expect(f.search.category, BookSearchCategory.books);
+        sidebarIs(true);
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        sidebarIs(false);
+
+        await tester.sendKeyEvent(LogicalKeyboardKey.f9);
+        await tester.pumpAndSettle();
+        sidebarIs(true);
+        await tester.tap(_headerButton('Search'));
+        await tester.pumpAndSettle();
+        await tester.tap(_headerButton('Close Search'));
+        await tester.pumpAndSettle();
+        sidebarIs(true);
+        await tester.tap(_headerButton('Search'));
+        await tester.pumpAndSettle();
+        expect(
+          FocusManager.instance.primaryFocus,
+          isA<BusyBooksSearchFocusNode>(),
+        );
+        await tester.sendKeyEvent(LogicalKeyboardKey.f9);
+        await tester.pumpAndSettle();
+        sidebarIs(false);
+        expect(f.search.active, false);
+
+        await _readerAction(
+          tester,
+          () => settings.update({
+            'shortcuts': {
+              BusyBooksCommandIds.sidebar: const BusyBooksKeyBinding(
+                LogicalKeyboardKey.f8,
+              ).toJson(),
+            },
+          }),
+        );
+        sidebarIs(false, key: 'F8');
+        await tester.sendKeyEvent(LogicalKeyboardKey.f8);
+        await tester.pumpAndSettle();
+        sidebarIs(true, key: 'F8');
+        f.container.read(appRouterProvider).go('/workspace');
+        await tester.pumpAndSettle();
+        sidebarIs(true, key: 'F8');
+        final sidebar = find.byType(BusyBooksSidebarNavigation);
+        final filters = find.descendant(
+          of: sidebar,
+          matching: find.byType(BusyBooksSidebarNavigationTile),
+        );
+        for (final filter in filters.evaluate().toList()) {
+          final tile = filter.widget as BusyBooksSidebarNavigationTile;
+          final row = find.byWidget(tile);
+          expect(tester.getRect(row).left, BusyBooksInsets.sidebarList.left);
+          expect(
+            tester.getRect(row).right,
+            BusyBooksSizes.sidebarWidth - BusyBooksInsets.sidebarList.right,
+          );
+        }
+        final unread = find.descendant(
+          of: sidebar,
+          matching: find.text('Unread'),
+        );
+        await tester.tap(unread);
+        await tester.pumpAndSettle();
+        sidebarIs(true, key: 'F8');
+
         tester.view.physicalSize = const Size(540, 850);
         await tester.pumpAndSettle();
-        final frame = find.byType(LinuxPageFrame);
         expect(tester.widget<LinuxPageFrame>(frame).sidebarOverlay, true);
-        expect(tester.widget<LinuxPageFrame>(frame).sidebarExpanded, false);
-        final collection = find.byType(CollectionScreen);
-        expect(tester.getRect(collection).width, 540);
-        await tester.tap(_headerButton('Sidebar'));
+        sidebarIs(false, key: 'F8');
+        expect(tester.getRect(find.byType(CollectionScreen)).width, 540);
+        await tester.sendKeyEvent(LogicalKeyboardKey.f9);
         await tester.pumpAndSettle();
-        expect(tester.widget<LinuxPageFrame>(frame).sidebarExpanded, true);
+        sidebarIs(false, key: 'F8');
+        await tester.sendKeyEvent(LogicalKeyboardKey.f8);
+        await tester.pumpAndSettle();
+        sidebarIs(true, key: 'F8');
+        await tester.tap(unread);
+        await tester.pumpAndSettle();
+        sidebarIs(false, key: 'F8');
+        await tester.tap(_headerButton('Show Sidebar'));
+        await tester.pumpAndSettle();
+        sidebarIs(true, key: 'F8');
+        await tester.tap(_headerButton('Search'));
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        sidebarIs(true, key: 'F8');
+        await tester.tap(_headerButton('Search'));
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.f8);
+        await tester.pumpAndSettle();
+        sidebarIs(false, key: 'F8');
+        expect(f.search.active, false);
+        await tester.tap(_headerButton('Show Sidebar'));
+        await tester.pumpAndSettle();
         await tester.tapAt(const Offset(530, 350));
         await tester.pumpAndSettle();
-        expect(tester.widget<LinuxPageFrame>(frame).sidebarExpanded, false);
+        sidebarIs(false, key: 'F8');
+        tester.view.physicalSize = const Size(1200, 850);
+        await tester.pumpAndSettle();
+        sidebarIs(true, key: 'F8');
+        expect(tester.takeException(), isNull);
+      } finally {
+        await _disposeHeaderApplication(tester, f);
+      }
+    },
+  );
+
+  testWidgets(
+    'reader F9 and custom bindings hide Search and its underlying sidebar in one action',
+    (tester) async {
+      late _ReaderFixture f;
+      final nativeWindow = _HeaderWindow();
+      await _readerAction(tester, () async {
+        f = await _ReaderFixture.create(
+          'text.pdf',
+          windowControls: WindowControlService(nativeWindow: nativeWindow),
+        );
+        await f.checkedEvent('location', {
+          'anchor': {'page': 0, 'y': .2},
+        });
+      });
+      try {
+        await _mountHeaderApplication(tester, f, '/read/${f.state.bookId}');
+        final session = f.reader.sessionId;
+        final position = f.state.location;
+        Future<void> press(LogicalKeyboardKey key) async {
+          await tester.sendKeyEvent(key);
+          await tester.pumpAndSettle();
+        }
+
+        await tester.tap(_headerButton('Show Sidebar'));
+        await tester.pumpAndSettle();
+        expect(f.sidebar.open, true);
+        await tester.tap(_headerButton('Search'));
+        await tester.pumpAndSettle();
+        expect(
+          FocusManager.instance.primaryFocus,
+          isA<BusyBooksSearchFocusNode>(),
+        );
+        await press(LogicalKeyboardKey.f11);
+        expect(nativeWindow.fullScreen, true);
+        expect(f.search.active, true);
+        await press(LogicalKeyboardKey.escape);
+        expect(f.sidebar.open, true);
+        expect(f.search.active, false);
+        await tester.tap(_headerButton('Search'));
+        await tester.pumpAndSettle();
+        await press(LogicalKeyboardKey.f9);
+        await _pumpUntil(tester, () => !f.search.active && !f.sidebar.open);
+        expect(_headerButton('Show Sidebar'), findsOneWidget);
+
+        await _readerAction(
+          tester,
+          () =>
+              f.container.read(appSettingsControllerProvider.notifier).update({
+                'shortcuts': {
+                  BusyBooksCommandIds.sidebar: const BusyBooksKeyBinding(
+                    LogicalKeyboardKey.f8,
+                  ).toJson(),
+                },
+              }),
+        );
+        tester.view.physicalSize = const Size(540, 850);
+        await tester.pumpAndSettle();
+        await press(LogicalKeyboardKey.f8);
+        expect(f.sidebar.open, true);
+        expect(f.state.surfaceVisible, false);
+        await tester.tap(_headerButton('Search'));
+        await tester.pumpAndSettle();
+        await tester.tap(_headerButton('Hide Sidebar'));
+        await _pumpUntil(
+          tester,
+          () => !f.search.active && !f.sidebar.open && f.state.surfaceVisible,
+        );
+        expect(f.state.surfaceVisible, true);
+        expect(f.state.location, position);
+        expect(f.reader.sessionId, session);
+        expect(find.byTooltip('Show Sidebar (F8)'), findsOneWidget);
         expect(tester.takeException(), isNull);
       } finally {
         await _disposeHeaderApplication(tester, f);

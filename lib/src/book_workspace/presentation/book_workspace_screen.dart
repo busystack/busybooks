@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/busybooks_design.dart';
 import '../../app/busybooks_search_field.dart';
+import '../../app/command_registry.dart';
 import '../../app/linux/linux_page_frame.dart';
 import '../../app/localization.dart';
 import '../../reading/application/reader_controller.dart';
@@ -166,13 +167,9 @@ class _BookWorkspaceScreenState extends ConsumerState<BookWorkspaceScreen> {
           sidebarAvailable: true,
           sidebarExpanded: open,
           sidebarTransitionGeneration: open ? 1 : 0,
-          onSidebarDismiss: () => search.active
-              ? ref.read(bookSearchSessionProvider.notifier).close()
-              : unawaited(
-                  ref
-                      .read(bookSidebarProvider(widget.id).notifier)
-                      .setOpen(false),
-                ),
+          onSidebarDismiss: () =>
+              BusyBooksCommandRegistryScope.read(context)
+                  ?.execute(BusyBooksCommandIds.sidebar),
           sidebarHeader: const BusyBooksLinuxBrandHeader(),
           sidebarBody: BookSearchSidebarHost(
             child: Column(

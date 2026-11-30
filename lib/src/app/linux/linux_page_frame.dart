@@ -96,7 +96,8 @@ class _LinuxPageFrameState extends State<LinuxPageFrame>
       return;
     }
     _generation = widget.sidebarTransitionGeneration;
-    if (_disableAnimations) {
+    if (_disableAnimations ||
+        oldWidget.sidebarOverlay != widget.sidebarOverlay) {
       _controller.value = target;
       return;
     }
@@ -184,16 +185,44 @@ class _LinuxPageFrameState extends State<LinuxPageFrame>
             ? oppositeControlInset
             : sidebarSideOverlap;
         final sidebarInteractive = _targetVisible && _controller.value == 1;
-        final sidebarViewport = sidebar == null
-            ? null
-            : DecoratedBox(
-                decoration: BoxDecoration(
-                  border: BorderDirectional(
-                    end: BorderSide(color: colors.sidebarBorder),
+        Widget sidebarViewport(Widget pane) => DecoratedBox(
+          key: const ValueKey('linux-sidebar-viewport'),
+          position: DecorationPosition.foreground,
+          decoration: BoxDecoration(
+            border: BorderDirectional(
+              end: BorderSide(
+                color: colors.sidebarBorder.withValues(
+                  alpha: presentedWidth == 0 ? 0 : colors.sidebarBorder.a,
+                ),
+              ),
+            ),
+          ),
+          child: IgnorePointer(
+            ignoring: !sidebarInteractive,
+            child: ExcludeFocus(
+              excluding: !sidebarInteractive,
+              child: ExcludeSemantics(
+                excluding: !sidebarInteractive,
+                child: TickerMode(
+                  enabled: sidebarInteractive || _controller.value > 0,
+                  child: ClipRect(
+                    child: Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      widthFactor: widthFactor,
+                      child: Offstage(
+                        offstage: presentedWidth == 0,
+                        child: _SidebarReady(
+                          ready: sidebarInteractive,
+                          child: pane,
+                        ),
+                      ),
+                    ),
                   ),
                 ),
-                child: sidebar,
-              );
+              ),
+            ),
+          ),
+        );
         if (widget.sidebarOverlay) {
           return Stack(
             children: [
@@ -220,44 +249,45 @@ class _LinuxPageFrameState extends State<LinuxPageFrame>
                   ],
                 ),
               ),
-              if (_targetVisible && widget.onSidebarDismiss != null)
+              if ((_targetVisible || presentedWidth > 0) &&
+                  widget.onSidebarDismiss != null)
                 PositionedDirectional(
-                  start: BusyBooksSizes.sidebarWidth,
+                  start: presentedWidth,
                   end: 0,
                   top: BusyBooksLinuxWindowMetrics.headerHeight,
                   bottom: 0,
-                  child: Semantics(
-                    button: true,
-                    label: MaterialLocalizations.of(context)
-                        .modalBarrierDismissLabel,
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: widget.onSidebarDismiss,
-                      child: ColoredBox(
-                        color: colors.foreground.withValues(alpha: .08),
+                  child: IgnorePointer(
+                    ignoring: !_targetVisible,
+                    child: ExcludeSemantics(
+                      excluding: !_targetVisible,
+                      child: Semantics(
+                        button: true,
+                        label: MaterialLocalizations.of(context)
+                            .modalBarrierDismissLabel,
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: widget.onSidebarDismiss,
+                          child: ColoredBox(
+                            color: colors.foreground.withValues(
+                              alpha: .08 * _controller.value,
+                            ),
+                          ),
+                        ),
                       ),
                     ),
                   ),
                 ),
-              if (sidebarViewport != null)
+              if (sidebar != null)
                 PositionedDirectional(
                   start: 0,
                   top: BusyBooksLinuxWindowMetrics.headerHeight,
                   bottom: 0,
-                  width: BusyBooksSizes.sidebarWidth,
-                  child: Offstage(
-                    offstage: !_targetVisible,
-                    child: IgnorePointer(
-                      ignoring: !sidebarInteractive,
-                      child: ExcludeFocus(
-                        excluding: !sidebarInteractive,
-                        child: ColoredBox(
-                          color: colors.sidebar,
-                          child: _SidebarReady(
-                            ready: sidebarInteractive,
-                            child: retainedSidebar,
-                          ),
-                        ),
+                  child: sidebarViewport(
+                    SizedBox(
+                      width: BusyBooksSizes.sidebarWidth,
+                      child: ColoredBox(
+                        color: colors.sidebar,
+                        child: retainedSidebar,
                       ),
                     ),
                   ),
@@ -267,45 +297,7 @@ class _LinuxPageFrameState extends State<LinuxPageFrame>
         }
         return Row(
           children: [
-            if (sidebar != null)
-              DecoratedBox(
-                key: const ValueKey('linux-sidebar-viewport'),
-                position: DecorationPosition.foreground,
-                decoration: BoxDecoration(
-                  border: BorderDirectional(
-                    end: BorderSide(
-                      color: colors.sidebarBorder.withValues(
-                        alpha: presentedWidth == 0 ? 0 : colors.sidebarBorder.a,
-                      ),
-                    ),
-                  ),
-                ),
-                child: IgnorePointer(
-                  ignoring: !sidebarInteractive,
-                  child: ExcludeFocus(
-                    excluding: !sidebarInteractive,
-                    child: ExcludeSemantics(
-                      excluding: !sidebarInteractive,
-                      child: TickerMode(
-                        enabled: sidebarInteractive || _controller.value > 0,
-                        child: ClipRect(
-                          child: Align(
-                            alignment: AlignmentDirectional.centerStart,
-                            widthFactor: widthFactor,
-                            child: Offstage(
-                              offstage: presentedWidth == 0,
-                              child: _SidebarReady(
-                                ready: sidebarInteractive,
-                                child: sidebar,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
+            if (sidebar != null) sidebarViewport(sidebar),
             Expanded(
               child: Column(
                 children: [

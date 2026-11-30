@@ -188,23 +188,35 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               : null,
           sidebarHeader: const BusyBooksLinuxBrandHeader(),
           sidebarBody: BookSearchSidebarHost(
-            child: BusyBooksSidebarNavigation(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                for (final page in SettingsPage.values)
-                  BusyBooksSidebarNavigationTile(
-                    selected: _page == page,
-                    leading: Icon(_settingsPageIcon(page)),
-                    title: Text(settingsPageLabel(context, page)),
-                    onTap: () => setState(() => _page = page),
+                BusyBooksSidebarPanelHeader(title: l.settings),
+                Expanded(
+                  child: BusyBooksSidebarNavigation(
+                    children: [
+                      for (final page in SettingsPage.values)
+                        BusyBooksSidebarNavigationTile(
+                          selected: _page == page,
+                          leading: Icon(_settingsPageIcon(page)),
+                          title: Text(settingsPageLabel(context, page)),
+                          onTap: () => setState(() => _page = page),
+                        ),
+                    ],
                   ),
+                ),
               ],
             ),
           ),
           header: BusyBooksLinuxHeaderLayout(
-            leading: BusyBooksHeaderIconButton(
-              tooltip: l.back,
-              icon: BusyBooksGlyphs.back,
-              onPressed: back,
+            leading: BusyBooksLinuxHeaderControlGroup(
+              children: [
+                BusyBooksHeaderIconButton(
+                  tooltip: l.back,
+                  icon: BusyBooksGlyphs.back,
+                  onPressed: back,
+                ),
+              ],
             ),
             centerAllocation: search.active
                 ? BusyBooksLinuxHeaderCenterAllocation.fillBetweenControls
@@ -212,7 +224,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             title: search.active
                 ? const BookSearchHeaderField()
                 : BusyBooksLinuxHeaderTitle(settingsPageLabel(context, _page)),
-            trailing: const BusyBooksMainMenuButton(),
+            trailing: const BusyBooksLinuxHeaderControlGroup(
+              children: [BusyBooksMainMenuButton()],
+            ),
           ),
           body: ColoredBox(
             key: const ValueKey('settings-content-surface'),

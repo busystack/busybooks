@@ -49,8 +49,6 @@ String _panelCommand(BookSidebarPanel panel) => switch (panel) {
   _ => BusyBooksCommandIds.outline,
 };
 
-// Adapted from BusyMark's _SidebarHeader / Row / Line, without filesystem or
-// authoring actions. A collection has a name and identity, never an invented path.
 class ReadingSidebarHeader extends ConsumerWidget {
   const ReadingSidebarHeader({super.key, required this.bookId});
   final String bookId;
@@ -60,8 +58,7 @@ class ReadingSidebarHeader extends ConsumerWidget {
         navigation = ref.read(bookSidebarProvider(bookId).notifier),
         workspace = ref.watch(workspaceControllerProvider).workspace,
         book = ref.watch(workspaceControllerProvider).bookById(bookId);
-    final colors = BusyBooksSurfaceColors.of(context),
-        registry = BusyBooksCommandRegistryScope.maybeOf(context);
+    final registry = BusyBooksCommandRegistryScope.maybeOf(context);
     final collection = workspace?.isBook == false;
     final views = [
       BookSidebarPanel.outline,
@@ -73,112 +70,41 @@ class ReadingSidebarHeader extends ConsumerWidget {
     final selected = views.contains(state.panel)
         ? state.panel
         : BookSidebarPanel.outline;
-    return Padding(
-      padding: BusyBooksInsets.sidebarHeader,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _SidebarHeaderRow(
-            child: Row(
-              children: [
-                Expanded(
-                  child: _SidebarHeaderLine(
-                    icon: collection
-                        ? BusyBooksGlyphs.category
-                        : BusyBooksGlyphs.previewView,
-                    text: collection
-                        ? workspace!.name
-                        : book?.title ?? context.l10n.book,
-                    style: Theme.of(context).textTheme.bodyMedium
-                        ?.copyWith(color: colors.foreground),
-                  ),
-                ),
-                const SizedBox(width: BusyBooksSpacing.sm),
-                BusyBooksHeaderPopupMenuButton<BookSidebarPanel>(
-                  key: const ValueKey('reader-sidebar-view-menu'),
-                  tooltip: context.l10n.sidebarViewMenu,
-                  tooltipPositionDelegate: (info) =>
-                      BusyBooksTooltipStyle.positionWithin(context, info),
-                  icon: _panelIcon(selected, Directionality.of(context)),
-                  transparent: true,
-                  borderRadius: BusyBooksRadius.nativeHeaderButton,
-                  highlightWhenOpen: false,
-                  itemBuilder: (c) => [
-                    for (final view in views)
-                      BusyBooksPopupMenuItem(
-                        value: view,
-                        label: readerPanelLabel(c, view),
-                        icon: _panelIcon(view, Directionality.of(c)),
-                        checked: selected == view,
-                        trailingCheck: true,
-                        shortcut:
-                            registry?[_panelCommand(view)]?.shortcut?.label,
-                      ),
-                  ],
-                  onSelected: navigation.selectPanel,
-                ),
-              ],
-            ),
-          ),
-          if (collection) ...[
-            const SizedBox(height: BusyBooksSpacing.sm),
-            _SidebarHeaderRow(
-              child: _SidebarHeaderLine(
-                icon: BusyBooksGlyphs.previewView,
-                text: book?.title ?? context.l10n.book,
-                style: Theme.of(context).textTheme.bodySmall
-                    ?.copyWith(color: colors.mutedForeground),
+    final contextLine = [
+      if (collection) workspace!.name,
+      if (book != null) book.title,
+    ].where((part) => part.trim().isNotEmpty).join(' · ');
+    return BusyBooksSidebarPanelHeader(
+      title: readerPanelLabel(context, selected),
+      contextLine: contextLine,
+      actions: [
+        BusyBooksHeaderPopupMenuButton<BookSidebarPanel>(
+          key: const ValueKey('reader-sidebar-view-menu'),
+          tooltip: context.l10n.sidebarViewMenu,
+          tooltipPositionDelegate: (info) =>
+              BusyBooksTooltipStyle.positionWithin(context, info),
+          icon: _panelIcon(selected, Directionality.of(context)),
+          transparent: true,
+          borderRadius: BusyBooksRadius.nativeHeaderButton,
+          highlightWhenOpen: false,
+          itemBuilder: (c) => [
+            for (final view in views)
+              BusyBooksPopupMenuItem(
+                value: view,
+                label: readerPanelLabel(c, view),
+                icon: _panelIcon(view, Directionality.of(c)),
+                checked: selected == view,
+                trailingCheck: true,
+                shortcut: registry?[_panelCommand(view)]?.shortcut?.label,
+                gtkAccelerator:
+                    registry?[_panelCommand(view)]?.shortcut?.gtkAccelerator,
               ),
-            ),
           ],
-        ],
-      ),
-    );
-  }
-}
-
-class _SidebarHeaderRow extends StatelessWidget {
-  const _SidebarHeaderRow({required this.child});
-  final Widget child;
-  @override
-  Widget build(BuildContext context) => ConstrainedBox(
-    constraints: const BoxConstraints(minHeight: BusyBooksSizes.iconButton),
-    child: child,
-  );
-}
-
-class _SidebarHeaderLine extends StatelessWidget {
-  const _SidebarHeaderLine({
-    required this.icon,
-    required this.text,
-    required this.style,
-  });
-  final IconData icon;
-  final String text;
-  final TextStyle? style;
-  @override
-  Widget build(BuildContext context) => BusyBooksHeaderTooltip(
-    message: text,
-    child: Row(
-      children: [
-        Icon(
-          icon,
-          size: MediaQuery.textScalerOf(context)
-              .scale(style?.fontSize ?? BusyBooksSizes.iconSm),
-          color: style?.color,
-        ),
-        const SizedBox(width: BusyBooksSpacing.sm),
-        Expanded(
-          child: Text(
-            text,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: style,
-          ),
+          onSelected: navigation.selectPanel,
         ),
       ],
-    ),
-  );
+    );
+  }
 }
 
 class ReadingSidebarBody extends ConsumerWidget {
@@ -219,34 +145,47 @@ class _SidebarRowSurface extends StatelessWidget {
     this.selected = false,
     this.onTap,
     this.height,
-    this.focused = false,
+    this.showFocus = false,
     this.canRequestFocus = true,
+    this.announceSelection = false,
   });
   final Widget child;
-  final bool selected, focused, canRequestFocus;
+  final bool selected, showFocus, canRequestFocus, announceSelection;
   final VoidCallback? onTap;
   final double? height;
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: BusyBooksStroke.hairline),
-    child: Material(
-      color: selected
-          ? busyBooksSelectedBackground(context)
-          : Colors.transparent,
-      borderRadius: BorderRadius.circular(BusyBooksRadius.md),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        canRequestFocus: canRequestFocus,
-        hoverColor: busyBooksRowHoverColor(context),
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            border: focused
-                ? Border.all(color: Theme.of(context).colorScheme.primary)
-                : null,
-            borderRadius: BorderRadius.circular(BusyBooksRadius.md),
+  Widget build(BuildContext context) => Semantics(
+    container: announceSelection,
+    selected: announceSelection ? selected : null,
+    child: Padding(
+      padding: const EdgeInsets.symmetric(vertical: BusyBooksStroke.hairline),
+      child: Material(
+        color: selected
+            ? busyBooksSelectedBackground(context)
+            : Colors.transparent,
+        borderRadius: BorderRadius.circular(BusyBooksRadius.md),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          canRequestFocus: canRequestFocus,
+          hoverColor: busyBooksRowHoverColor(context),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              border: showFocus
+                  ? Border.all(
+                      color: Theme.of(context).colorScheme.onSurface.withValues(
+                        alpha: MediaQuery.highContrastOf(context) ? 1 : .65,
+                      ),
+                      width: BusyBooksStroke.focus,
+                    )
+                  : null,
+              borderRadius: BorderRadius.circular(BusyBooksRadius.md),
+            ),
+            child: SizedBox(
+              height: height ?? _rowHeight(context),
+              child: child,
+            ),
           ),
-          child: SizedBox(height: height ?? _rowHeight(context), child: child),
         ),
       ),
     ),
@@ -259,6 +198,7 @@ class _SidebarTreeRow extends StatelessWidget {
     required this.expanded,
     required this.selected,
     required this.focused,
+    required this.showFocus,
     required this.trailing,
     required this.location,
     required this.onFocus,
@@ -266,7 +206,7 @@ class _SidebarTreeRow extends StatelessWidget {
     this.onTap,
   });
   final PublicationOutlineNode node;
-  final bool expanded, selected, focused;
+  final bool expanded, selected, focused, showFocus;
   final Widget trailing;
   final String location;
   final VoidCallback onFocus;
@@ -292,7 +232,7 @@ class _SidebarTreeRow extends StatelessWidget {
       child: ExcludeSemantics(
         child: _SidebarRowSurface(
           selected: selected,
-          focused: focused,
+          showFocus: showFocus,
           canRequestFocus: false,
           onTap: () {
             onFocus();
@@ -366,6 +306,7 @@ class _OutlinePanelState extends ConsumerState<_OutlinePanel> {
   late final ScrollController _scroll;
   final _focus = FocusNode(debugLabel: 'Publication outline');
   bool _focused = false;
+  bool _keyboardFocus = true;
   int? _revealed;
   PublicationOutline? _visibleOutline;
   Set<String>? _visibleExpansion;
@@ -478,6 +419,7 @@ class _OutlinePanelState extends ConsumerState<_OutlinePanel> {
       if (index >= 0) _reveal(index, extent);
     }
     void focusNode(PublicationOutlineNode node) {
+      if (_keyboardFocus) setState(() => _keyboardFocus = false);
       view.focus(node.id);
       _focus.requestFocus();
     }
@@ -488,15 +430,22 @@ class _OutlinePanelState extends ConsumerState<_OutlinePanel> {
       }
     }
 
+    final focusedId = entries.any((node) => node.id == ui.focusedOutline)
+        ? ui.focusedOutline
+        : (active ?? entries.firstOrNull?.id);
     return Focus(
       focusNode: _focus,
-      onFocusChange: (v) => setState(() => _focused = v),
+      onFocusChange: (focused) => setState(() {
+        _focused = focused;
+        if (!focused) _keyboardFocus = true;
+      }),
       onKeyEvent: (_, event) {
         if (event is! KeyDownEvent ||
             HardwareKeyboard.instance.isControlPressed ||
             HardwareKeyboard.instance.isAltPressed) {
           return KeyEventResult.ignored;
         }
+        if (!_keyboardFocus) setState(() => _keyboardFocus = true);
         final currentState = ref.read(readerControllerProvider);
         final ui = ref.read(bookSidebarProvider(widget.bookId));
         final outline = ui.outline, entries = _visible(outline, ui.expanded);
@@ -607,7 +556,9 @@ class _OutlinePanelState extends ConsumerState<_OutlinePanel> {
                         node: node,
                         expanded: ui.expanded.contains(node.id),
                         selected: node.id == active,
-                        focused: _focused && node.id == ui.focusedOutline,
+                        focused: _focused && node.id == focusedId,
+                        showFocus:
+                            _focused && _keyboardFocus && node.id == focusedId,
                         location: description,
                         onFocus: () => focusNode(node),
                         onToggle: node.children.isEmpty
@@ -684,15 +635,24 @@ class _BooksPanelState extends _RetainedPanelState<_BooksPanel> {
   String get panel => 'books';
   @override
   Widget build(BuildContext context) {
-    final workspace = ref.watch(workspaceControllerProvider);
+    final books = ref.watch(workspaceControllerProvider).books;
+    final indices = {
+      for (final (index, book) in books.indexed) ValueKey(book.id): index,
+    };
     return ListView.builder(
       controller: scroll,
       padding: BusyBooksInsets.sidebarList,
-      itemCount: workspace.books.length,
-      itemBuilder: (c, i) => BookRow(
-        book: workspace.books[i],
-        onOpen: () => openBook(context, ref, workspace.books[i]),
-      ),
+      itemCount: books.length,
+      findChildIndexCallback: (key) => indices[key],
+      itemBuilder: (c, i) {
+        final book = books[i];
+        return BookRow(
+          key: ValueKey(book.id),
+          book: book,
+          selected: book.id == bookId,
+          onOpen: () => openBook(context, ref, book),
+        );
+      },
     );
   }
 }
@@ -918,6 +878,7 @@ class _AnnotationsPanelState extends _RetainedPanelState<_AnnotationsPanel> {
               return _SidebarRowSurface(
                 key: ValueKey('annotation-row-${a.id}'),
                 selected: ui.selectedAnnotation == a.id,
+                announceSelection: true,
                 height: _rowHeight(c) * (subtitle == null ? 1 : 1.65),
                 onTap: () {
                   view.selectAnnotation(a.id);

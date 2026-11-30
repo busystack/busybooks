@@ -13,6 +13,7 @@ python3 -m unittest discover -s test/tools -p '*_test.py'
 "$flutter_bin" test
 "$flutter_bin" build linux --release
 python3 tools/verify_vendor.py --platform linux --bundle build/linux/x64/release/bundle --build-tree build/linux/x64/release
+python3 tools/verify_distribution.py --platform linux --bundle build/linux/x64/release/bundle --output build/release/standalone/distribution.json
 receipt=build/linux/x64/release/bundle/share/busybooks/flutter-toolchain.json
 mkdir -p "$(dirname "$receipt")"
 printf '%s\n' "$toolchain" > "$receipt"

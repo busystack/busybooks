@@ -71,9 +71,15 @@ in [windows.md](docs/development/windows.md). Linux package inputs are
 `tools/package_linux.sh` and `snap/snapcraft.yaml`; neither installs or publishes
 an application. Native smoke checks use `tools/probe_linux_engines.sh`.
 
-To register an extracted Linux bundle with the application grid, put the whole
-bundle in a stable location and run
-`python3 tools/install_linux_desktop.py /absolute/path/to/bundle`.
+To register an extracted Linux bundle with the application grid and dock, put
+the whole bundle in a stable location and run the helper included in the archive.
+
+```sh
+cd "/absolute/path/to/BusyBooks bundle"
+python3 tools/install_linux_desktop.py .
+```
+
+Launch BusyBooks from the application grid after registration.
 This installs the desktop entry and approved icon under `$XDG_DATA_HOME` (normally
 `~/.local/share`), with a quoted absolute executable path and file arguments.
 It refreshes the desktop database and GTK hicolor icon cache when their tools

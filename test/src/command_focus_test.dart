@@ -53,6 +53,75 @@ void main() {
     expect(effective[BusyBooksCommandIds.addRegion]!.shortcut, isNull);
   });
 
+  test(
+    'Home Search has its own binding and leaves saved Search bindings intact',
+    () {
+      const home = BusyBooksKeyBinding(LogicalKeyboardKey.f6);
+      const collection = BusyBooksKeyBinding(LogicalKeyboardKey.f7);
+      const reader = BusyBooksKeyBinding(LogicalKeyboardKey.f8);
+      final registry = effectiveCommandRegistry(
+        BusyBooksCommandCatalog.metadata,
+        {
+          BusyBooksCommandIds.searchHome: home,
+          BusyBooksCommandIds.searchCollection: collection,
+          BusyBooksCommandIds.search: reader,
+        },
+      );
+      expect(defaultBinding(registry[BusyBooksCommandIds.searchHome]!), home);
+      expect(
+        defaultBinding(registry[BusyBooksCommandIds.searchCollection]!),
+        collection,
+      );
+      expect(defaultBinding(registry[BusyBooksCommandIds.search]!), reader);
+    },
+  );
+
+  testWidgets(
+    'Search editing accepts function commands while IME composition owns input',
+    (tester) async {
+      final commands = <String>[];
+      var composing = false;
+      final query = TextEditingController(text: 'a query');
+      addTearDown(query.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: BusyBooksCommandShortcuts(
+            isComposing: () => composing,
+            shortcuts: const {
+              SingleActivator(LogicalKeyboardKey.f8): BusyBooksCommandIntent(
+                BusyBooksCommandIds.sidebar,
+              ),
+              SingleActivator(LogicalKeyboardKey.f11): BusyBooksCommandIntent(
+                BusyBooksCommandIds.fullScreen,
+              ),
+            },
+            child: Actions(
+              actions: {
+                BusyBooksCommandIntent: CallbackAction<BusyBooksCommandIntent>(
+                  onInvoke: (intent) => commands.add(intent.commandId),
+                ),
+              },
+              child: Scaffold(
+                body: BusyBooksSearchField(controller: query, autofocus: true),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.f8);
+      await tester.sendKeyEvent(LogicalKeyboardKey.f11);
+      expect(commands, [
+        BusyBooksCommandIds.sidebar,
+        BusyBooksCommandIds.fullScreen,
+      ]);
+      expect(query.text, 'a query');
+      composing = true;
+      await tester.sendKeyEvent(LogicalKeyboardKey.f8);
+      expect(commands, hasLength(2));
+    },
+  );
+
   testWidgets(
     'visible book Search owns Ctrl+F while Collection Search is hidden',
     (tester) async {
@@ -62,7 +131,10 @@ void main() {
           BusyBooksCommandIds.search: () => bookSearches++,
           BusyBooksCommandIds.searchCollection: () => collectionSearches++,
         },
-        visible: {BusyBooksCommandIds.searchCollection: () => false},
+        visible: {
+          BusyBooksCommandIds.searchHome: () => false,
+          BusyBooksCommandIds.searchCollection: () => false,
+        },
         enabled: {BusyBooksCommandIds.search: () => bookEnabled},
       );
       await tester.pumpWidget(

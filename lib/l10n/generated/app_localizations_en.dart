@@ -574,6 +574,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get sidebar => 'Sidebar';
 
   @override
+  String get showSidebar => 'Show Sidebar';
+
+  @override
+  String get hideSidebar => 'Hide Sidebar';
+
+  @override
   String get books => 'Books';
 
   @override
@@ -1068,6 +1074,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get bookActions => 'Book Actions';
+
+  @override
+  String get collectionActions => 'Collection Actions';
 
   @override
   String get aboutBusyBooks => 'About BusyBooks';
