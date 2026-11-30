@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+
 import 'package:busybooks/src/library/data/record_validation.dart';
 
 // Validate every real native locator through the same contract as persistence
@@ -14,7 +15,11 @@ void main(List<String> args) {
       for (final entry in value.entries) {
         if (['anchor', 'annotationAnchor', 'noteAnchor'].contains(entry.key) &&
             entry.value is Map) {
-          validateAnchor(entry.value, args[0]);
+          if ((entry.value as Map).containsKey('region')) {
+            validateAnnotationAnchor(entry.value, args[0], 'region');
+          } else {
+            validateAnchor(entry.value, args[0]);
+          }
           count++;
         } else {
           inspect(entry.value);

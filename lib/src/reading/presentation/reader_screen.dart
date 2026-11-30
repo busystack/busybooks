@@ -1,4 +1,5 @@
 import 'package:yaru/yaru.dart';
+
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -11,9 +12,10 @@ import '../../app/busybooks_toast.dart';
 import '../../app/command_focus.dart';
 import '../../app/localization.dart';
 import '../../app/product_actions.dart';
-import '../../book_workspace/application/book_presentation.dart';
-import '../../notebook/application/notebook_controller.dart';
-import '../../notebook/presentation/book_view_selector.dart';
+import '../../annotations/application/annotation_drafts.dart';
+import '../../annotations/presentation/annotation_popover.dart';
+import '../../library/domain/book.dart';
+import '../../book_workspace/presentation/book_navigation.dart';
 import '../../search/book_search_session.dart';
 import '../../workspace/workspace_controller.dart';
 import '../application/narration_controller.dart';
@@ -41,39 +43,81 @@ class ReadingContent extends ConsumerStatefulWidget {
 
 class _ReadingContentState extends ConsumerState<ReadingContent> {
   late final ReaderController _reader;
+  late final AnnotationPopoverPresentation _annotationPopover;
   final _surface = GlobalKey<_NativeReaderSurfaceState>();
   StreamSubscription<Map<String, dynamic>>? _events;
   @override
   void initState() {
     super.initState();
     _reader = ref.read(readerControllerProvider.notifier);
+    _annotationPopover = AnnotationPopoverPresentation(ref, _reader, context)
+      ..attach();
     if (widget.active) {
       Future.microtask(() {
         if (mounted && widget.active) unawaited(_reader.open(widget.id));
       });
     }
     _events = _reader.events.stream.listen((event) {
-      if (!mounted || !widget.visible) return;
+      if (event['session'] == _reader.sessionId) {
+        if (event['type'] == 'annotationSurfaceHidden') {
+          _annotationPopover.surfaceHidden(modal: event['modal'] == true);
+        } else if (event['type'] == 'annotationViewport') {
+          unawaited(_annotationPopover.updateViewport());
+        }
+      }
+      if (!mounted ||
+          (!widget.visible && event['type'] != 'annotationRecovery')) {
+        return;
+      }
+      if (event['type'] == 'annotationRecovery' &&
+          event['session'] == _reader.sessionId) {
+        unawaited(
+          runAppAction(
+            context,
+            () => _annotationPopover.show(
+              event['annotation'] as ReadingAnnotation,
+              event['rect'] as Rect,
+              null,
+              readerBounds: event['area'] as Rect,
+              editing: event['editing'] == true,
+            ),
+          ),
+        );
+      }
       if (event['type'] == 'feedback') {
         BusyBooksToastOverlay.show(
           context,
           message: event['message'] as String,
         );
       }
-      if (event['type'] == 'editAnnotationNote' &&
-          _reader.ownsNoteEditRequest(event)) {
+      if (event['type'] == 'annotationPopover' &&
+          widget.active &&
+          event['session'] == _reader.sessionId) {
         unawaited(
-          runAppAction(
-            context,
-            () => openNotebook(
-              context,
-              ref,
-              event['bookId'] as String,
-              annotationId: event['annotationId'] as String,
-              canActivate: () => _reader.ownsNoteEditRequest(event),
-            ),
-          ),
+          runAppAction(context, () async {
+            final annotation = event['annotation'] as ReadingAnnotation;
+            if (!await _annotationPopover.show(
+                  annotation,
+                  event['rect'] as Rect,
+                  event['activation'] as int,
+                  editing: event['editing'] == true,
+                ) &&
+                mounted &&
+                widget.visible &&
+                _reader.ownsAnnotationActivation(
+                  event['session'] as String,
+                  event['activation'] as int,
+                )) {
+              _reader.requestSelectionMenu(
+                annotation: annotation,
+                rect: event['sourceRect'],
+              );
+            }
+          }),
         );
+      }
+      if (event['type'] == 'annotationPopoverGeometry') {
+        unawaited(_annotationPopover.move(event));
       }
       if (event['type'] == 'selectionMenu') {
         final target = event['target'] as ReaderSelectionTarget;
@@ -152,6 +196,9 @@ class _ReadingContentState extends ConsumerState<ReadingContent> {
   @override
   void didUpdateWidget(covariant ReadingContent oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!widget.visible || widget.id != oldWidget.id) {
+      unawaited(_annotationPopover.dismiss());
+    }
     if (widget.active && (!oldWidget.active || oldWidget.id != widget.id)) {
       Future.microtask(() {
         if (mounted && widget.active) unawaited(_reader.open(widget.id));
@@ -175,19 +222,23 @@ class _ReadingContentState extends ConsumerState<ReadingContent> {
 
   @override
   void dispose() {
+    _annotationPopover.dispose();
     unawaited(_events?.cancel());
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(annotationDraftsProvider, (_, _) {
+      unawaited(_annotationPopover.refresh());
+    });
     final state = ref.watch(readerControllerProvider),
         workspace = ref.watch(workspaceControllerProvider);
     final book = workspace.bookById(widget.id), l = context.l10n;
-    final notebook = ref.watch(notebookControllerProvider);
-    final noteFailure = notebook.drafts.entries.any(
+    final drafts = ref.watch(annotationDraftsProvider);
+    final noteFailure = drafts.drafts.entries.any(
       (e) =>
-          e.value.error != null && notebook.sources[e.key]?.bookId == widget.id,
+          e.value.error != null && drafts.sources[e.key]?.bookId == widget.id,
     );
     return LayoutBuilder(
       builder: (context, constraints) => Column(
@@ -195,8 +246,8 @@ class _ReadingContentState extends ConsumerState<ReadingContent> {
           if (noteFailure)
             BusyBooksBanner(
               title: l.noteSaveFailed,
-              actionLabel: l.notebook,
-              onAction: () => openNotebook(context, ref, widget.id),
+              actionLabel: l.annotations,
+              onAction: () => showAnnotations(context, ref, widget.id),
             ),
           if (state.warning != null)
             BusyBooksBanner(
@@ -259,10 +310,15 @@ class _ReadingContentState extends ConsumerState<ReadingContent> {
                           : Column(
                               mainAxisSize: MainAxisSize.min,
                               children: [
+                                if (!book.available)
+                                  BusyBooksStatusBox(
+                                    message: l.originalBookUnavailable,
+                                    kind: BusyBooksStatusKind.warning,
+                                  ),
                                 BusyBooksPushButton.standard(
                                   onPressed: () =>
-                                      openNotebook(context, ref, book.id),
-                                  child: Text(l.notebook),
+                                      showAnnotations(context, ref, book.id),
+                                  child: Text(l.annotations),
                                 ),
                                 if ([
                                   'missing',
@@ -492,7 +548,6 @@ class _NativeReaderSurfaceState extends ConsumerState<_NativeReaderSurface>
           _reader.presentationId == presentation &&
           _reader.interactive &&
           _focus.hasFocus &&
-          ref.read(bookPresentationProvider).lastPane == BookPane.reading &&
           ModalRoute.of(context)?.isCurrent != false;
       if (!current()) return;
       final focused = await _reader.nativeContentHasFocus();
@@ -517,7 +572,6 @@ class _NativeReaderSurfaceState extends ConsumerState<_NativeReaderSurface>
         _reader.presentationId == presentation &&
         _reader.stateBookId == widget.bookId &&
         _reader.interactive &&
-        ref.read(bookPresentationProvider).lastPane == BookPane.reading &&
         ModalRoute.of(context)?.isCurrent != false;
     if (current()) {
       unawaited(_reader.focusPublication(isCurrent: current));
@@ -589,8 +643,8 @@ class _NativeReaderSurfaceState extends ConsumerState<_NativeReaderSurface>
           return;
         }
         if (!mounted || !current()) return;
-        // Measured pane visibility is layout intent, including a pane revealed
-        // by expanding Split while a dialog covers it. Modal leases separately
+        // Measured reader visibility is layout intent, even under a dialog.
+        // Modal leases separately
         // keep native pixels and input covered until the dialog is removed.
         // Dropping this intent while a modal is current leaves the acknowledged
         // allocation cached, with no later measurement to reveal the book.
@@ -611,6 +665,14 @@ class _NativeReaderSurfaceState extends ConsumerState<_NativeReaderSurface>
   Widget build(BuildContext context) {
     final colors = BusyBooksSurfaceColors.of(context),
         theme = Theme.of(context);
+    final readerState = ref.watch(readerControllerProvider);
+    // Flutter's Wayland subsurface is above the GTK parent buffer. Leave
+    // these pixels to the existing native reader and its annotation editor.
+    final showNativeContent =
+        theme.platform == TargetPlatform.linux &&
+        widget.active &&
+        readerState.surfaceVisible &&
+        readerState.modalFrame == null;
     final chrome = <String, dynamic>{
       'dark': theme.brightness == Brightness.dark,
       'accent': theme.colorScheme.primary.toARGB32(),
@@ -634,9 +696,6 @@ class _NativeReaderSurfaceState extends ConsumerState<_NativeReaderSurface>
           // Native content can itself make Flutter inactive. Explicit chrome
           // handoffs own OS focus; reacting to this blur would focus-loop.
         } else if (widget.active) {
-          ref
-              .read(bookPresentationProvider.notifier)
-              .focusPane(widget.bookId, BookPane.reading);
           if (_mirroringNativeFocus) {
             _mirroringNativeFocus = false;
             return;
@@ -649,12 +708,9 @@ class _NativeReaderSurfaceState extends ConsumerState<_NativeReaderSurface>
       child: _ReaderSurfaceBounds(
         onBounds: _acceptBounds,
         child: ColoredBox(
-          color: BusyBooksSurfaceColors.of(context).view,
-          child: ref.watch(readerControllerProvider).modalFrame != null
-              ? RawImage(
-                  image: ref.watch(readerControllerProvider).modalFrame,
-                  fit: BoxFit.fill,
-                )
+          color: showNativeContent ? Colors.transparent : colors.view,
+          child: readerState.modalFrame != null
+              ? RawImage(image: readerState.modalFrame, fit: BoxFit.fill)
               : const SizedBox.expand(),
         ),
       ),

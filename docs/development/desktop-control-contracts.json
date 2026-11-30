@@ -95,7 +95,7 @@
       "constructor": "YaruListTile",
       "count": 1,
       "reference": "lib/src/app/busymark_design.dart:_BusyMarkSidebarRecordRowState",
-      "construction": "YaruListTile.square in a clipped selected Material/InkWell, with neutral row hover, owned focus and native contextual menu."
+      "construction": "YaruListTile.square for standard records and a clipped Material for all densities. Recent records use the comfortable row geometry and a resource-owned native menu session."
     },
     {
       "source": "lib/src/app/busybooks_design.dart",
@@ -210,14 +210,6 @@
       "construction": "Window background uses the reference view role; centered existing shared dialog shell and standard/suggested buttons, not a separate default dialog design."
     },
     {
-      "source": "lib/src/notebook/presentation/notebook_item.dart",
-      "owner": "_NotebookItemState",
-      "constructor": "InkWell",
-      "count": 1,
-      "reference": "lib/src/workspace/presentation/workspace_screen.dart:_SidebarRowSurface in BusyMark",
-      "construction": "Existing annotation header keeps its layout; inline selection InkWell uses the reference neutral row hover, 8px corner treatment, explicit button/selected semantics and the theme NoSplash/focus/pressed states."
-    },
-    {
       "source": "lib/src/reading/presentation/reader_panel.dart",
       "owner": "_ReaderInformationPanelState",
       "constructor": "Material",
@@ -322,22 +314,6 @@
       "construction": "The reference Yaru linear progress control in its existing bounded status slot, preserving determinate progress when available and accessible loading status."
     },
     {
-      "source": "lib/src/notebook/presentation/notebook_item.dart",
-      "owner": "_NotebookItemState",
-      "constructor": "SelectableText",
-      "count": 2,
-      "reference": "lib/src/app/busymark_dialogs.dart:_SyntaxReferenceValue in BusyMark",
-      "construction": "The reference selectable body/metadata text uses the shared body typography and desktop selection context menu; existing note/publication text and selection are preserved."
-    },
-    {
-      "source": "lib/src/notebook/presentation/region_preview.dart",
-      "owner": "_NotebookRegionPreviewState",
-      "constructor": "YaruLinearProgressIndicator",
-      "count": 1,
-      "reference": "lib/src/workspace/presentation/writerside_template_dialogs.dart in BusyMark: YaruLinearProgressIndicator loading state",
-      "construction": "The reference Yaru linear progress control in its existing bounded status slot, preserving determinate progress when available and accessible loading status."
-    },
-    {
       "source": "lib/src/reading/presentation/font_chooser.dart",
       "owner": "_ReadingFontChooserState",
       "constructor": "YaruLinearProgressIndicator",
@@ -395,11 +371,20 @@
     },
     {
       "source": "lib/src/workspace/presentation/welcome_screen.dart",
-      "owner": "_WelcomeScreenState",
+      "owner": "WelcomeScreen",
       "constructor": "YaruLinearProgressIndicator",
       "count": 1,
       "reference": "lib/src/workspace/presentation/writerside_template_dialogs.dart in BusyMark: YaruLinearProgressIndicator loading state",
       "construction": "The reference Yaru linear progress control in its existing bounded status slot, preserving determinate progress when available and accessible loading status."
+    }
+  ],
+  "nativeControls": [
+    {
+      "owner": "lib/src/annotations/presentation/annotation_popover.dart",
+      "linux": "linux/runner/annotation_popover.cc",
+      "windows": "windows/runner/annotation_popover.cpp",
+      "channel": "busybooks/annotation_popover",
+      "construction": "Interactive GTK overlay or owned Win32 popup with a bounded native text editor. The application supplies the semantic palette and owns note drafts. The publication renderer supplies the visible anchor geometry and annotation identity."
     }
   ]
 }

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+
 import 'package:archive/archive.dart';
 import 'package:busybooks/src/import_export/data/archive_guard.dart';
 import 'package:busybooks/src/library/data/comic_book.dart';
@@ -83,9 +84,8 @@ void main() {
         'busybooks-jpeg-guard-',
       );
       try {
-        final source = await File(
-          p.join(owned.path, 'oversized.cbz'),
-        ).writeAsBytes(zipFiles({'page.jpg': jpegHeader(6000, 6000)}));
+        final source = await File(p.join(owned.path, 'oversized.cbz'))
+            .writeAsBytes(zipFiles({'page.jpg': jpegHeader(6000, 6000)}));
         final stage = await Directory(p.join(owned.path, 'stage')).create();
         await expectLater(
           extractComic(source.path, 'cbz', stage, () => false),
@@ -129,134 +129,118 @@ void main() {
     expect(() => unwrapFb2(broken, 'fbz'), throwsFormatException);
   });
 
-  test(
-    'FB2 encoded image/cover fragments match text links and bad links keep text',
-    () {
-      final png = image.encodePng(image.Image(width: 2, height: 3));
-      final book = prepareFb2(
-        Uint8List.fromList(
-          utf8.encode('''
+  test('FB2 encoded image/cover fragments match text links and bad links keep text', () {
+    final png = image.encodePng(image.Image(width: 2, height: 3));
+    final book = prepareFb2(
+      Uint8List.fromList(
+        utf8.encode('''
 <FictionBook xmlns="$fb2Namespace" xmlns:l="$xlinkNamespace">
 <description><title-info><book-title>Images</book-title><coverpage><image l:href="#%D0%B0%D1%80%D1%82"/></coverpage></title-info></description>
 <body><section id="target"><p>Readable text <a l:href="#%">bad link</a></p><image l:href="#%D0%B0%D1%80%D1%82"/><image l:href="#%"/></section></body>
 <binary id="арт" content-type="image/png">${base64Encode(png)}</binary>
 <binary id="oversized" content-type="image/jpeg">${base64Encode(jpegHeader(6000, 6000))}</binary>
 </FictionBook>'''),
-        ),
-      );
-      expect(book.resources['binary/0'], png);
-      expect(book.resources.containsKey('binary/1'), isFalse);
-      final text = utf8.decode(book.resources['sections/0.xhtml']!);
-      expect(text, contains('src="binary/0"'));
-      expect(text, contains('Readable text'));
-      expect(text, contains('bad link'));
-      expect(book.metadata['cover'], startsWith('data:image/png;'));
-    },
-  );
+      ),
+    );
+    expect(book.resources['binary/0'], png);
+    expect(book.resources.containsKey('binary/1'), isFalse);
+    final text = utf8.decode(book.resources['sections/0.xhtml']!);
+    expect(text, contains('src="binary/0"'));
+    expect(text, contains('Readable text'));
+    expect(text, contains('bad link'));
+    expect(book.metadata['cover'], startsWith('data:image/png;'));
+  });
 
-  test(
-    'ordinary EPUB preparation repairs missing, truncated and invalid cache entries',
-    () async {
-      final owned = await Directory.systemTemp.createTemp(
-        'busybooks-cache-repair-',
+  test('ordinary EPUB preparation repairs missing, truncated and invalid cache entries', () async {
+    final owned = await Directory.systemTemp.createTemp(
+      'busybooks-cache-repair-',
+    );
+    final source = File(p.absolute('test/fixtures/reflowable.epub'));
+    final id = sha256.convert(await source.readAsBytes()).toString();
+    Future<void> prepare() => prepareEpubCache(
+      owned.path,
+      id,
+      sourcePath: source.path,
+      cancelled: () => false,
+    );
+    try {
+      await prepare();
+      final index = File(p.join(owned.path, 'cache', 'epub', '$id.json'));
+      final metadata = jsonDecode(await index.readAsString()) as Map;
+      final resources = metadata['resources'] as Map;
+      final entry = resources.entries.firstWhere(
+        (e) => (e.key as String).endsWith('.xhtml'),
       );
-      final source = File(p.absolute('test/fixtures/reflowable.epub'));
-      final id = sha256.convert(await source.readAsBytes()).toString();
-      Future<void> prepare() => prepareEpubCache(
+      final file = File(
+        p.join(owned.path, 'cache', 'epub', id, entry.value['file'] as String),
+      );
+      final original = await file.readAsBytes();
+      final unchanged = await index.lastModified();
+      await prepare();
+      expect(await index.lastModified(), unchanged);
+      await file.delete();
+      await prepare();
+      expect(await file.readAsBytes(), original);
+      await file.writeAsBytes([1]);
+      await prepare();
+      expect(await file.readAsBytes(), original);
+      metadata['resources'] = {};
+      await index.writeAsString(jsonEncode(metadata));
+      await prepare();
+      expect(
+        (jsonDecode(await index.readAsString())['resources'] as Map).length,
+        resources.length,
+      );
+      if (!Platform.isWindows) {
+        await file.delete();
+        await Link(file.path).create(source.path);
+        await prepare();
+        expect(await FileSystemEntity.isLink(file.path), isFalse);
+        expect(await file.readAsBytes(), original);
+      }
+    } finally {
+      await owned.delete(recursive: true);
+    }
+  });
+
+  test('warm publication validation rejects an original changed during cache checks', () async {
+    final owned = await Directory.systemTemp.createTemp(
+      'busybooks-warm-original-',
+    );
+    try {
+      final source = await File('test/fixtures/formats/fiction-utf8.fb2')
+          .copy(p.join(owned.path, 'book.fb2'));
+      final bytes = await source.readAsBytes(),
+          id = sha256.convert(bytes).toString();
+      await preparePublicationCache(
         owned.path,
         id,
+        'fb2',
         sourcePath: source.path,
         cancelled: () => false,
       );
-      try {
-        await prepare();
-        final index = File(p.join(owned.path, 'cache', 'epub', '$id.json'));
-        final metadata = jsonDecode(await index.readAsString()) as Map;
-        final resources = metadata['resources'] as Map;
-        final entry = resources.entries.firstWhere(
-          (e) => (e.key as String).endsWith('.xhtml'),
-        );
-        final file = File(
-          p.join(
-            owned.path,
-            'cache',
-            'epub',
-            id,
-            entry.value['file'] as String,
-          ),
-        );
-        final original = await file.readAsBytes();
-        final unchanged = await index.lastModified();
-        await prepare();
-        expect(await index.lastModified(), unchanged);
-        await file.delete();
-        await prepare();
-        expect(await file.readAsBytes(), original);
-        await file.writeAsBytes([1]);
-        await prepare();
-        expect(await file.readAsBytes(), original);
-        metadata['resources'] = {};
-        await index.writeAsString(jsonEncode(metadata));
-        await prepare();
-        expect(
-          (jsonDecode(await index.readAsString())['resources'] as Map).length,
-          resources.length,
-        );
-        if (!Platform.isWindows) {
-          await file.delete();
-          await Link(file.path).create(source.path);
-          await prepare();
-          expect(await FileSystemEntity.isLink(file.path), isFalse);
-          expect(await file.readAsBytes(), original);
-        }
-      } finally {
-        await owned.delete(recursive: true);
-      }
-    },
-  );
-
-  test(
-    'warm publication validation rejects an original changed during cache checks',
-    () async {
-      final owned = await Directory.systemTemp.createTemp(
-        'busybooks-warm-original-',
-      );
-      try {
-        final source = await File(
-          'test/fixtures/formats/fiction-utf8.fb2',
-        ).copy(p.join(owned.path, 'book.fb2'));
-        final bytes = await source.readAsBytes(),
-            id = sha256.convert(bytes).toString();
-        await preparePublicationCache(
+      var changed = false;
+      await expectLater(
+        preparePublicationCache(
           owned.path,
           id,
           'fb2',
           sourcePath: source.path,
-          cancelled: () => false,
-        );
-        var changed = false;
-        await expectLater(
-          preparePublicationCache(
-            owned.path,
-            id,
-            'fb2',
-            sourcePath: source.path,
-            cancelled: () {
-              if (!changed) {
-                source.writeAsBytesSync([...bytes, 32]);
-                changed = true;
-              }
-              return false;
-            },
-          ),
-          throwsA(isA<FileSystemException>()),
-        );
-        expect(changed, isTrue);
-      } finally {
-        await owned.delete(recursive: true);
-      }
-    },
-  );
+          cancelled: () {
+            if (!changed) {
+              source.writeAsBytesSync([...bytes, 32]);
+              changed = true;
+            }
+            return false;
+          },
+        ),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(changed, isTrue);
+    } finally {
+      await owned.delete(recursive: true);
+    }
+  });
 
   test(
     'default ZIP preflight rejects an underreported actual central directory',
@@ -274,51 +258,48 @@ void main() {
     },
   );
 
-  test(
-    'annotation transfers preserve accumulated and individually oversized records within host limits',
-    () {
-      for (final records in [
-        [
-          for (var i = 0; i < 400; i++)
-            {
-              'id': '$i',
-              'text': 'quotation $i ${'x' * 2600}',
-              'anchor': {'page': 0},
-            },
-        ],
-        [
+  test('annotation transfers preserve accumulated and individually oversized records within host limits', () {
+    for (final records in [
+      [
+        for (var i = 0; i < 400; i++)
           {
-            'id': 'large',
-            'text': '漢📘\u0001' * 200000,
-            'anchor': {'page': 1},
+            'id': '$i',
+            'text': 'quotation $i ${'x' * 2600}',
+            'anchor': {'page': 0},
           },
-        ],
-      ]) {
-        final batches = annotationTransfer(records, 42).toList();
-        expect(batches.length, greaterThan(1));
-        final text = StringBuffer();
-        for (final batch in batches) {
-          expect(
-            utf8
-                .encode(
-                  jsonEncode({
-                    'action': 'annotations',
-                    'session': 'fixture',
-                    ...batch,
-                  }),
-                )
-                .length,
-            lessThan(1048576),
-          );
-          expect(batch['revision'], 42);
-          expect(batch['offset'], text.length);
-          final delivered = jsonDecode(jsonEncode(batch)) as Map;
-          text.write(delivered['chunk']);
-        }
-        expect(batches.last['complete'], isTrue);
-        expect(jsonDecode(text.toString()), records);
+      ],
+      [
+        {
+          'id': 'large',
+          'text': '漢📘\u0001' * 200000,
+          'anchor': {'page': 1},
+        },
+      ],
+    ]) {
+      final batches = annotationTransfer(records, 42).toList();
+      expect(batches.length, greaterThan(1));
+      final text = StringBuffer();
+      for (final batch in batches) {
+        expect(
+          utf8
+              .encode(
+                jsonEncode({
+                  'action': 'annotations',
+                  'session': 'fixture',
+                  ...batch,
+                }),
+              )
+              .length,
+          lessThan(1048576),
+        );
+        expect(batch['revision'], 42);
+        expect(batch['offset'], text.length);
+        final delivered = jsonDecode(jsonEncode(batch)) as Map;
+        text.write(delivered['chunk']);
       }
-      expect(annotationTransfer([], 43).single, {'revision': 43, 'value': []});
-    },
-  );
+      expect(batches.last['complete'], isTrue);
+      expect(jsonDecode(text.toString()), records);
+    }
+    expect(annotationTransfer([], 43).single, {'revision': 43, 'value': []});
+  });
 }

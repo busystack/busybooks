@@ -1,6 +1,6 @@
 import 'package:busybooks/src/annotations/presentation/annotation_presentation.dart';
 import 'package:busybooks/src/library/domain/book.dart';
-import 'package:busybooks/src/notebook/application/notebook_view.dart';
+import 'package:busybooks/src/annotations/domain/annotation_order.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 ReadingAnnotation record(
@@ -25,27 +25,24 @@ void main() {
     expect(annotationCreationTime(annotation)?.toUtc(), created);
     expect(annotation.data['created'], created.microsecondsSinceEpoch);
   });
-  test(
-    'valid stored timestamps outside DateTime retain order without inventing a date',
-    () {
-      expect(
-        annotationCreationTime(record('valid', 0, 0)),
-        DateTime.fromMicrosecondsSinceEpoch(0),
-      );
-      expect(
-        annotationCreationTime(record('beyond-date', 9223372036854775807, 0)),
-        isNull,
-      );
-      expect(
-        compareNotebookAnnotations(
-          record('new', 9223372036854775807, 0),
-          record('old', 0, 0),
-          NotebookSort.recentlyAdded,
-        ),
-        lessThan(0),
-      );
-    },
-  );
+  test('valid stored timestamps outside DateTime retain order without inventing a date', () {
+    expect(
+      annotationCreationTime(record('valid', 0, 0)),
+      DateTime.fromMicrosecondsSinceEpoch(0),
+    );
+    expect(
+      annotationCreationTime(record('beyond-date', 9223372036854775807, 0)),
+      isNull,
+    );
+    expect(
+      compareAnnotations(
+        record('new', 9223372036854775807, 0),
+        record('old', 0, 0),
+        AnnotationSort.recentlyAdded,
+      ),
+      lessThan(0),
+    );
+  });
   test(
     'Notebook defaults to newest creation with deterministic identity ties',
     () {
@@ -55,11 +52,11 @@ void main() {
         record('c', 20, 1),
       ];
       records.sort(
-        (a, b) => compareNotebookAnnotations(a, b, NotebookSort.recentlyAdded),
+        (a, b) => compareAnnotations(a, b, AnnotationSort.recentlyAdded),
       );
       expect(records.map((a) => a.id), ['c', 'a', 'b']);
       records.sort(
-        (a, b) => compareNotebookAnnotations(a, b, NotebookSort.bookOrder),
+        (a, b) => compareAnnotations(a, b, AnnotationSort.bookOrder),
       );
       expect(records.map((a) => a.id), ['b', 'c', 'a']);
     },
@@ -71,7 +68,7 @@ void main() {
       record('c', 40, 2, kind: 'region'),
       record('d', 30, 3),
     ];
-    records.sort((a, b) => compareNotebookAnnotations(a, b, NotebookSort.type));
+    records.sort((a, b) => compareAnnotations(a, b, AnnotationSort.type));
     expect(records.map((a) => a.id), ['b', 'a', 'd', 'c']);
   });
 }

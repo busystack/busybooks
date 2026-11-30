@@ -2,6 +2,7 @@
 
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
+
 import 'app_localizations.dart';
 
 // ignore_for_file: type=lint
@@ -32,7 +33,7 @@ class AppLocalizationsDe extends AppLocalizations {
   String get searchBook => 'Im Buch suchen';
 
   @override
-  String get annotations => 'Markierungen und Notizen';
+  String get annotations => 'Anmerkungen';
 
   @override
   String get appearance => 'Darstellung';
@@ -138,6 +139,13 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get sort => 'Sortieren';
+
+  @override
+  String get filter => 'Filter';
+
+  @override
+  String get noFilteredAnnotations =>
+      'Keine Anmerkungen entsprechen diesen Filtern';
 
   @override
   String get general => 'Allgemein';
@@ -289,6 +297,15 @@ class AppLocalizationsDe extends AppLocalizations {
   String get editNote => 'Notiz bearbeiten';
 
   @override
+  String get deleteNote => 'Notiz löschen';
+
+  @override
+  String get deleteAnnotation => 'Anmerkung löschen';
+
+  @override
+  String get annotationLocationUnavailable => 'Anmerkungsort nicht verfügbar';
+
+  @override
   String get yellow => 'Gelb';
 
   @override
@@ -344,7 +361,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get backupHelp =>
-      'Sicherung und Wiederherstellung von Lesedaten umfasst Sammlungen, Lesepositionen, Anmerkungen, private Notizen und Einstellungen. Originalbuchdateien sind ausgeschlossen.';
+      'Sicherung und Wiederherstellung von Lesedaten umfasst Sammlungen, Lesepositionen, Anmerkungen, Notizen und Einstellungen. Originalbuchdateien sind ausgeschlossen.';
 
   @override
   String get restoreWarning =>
@@ -542,7 +559,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get locateBookHelp =>
-      'Buch am gespeicherten Ort nicht gefunden. Es wurde möglicherweise verschoben oder gelöscht oder befindet sich auf einem nicht verfügbaren Laufwerk. Das passende Original suchen, um es neu zuzuordnen. Gespeicherte Notizbuchdaten bleiben verfügbar.';
+      'Buch am gespeicherten Ort nicht gefunden. Es wurde möglicherweise verschoben oder gelöscht oder befindet sich auf einem nicht verfügbaren Laufwerk. Das passende Original suchen, um es neu zuzuordnen. Gespeicherte Anmerkungen bleiben verfügbar.';
 
   @override
   String get fileUnavailable => 'Datei nicht verfügbar';
@@ -559,6 +576,12 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get sidebar => 'Seitenleiste';
+
+  @override
+  String get showSidebar => 'Seitenleiste anzeigen';
+
+  @override
+  String get hideSidebar => 'Seitenleiste ausblenden';
 
   @override
   String get books => 'Bücher';
@@ -583,6 +606,9 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get addNote => 'Notiz hinzufügen';
+
+  @override
+  String get addRegion => 'Region hinzufügen';
 
   @override
   String get removeBookmark => 'Lesezeichen entfernen';
@@ -686,9 +712,6 @@ class AppLocalizationsDe extends AppLocalizations {
       'Diese Sammlung und ihre Zuordnungen löschen? Bücher und Lesedaten bleiben erhalten.';
 
   @override
-  String get notebook => 'Notizbuch';
-
-  @override
   String get viewMode => 'Ansicht';
 
   @override
@@ -701,10 +724,10 @@ class AppLocalizationsDe extends AppLocalizations {
   String get withNotes => 'Mit Notizen';
 
   @override
-  String get searchNotebook => 'Im Notizbuch suchen';
+  String get searchAnnotations => 'Anmerkungen durchsuchen';
 
   @override
-  String get missingBookNotebook =>
+  String get originalBookUnavailable =>
       'Das Originalbuch ist nicht verfügbar. Gespeicherte Passagen und Notizen bleiben bearbeitbar. Das passende Original suchen, um eine Passage zu öffnen.';
 
   @override
@@ -715,9 +738,6 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get savedPassage => 'Zitat aus dem Buch';
-
-  @override
-  String get privateNote => 'Private Notiz';
 
   @override
   String get unsavedNote => 'Ungespeicherte Notiz';
@@ -756,8 +776,7 @@ class AppLocalizationsDe extends AppLocalizations {
   String get showInReading => 'In Leseansicht zeigen';
 
   @override
-  String get removeAnnotationHelp =>
-      'Diesen gespeicherten Eintrag und seine private Notiz löschen?';
+  String get removeAnnotationHelp => 'Diese Anmerkung und ihre Notiz löschen?';
 
   @override
   String get moveBook => 'Buch verschieben';
@@ -991,10 +1010,10 @@ class AppLocalizationsDe extends AppLocalizations {
   String get rememberedFont => 'Gespeicherte Schrift';
 
   @override
-  String get regionNote => 'Bereichsnotiz';
+  String get region => 'Bereich';
 
   @override
-  String get regionNotes => 'Bereichsnotizen';
+  String get regions => 'Bereiche';
 
   @override
   String get comicDefaults => 'Comic-Lesevorgaben';
@@ -1013,7 +1032,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get regionInstructions =>
-      'Ein Rechteck auf einer Seite auswählen. Pfeiltasten verschieben es; Umschalt+Pfeil ändert die Größe; Eingabe bestätigt; Escape bricht ab.';
+      'Ein Rechteck auf einer Seite oder Abbildung auswählen. Pfeiltasten verschieben es, Umschalt+Pfeiltaste ändert die Größe, Eingabetaste bestätigt und Esc bricht ab.';
 
   @override
   String get protectedBookHelp =>
@@ -1029,9 +1048,6 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get home => 'Startseite';
-
-  @override
-  String get marks => 'Markierungen';
 
   @override
   String get bookText => 'Buchtext';
@@ -1065,22 +1081,16 @@ class AppLocalizationsDe extends AppLocalizations {
   String get type => 'Typ';
 
   @override
-  String get noNotebookResults => 'Keine Einträge entsprechen diesen Filtern.';
-
-  @override
   String get clearFilters => 'Filter zurücksetzen';
 
   @override
   String get saved => 'Gespeichert';
 
   @override
-  String get showFullNote => 'Vollständige Notiz anzeigen';
-
-  @override
-  String get showLess => 'Weniger anzeigen';
-
-  @override
   String get bookActions => 'Buchaktionen';
+
+  @override
+  String get collectionActions => 'Sammlungsaktionen';
 
   @override
   String get aboutBusyBooks => 'Über BusyBooks';
@@ -1099,17 +1109,6 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get moreReadingSettings => 'Weitere Leseeinstellungen…';
-
-  @override
-  String bareBookmarks(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count Lesezeichen ohne Notizen',
-      one: '1 Lesezeichen ohne Notiz',
-    );
-    return '$_temp0';
-  }
 
   @override
   String get search => 'Suche';
@@ -1137,7 +1136,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get regionPreviewUnavailable =>
-      'Bereichsvorschau nicht verfügbar. Die private Notiz bleibt zugänglich.';
+      'Bereichsvorschau nicht verfügbar. Die Notiz bleibt zugänglich.';
 
   @override
   String get regionPreviewLoading => 'Bereichsvorschau wird geladen';
@@ -1195,36 +1194,6 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String get searchEarlierResults =>
       'Frühere Ergebnisse liegen außerhalb dieses Bereichs. Erneut suchen, um zum Anfang zurückzukehren.';
-
-  @override
-  String get split => 'Geteilte Ansicht';
-
-  @override
-  String get resizeSplitPanes => 'Bereiche für Lesen und Notizbuch anpassen';
-
-  @override
-  String splitPaneRatio(int reading, int notebook) {
-    return 'Lesen $reading %, Notizbuch $notebook %';
-  }
-
-  @override
-  String get resizeSplitPanesHelp =>
-      'Mit Pfeil nach links und rechts die Bereiche anpassen.';
-
-  @override
-  String splitMinimumWidth(int width) {
-    return 'Benötigt $width px Inhaltsbreite.';
-  }
-
-  @override
-  String splitCollapsed(String pane) {
-    return 'Die geteilte Ansicht zeigt wegen des begrenzten Platzes vorübergehend $pane.';
-  }
-
-  @override
-  String showSplitPane(String pane) {
-    return '$pane anzeigen';
-  }
 
   @override
   String get menuUnavailable =>

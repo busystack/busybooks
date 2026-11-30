@@ -1,0 +1,5 @@
+#!/bin/sh
+# The GNOME runtime sets GDK_BACKEND to wayland when it finds a Wayland socket.
+# Clear that value after the command chain so the runner supplies the default.
+unset GDK_BACKEND
+exec "$SNAP/busybooks" "$@"

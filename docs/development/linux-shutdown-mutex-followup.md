@@ -127,3 +127,28 @@ This is bounded installed-release shutdown acceptance on the actual X11/NVIDIA
 path, separate from the isolated comparison. It does not establish permanent
 `SIGABRT` elimination, physical Wayland acceptance, or a new release-wide gate.
 No new production build, dependency change or full-suite result is claimed.
+
+## Flutter 3.50.1 follow-up
+
+The current Linux runner still releases the application-owned reader,
+annotation editor, chrome and channel callbacks in the window's GTK
+`destroy` handler. The existing view retirement code then retains GTK
+descendants and holds the application until actual finalization. Flutter
+3.50.1 still removes renderables under the engine's renderable mutex.
+
+Flutter 3.50.1's `fl_view_dispose` also calls `fl_engine_remove_view` with
+the implicit view ID. `FlutterEngineRemoveView` rejects that ID immediately
+in `embedder.cc` with `kInvalidArguments`. A normal guarded close in the
+GNOME Wayland test session logged the rejection and exited with status zero.
+A debugger trace placed native resource release before that diagnostic.
+The additional late binary-messenger warnings came from generated
+file selector and URL launcher plugin disposal during messenger cleanup.
+
+The implicit-view error identifies an SDK call that can occur during a
+successful close. In a separate strict Snap run on X11, an ordinary close
+aborted in `FlViewRendererOpenGL` disposal. GDB showed the raster thread still
+compositing a frame between the renderer's mutex lock and unlock while GTK
+called `g_mutex_clear` on that mutex. The pending note was present in SQLite
+after exit. The runner's retirement references protect finalization, while
+GTK can invoke the renderer's disposal before those references drain.
+This upstream shutdown defect still applies with X11 as the preferred backend.

@@ -1,6 +1,7 @@
 // Real current-schema round trips at both resource boundaries, disposable data.
 import 'dart:convert';
 import 'dart:io';
+
 import 'package:archive/archive_io.dart';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
@@ -32,18 +33,15 @@ Future<Map<String, dynamic>> runBackupContractScenario() async {
     return db;
   }
 
-  Future<Map<String, dynamic>> manifest(String path) async =>
-      (jsonDecode(
-                utf8.decode(
-                  ZipDecoder()
-                      .decodeBytes(await File(path).readAsBytes())
-                      .files
-                      .single
-                      .content,
-                ),
-              )
-              as Map)
-          .cast<String, dynamic>();
+  Future<Map<String, dynamic>> manifest(String path) async => (jsonDecode(
+    utf8.decode(
+      ZipDecoder()
+          .decodeBytes(await File(path).readAsBytes())
+          .files
+          .single
+          .content,
+    ),
+  ) as Map).cast<String, dynamic>();
   Future<int> encodedSize(String path) async {
     final input = InputFileStream(path);
     try {
@@ -86,18 +84,17 @@ Future<Map<String, dynamic>> runBackupContractScenario() async {
   }
 
   Future<(ReadingDataStore, String)> initial(String root) async {
-    final file = await File(
-      'test/fixtures/text.pdf',
-    ).copy(p.join(owned.path, '${p.basename(root)}.pdf'));
+    final file = await File('test/fixtures/text.pdf')
+        .copy(p.join(owned.path, '${p.basename(root)}.pdf'));
     final store = await ReadingDataStore.open(root);
     final id =
         (((await store.call('openPath', {'path': file.path})) as Map)['books']
                     as List)
                 .single['id']
             as String;
-    final collection =
-        await store.call('createCollection', {'name': 'Contract collection'})
-            as Map;
+    final collection = await store.call('createCollection', {
+      'name': 'Contract collection',
+    }) as Map;
     await store.call('addBooks', {
       'collectionId': collection['id'],
       'paths': [file.path],
@@ -147,10 +144,9 @@ Future<Map<String, dynamic>> runBackupContractScenario() async {
       );
       final members =
           (await restored.call('openCollection', {
-                    'id': collection['id'],
-                    'recordRecent': false,
-                  })
-                  as Map)['books']
+                'id': collection['id'],
+                'recordRecent': false,
+              }) as Map)['books']
               as List;
       check(
         members.single['id'] == id && members.single['path'] == book['path'],
@@ -388,8 +384,7 @@ Future<Map<String, dynamic>> runBackupContractScenario() async {
     return {
       'status': 'passed',
       'checks': checks,
-      'scope':
-          'real SQLite and data-only archive round trips below/at/above combined 100000 records and encoded 128 MiB; rejected publication preserves source and previous backup',
+      'scope': 'real SQLite and data-only archive round trips below/at/above combined 100000 records and encoded 128 MiB; rejected publication preserves source and previous backup',
     };
   } finally {
     await active?.close();

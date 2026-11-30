@@ -18,6 +18,7 @@ add_executable(${BINARY_NAME}
   "gtk_window_menu.cc"
   "gtk_view_retirement.cc"
   "reader_host.cc"
+  "annotation_popover.cc"
   "reading_fonts.cc"
   "reading_font_channel.cc"
   "reader_surface.cc"
@@ -41,6 +42,7 @@ add_definitions(-DAPPLICATION_ID="${APPLICATION_ID}")
 # Add dependency libraries. Add any application-specific dependencies here.
 target_link_libraries(${BINARY_NAME} PRIVATE flutter)
 target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::GTK)
+target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::XCB)
 target_link_libraries(${BINARY_NAME} PRIVATE ${CMAKE_DL_LIBS})
 
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")

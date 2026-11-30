@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=BusyBooks
-Comment=Offline EPUB, PDF, FB2 and comic reader with collections and Notebook
+Comment=Offline EPUB, PDF, FB2 and comic reader with collections and annotations
 Exec=busybooks %F
 Icon=io.busystack.busybooks
 Terminal=false

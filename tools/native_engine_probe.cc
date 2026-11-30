@@ -1,4 +1,6 @@
 #include <gtk/gtk.h>
+#include <gdk/gdkx.h>
+#include <dlfcn.h>
 #include <webkit2/webkit2.h>
 #include <string>
 #include <cstdio>
@@ -21,6 +23,56 @@ static long web_rss(int pid){
 }
 static bool image_only(){return format=="cbz"||format=="cbr"||original_name.find("image-only.pdf")!=std::string::npos;}
 static void js(const char* text){webkit_web_view_evaluate_javascript(view,text,-1,nullptr,nullptr,nullptr,nullptr,nullptr);}
+static void annotation_input(JSCValue* message) {
+ auto* window=gtk_widget_get_window(GTK_WIDGET(view));
+ auto* display=gtk_widget_get_display(GTK_WIDGET(view));
+ if(!window||!GDK_IS_X11_DISPLAY(display))return;
+ static auto* xtest=dlopen("libXtst.so.6",RTLD_NOW|RTLD_LOCAL);
+ if(!xtest)return;
+ using Motion=int(*)(Display*,int,int,int,unsigned long);
+ using Input=int(*)(Display*,unsigned int,int,unsigned long);
+ using Focus=int(*)(Display*,Window,int,Time);
+ const auto motion=reinterpret_cast<Motion>(dlsym(xtest,"XTestFakeMotionEvent"));
+ const auto button=reinterpret_cast<Input>(dlsym(xtest,"XTestFakeButtonEvent"));
+ const auto keyboard=reinterpret_cast<Input>(dlsym(xtest,"XTestFakeKeyEvent"));
+ const auto focus=reinterpret_cast<Focus>(dlsym(RTLD_DEFAULT,"XSetInputFocus"));
+ if(!motion||!button||!keyboard||!focus)return;
+
+ auto* native=gdk_x11_display_get_xdisplay(display);
+ gtk_widget_grab_focus(GTK_WIDGET(view));
+ focus(native,gdk_x11_window_get_xid(gtk_widget_get_window(probe_window)),RevertToParent,CurrentTime);
+ g_autoptr(JSCValue) key=jsc_value_object_get_property(message,"key");
+ if(jsc_value_is_string(key)){
+  g_autofree char* name=jsc_value_to_string(key);
+  GdkKeymapKey* codes=nullptr;
+  gint count=0;
+  if(gdk_keymap_get_entries_for_keyval(gdk_keymap_get_for_display(display),gdk_keyval_from_name(name),&codes,&count)&&count>0){
+   keyboard(native,codes[0].keycode,True,0);
+   keyboard(native,codes[0].keycode,False,0);
+  }
+  g_free(codes);
+ }else{
+  int origin_x,origin_y;
+  gdk_window_get_origin(window,&origin_x,&origin_y);
+  const auto coordinate=[message](const char* name){
+   g_autoptr(JSCValue) number=jsc_value_object_get_property(message,name);
+   return jsc_value_is_number(number)?jsc_value_to_int32(number):-1;
+  };
+  const auto valid=[window](int x,int y){
+   return x>=0&&y>=0&&x<gdk_window_get_width(window)&&y<gdk_window_get_height(window);
+  };
+  const int x=coordinate("x"),y=coordinate("y"),end_x=coordinate("endX"),end_y=coordinate("endY");
+  if(!valid(x,y))return;
+  motion(native,DefaultScreen(native),origin_x+x,origin_y+y,0);
+  button(native,1,True,0);
+  if(valid(end_x,end_y)){
+   motion(native,DefaultScreen(native),origin_x+(x+end_x)/2,origin_y+(y+end_y)/2,45);
+   motion(native,DefaultScreen(native),origin_x+end_x,origin_y+end_y,45);
+  }
+  button(native,1,False,20);
+ }
+ gdk_display_flush(display);
+}
 static void message(WebKitUserContentManager*,WebKitJavascriptResult* result,gpointer){auto* value=webkit_javascript_result_get_js_value(result);g_autofree char* text=jsc_value_to_string(value);printf("%s\n",text);fflush(stdout);
  if(strstr(text,"\"type\":\"ready\"")){std::string command="window.nativeSavedProof="+saved+";busybooks.dispatch({action:'open',format:'"+format+"',labels:{printPage:'Print page',page:'Page'},title:'BusyBooks fixture',appearance:{publisher:false,size:22,flow:'paginated'},anchor:window.nativeSavedProof?.anchor,annotations:window.nativeSavedProof?.annotations??[]})";js(command.c_str());}
  if(strstr(text,"\"type\":\"opened\"")){opened=true;printf("FIRST_USABLE_MS %lld\n",static_cast<long long>((g_get_monotonic_time()-started)/1000));if(!proof.empty()){std::ifstream file(proof);const std::string script((std::istreambuf_iterator<char>(file)),{});js(script.c_str());}else if(image_only())js("busybooks.dispatch({action:'thumbnailWindow',pages:[0],request:1})");else js("busybooks.dispatch({action:'search',query:'library'})");}
@@ -31,6 +83,10 @@ static void message(WebKitUserContentManager*,WebKitJavascriptResult* result,gpo
  if(proof.rfind("reject:",0)==0&&strstr(text,"\"type\":\"error\"")){search=strstr(text,proof.substr(7).c_str())!=nullptr;opened=location=search;printf("PROBE_EXPECTED_REJECTION %d\n",search);gtk_main_quit();}
  if(strstr(text,"\"type\":\"formatProof\"")){search=strstr(text,"\"passed\":true")!=nullptr;gtk_main_quit();}
  if(strstr(text,"\"type\":\"formatResize\"")){gtk_window_resize(GTK_WINDOW(probe_window),720,560);}
+ if(strstr(text,"\"type\":\"formatAnnotationInput\"")){
+  g_autoptr(JSCValue) input=jsc_value_new_from_json(jsc_value_get_context(value),text);
+  annotation_input(input);
+ }
  if(strstr(text,"\"type\":\"formatMetric\"")){printf("WEBKIT_RSS_KIB %ld\n",web_rss(getpid()));fflush(stdout);}
 }
 static void scheme(WebKitURISchemeRequest* r,gpointer){const char* rel=webkit_uri_scheme_request_get_path(r);std::string path; if(strcmp(rel,"/publication")==0)path=book; else if(strcmp(rel,"/book-index")==0||strncmp(rel,"/book/",6)==0){path=strcmp(rel,"/book-index")==0?cache_directory+".json":cache_directory+"/"+std::string(rel+6);}else path=std::string(assets)+rel;g_autoptr(GFile) file=g_file_new_for_path(path.c_str());g_autoptr(GError) error=nullptr;auto* stream=g_file_read(file,nullptr,&error);if(!stream){webkit_uri_scheme_request_finish_error(r,error);return;}const char* mime=g_str_has_suffix(rel,".html")?"text/html":g_str_has_suffix(rel,".css")?"text/css":g_str_has_suffix(rel,".js")||g_str_has_suffix(rel,".mjs")?"text/javascript":"application/octet-stream";webkit_uri_scheme_request_finish(r,G_INPUT_STREAM(stream),-1,mime);g_object_unref(stream);}

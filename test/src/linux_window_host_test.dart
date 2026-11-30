@@ -530,9 +530,9 @@ void main() {
     final pointer = await tester.createGesture(kind: PointerDeviceKind.mouse);
     await pointer.addPointer(location: Offset.zero);
     addTearDown(pointer.removePointer);
-    final onSurface = Theme.of(
-      tester.element(find.byType(YaruWindowControl)),
-    ).colorScheme.onSurface;
+    final onSurface = Theme.of(tester.element(find.byType(YaruWindowControl)))
+        .colorScheme
+        .onSurface;
     Color background() => tester
         .widgetList<DecoratedBox>(
           find.descendant(
@@ -826,9 +826,8 @@ class _HostHarnessState extends State<_HostHarness> {
       theme: ThemeData(brightness: dark ? Brightness.dark : Brightness.light),
       home: Builder(
         builder: (context) => MediaQuery(
-          data: MediaQuery.of(
-            context,
-          ).copyWith(disableAnimations: disableAnimations),
+          data: MediaQuery.of(context)
+              .copyWith(disableAnimations: disableAnimations),
           child: MediaQuery(
             data: MediaQuery.of(context).copyWith(
               alwaysUse24HourFormat: true,

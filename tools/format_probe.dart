@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+
 import 'package:archive/archive_io.dart';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
@@ -54,9 +55,8 @@ Future<void> main() async {
         for (final profile in ['stored', 'compressed', 'solid'])
           'comic-rar$generation-$profile.cbr',
     ]) {
-      final source = await File(
-        p.absolute('test/fixtures/formats', name),
-      ).copy(p.join(owned.path, name));
+      final source = await File(p.absolute('test/fixtures/formats', name))
+          .copy(p.join(owned.path, name));
       final started = Stopwatch()..start();
       final opened = await store.call('openPath', {'path': source.path}) as Map;
       final book = ((opened['books'] as List).single as Map)
@@ -67,20 +67,14 @@ Future<void> main() async {
         'Full original byte identity: $name',
       );
       check(book['format'] == bookFormatForPath(name), 'Logical format: $name');
-      final descriptor =
-          await store.call('prepare', {
-                'id': book['id'],
-                'path': book['path'],
-                'validationToken': book['validationToken'],
-              })
-              as Map;
-      final index =
-          jsonDecode(
-                await File(
-                  '${descriptor['cacheDirectory']}.json',
-                ).readAsString(),
-              )
-              as Map;
+      final descriptor = await store.call('prepare', {
+        'id': book['id'],
+        'path': book['path'],
+        'validationToken': book['validationToken'],
+      }) as Map;
+      final index = jsonDecode(
+        await File('${descriptor['cacheDirectory']}.json').readAsString(),
+      ) as Map;
       Map<String, dynamic> anchor;
       if (book['format'] == 'fb2') {
         final sections = index['sections'] as List,
@@ -279,16 +273,17 @@ Future<void> main() async {
           !await File(compressed['path'] as String).exists(),
       'Compressed FB2 Move preserves the container suffix',
     );
-    final located =
-        await store.call('relocate', {'id': compressed['id'], 'path': moved})
-            as Map;
+    final located = await store.call('relocate', {
+      'id': compressed['id'],
+      'path': moved,
+    }) as Map;
     check(
       located['id'] == compressed['id'],
       'Locate shares the original container identity',
     );
-    final collection =
-        await store.call('createCollection', {'name': 'Format references'})
-            as Map;
+    final collection = await store.call('createCollection', {
+      'name': 'Format references',
+    }) as Map;
     await store.call('addBooks', {
       'collectionId': collection['id'],
       'paths': [moved, moved],
@@ -330,7 +325,7 @@ Future<void> main() async {
     );
     check(
       (await store.call('annotations', first['id']) as List).isNotEmpty,
-      'Missing originals retain Notebook',
+      'Missing originals retain annotations',
     );
     await store.close();
     store = await ReadingDataStore.open(p.join(owned.path, 'restored'));
@@ -354,8 +349,7 @@ Future<void> main() async {
       jsonEncode({
         'status': 'passed',
         'checks': checks,
-        'scope':
-            'Original-byte identity, inspection, bounded preparation, locators, annotations, original export, cache deletion, restart, missing originals and data-only backup/restore; no rendering claims',
+        'scope': 'Original-byte identity, inspection, bounded preparation, locators, annotations, original export, cache deletion, restart, missing originals and data-only backup/restore; no rendering claims',
       }),
     );
   } finally {

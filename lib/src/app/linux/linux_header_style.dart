@@ -5,6 +5,9 @@ import 'package:flutter/material.dart';
 
 import '../../platform/gtk_header_icon_service.dart';
 import '../busybooks_design.dart';
+import '../busybooks_glyphs.dart';
+import '../command_registry.dart';
+import '../localization.dart';
 import 'linux_window_host.dart';
 
 abstract final class BusyBooksLinuxHeaderStyle {
@@ -139,6 +142,27 @@ class BusyBooksLinuxHeaderIconButton extends StatelessWidget {
   }
 }
 
+class BusyBooksLinuxSidebarToggle extends StatelessWidget {
+  const BusyBooksLinuxSidebarToggle({super.key, required this.expanded});
+
+  final bool expanded;
+
+  @override
+  Widget build(BuildContext context) {
+    final registry = BusyBooksCommandRegistryScope.maybeOf(context);
+    final command = registry?[BusyBooksCommandIds.sidebar];
+    return BusyBooksHeaderIconButton(
+      tooltip: expanded ? context.l10n.hideSidebar : context.l10n.showSidebar,
+      icon: BusyBooksGlyphs.sidebar,
+      selected: expanded,
+      shortcut: command?.shortcut?.label,
+      onPressed: command?.canExecute == true
+          ? () => registry!.execute(BusyBooksCommandIds.sidebar)
+          : null,
+    );
+  }
+}
+
 class BusyBooksLinuxHeaderControlGroup extends StatelessWidget {
   const BusyBooksLinuxHeaderControlGroup({
     super.key,
@@ -149,10 +173,19 @@ class BusyBooksLinuxHeaderControlGroup extends StatelessWidget {
   final List<Widget> children;
   final TooltipPositionDelegate? tooltipPositionDelegate;
 
+  static double widthFor(int buttons, {double? additionalControlWidth}) {
+    final controls = buttons + (additionalControlWidth == null ? 0 : 1);
+    return BusyBooksSizes.iconButton * buttons +
+        (additionalControlWidth ?? 0) +
+        math.max(0, controls - 1) * BusyBooksSpacing.headerInset;
+  }
+
   @override
   Widget build(BuildContext context) {
     return BusyBooksHeaderControlStyleScope(
-      tooltipPositionDelegate: tooltipPositionDelegate,
+      tooltipPositionDelegate:
+          tooltipPositionDelegate ??
+          (info) => BusyBooksTooltipStyle.belowHeader(context, info),
       foregroundColor: busyBooksLinuxHeaderForeground(context),
       disabledForegroundColor: busyBooksLinuxHeaderForeground(
         context,
@@ -183,9 +216,8 @@ TextStyle busyBooksLinuxHeaderTitleStyle(BuildContext context) {
 }
 
 TextStyle busyBooksLinuxHeaderBrandStyle(BuildContext context) =>
-    busyBooksLinuxHeaderTitleStyle(
-      context,
-    ).copyWith(fontWeight: FontWeight.w700);
+    busyBooksLinuxHeaderTitleStyle(context)
+        .copyWith(fontWeight: FontWeight.w700);
 
 enum _BusyBooksLinuxHeaderSlot { leading, title, trailing }
 

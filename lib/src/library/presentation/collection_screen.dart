@@ -1,4 +1,5 @@
 import 'package:yaru/yaru.dart';
+
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -14,7 +15,7 @@ import '../../app/linux/linux_header_style.dart';
 import '../../app/linux/linux_page_frame.dart';
 import '../../app/localization.dart';
 import '../../app/product_actions.dart';
-import '../../notebook/presentation/book_view_selector.dart';
+import '../../book_workspace/presentation/book_navigation.dart';
 import '../../search/book_search_session.dart';
 import '../../search/book_search_widgets.dart';
 import '../../workspace/workspace_controller.dart';
@@ -70,13 +71,10 @@ class _CollectionScreenState extends ConsumerState<_CollectionWorkspace> {
         settings = ref.watch(appSettingsControllerProvider),
         l = context.l10n;
     final search = ref.watch(bookSearchSessionProvider);
-    final sidebarOpen = ref.watch(
-      collectionViewProvider(widget.path).select((s) => s.sidebarOpen),
-    );
     final presentation = ref.watch(
       collectionViewProvider(
         widget.path,
-      ).select((s) => (s.filter, s.selectedBook, s.sort)),
+      ).select((s) => (s.filter, s.selectedBook, s.sort, s.sidebarOverlayOpen)),
     );
     final filter = presentation.$1;
     void open(Book book) {
@@ -94,30 +92,44 @@ class _CollectionScreenState extends ConsumerState<_CollectionWorkspace> {
     final narrow =
         MediaQuery.sizeOf(context).width <
         BusyBooksSizes.workspaceSidebarBreakpoint;
+    final sidebarVisible =
+        search.active ||
+        (narrow ? presentation.$4 : settings.workspaceSidebarOpen);
+    final registry = BusyBooksCommandRegistryScope.maybeOf(context);
+    BusyBooksPopupMenuItem<String> collectionAction(String id, String label) {
+      final command = registry?[id];
+      return BusyBooksPopupMenuItem(
+        value: id,
+        label: label,
+        enabled: command?.canExecute == true,
+        shortcut: command?.shortcut?.label,
+        gtkAccelerator: command?.shortcut?.gtkAccelerator,
+      );
+    }
+
     return Scaffold(
       body: LinuxPageFrame(
         sidebarOverlay: narrow,
         sidebarAvailable: true,
-        sidebarExpanded: !narrow || sidebarOpen || search.active,
-        onSidebarDismiss: () {
-          if (search.active) {
-            ref.read(bookSearchSessionProvider.notifier).close();
-          } else {
-            view.update(sidebarOpen: false);
-          }
-        },
+        sidebarExpanded: sidebarVisible,
+        sidebarTransitionGeneration: sidebarVisible ? 1 : 0,
+        onSidebarDismiss: () => registry?.execute(BusyBooksCommandIds.sidebar),
         sidebarHeader: const BusyBooksLinuxBrandHeader(),
         sidebarBody: BookSearchSidebarHost(
           child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (workspace != null)
-                BusyBooksActionRow(
-                  title: workspace.name,
-                  subtitle: l.collection,
-                  leading: const Icon(BusyBooksGlyphs.folder),
-                ),
+              BusyBooksSidebarPanelHeader(
+                title: l.collection,
+                contextLine: workspace?.name,
+              ),
               Expanded(
                 child: BusyBooksSidebarNavigation(
+                  footer: BusyBooksSidebarNavigationTile(
+                    title: Text(l.settings),
+                    leading: const Icon(BusyBooksGlyphs.settings),
+                    onTap: () => openSettings(context, ref),
+                  ),
                   children: [
                     for (final item in [
                       ('all', l.allBooks, BusyBooksGlyphs.previewView),
@@ -129,32 +141,29 @@ class _CollectionScreenState extends ConsumerState<_CollectionWorkspace> {
                         selected: filter == item.$1,
                         leading: Icon(item.$3),
                         title: Text(item.$2),
-                        onTap: () =>
-                            view.update(filter: item.$1, sidebarOpen: false),
+                        onTap: () => view.update(
+                          filter: item.$1,
+                          sidebarOverlayOpen: narrow ? false : null,
+                        ),
                       ),
                     if (workspace?.editable == true)
-                      BusyBooksActionRow(
-                        title: l.addExistingBooks,
+                      BusyBooksSidebarNavigationTile(
+                        title: Text(l.addExistingBooks),
                         leading: const Icon(BusyBooksGlyphs.add),
                         onTap: () => addExistingBooks(context, ref),
                       ),
-                    BusyBooksActionRow(
-                      title: l.renameCollection,
+                    BusyBooksSidebarNavigationTile(
+                      title: Text(l.renameCollection),
                       leading: const Icon(BusyBooksGlyphs.edit),
                       onTap: () => renameCollection(context, ref),
                     ),
-                    BusyBooksActionRow(
-                      title: l.deleteCollection,
+                    BusyBooksSidebarNavigationTile(
+                      title: Text(l.deleteCollection),
                       leading: const Icon(BusyBooksGlyphs.delete),
                       onTap: () => deleteCollection(context, ref),
                     ),
                   ],
                 ),
-              ),
-              BusyBooksActionRow(
-                title: l.settings,
-                leading: const Icon(BusyBooksGlyphs.settings),
-                onTap: () => openSettings(context, ref),
               ),
             ],
           ),
@@ -162,19 +171,10 @@ class _CollectionScreenState extends ConsumerState<_CollectionWorkspace> {
         header: BusyBooksLinuxHeaderLayout(
           leading: BusyBooksLinuxHeaderControlGroup(
             children: [
-              if (narrow)
-                BusyBooksHeaderIconButton(
-                  tooltip: l.sidebar,
-                  icon: BusyBooksGlyphs.sidebar,
-                  selected: sidebarOpen || search.active,
-                  onPressed: () {
-                    if (search.active) {
-                      ref.read(bookSearchSessionProvider.notifier).close();
-                    } else {
-                      view.update(sidebarOpen: !sidebarOpen);
-                    }
-                  },
-                ),
+              BusyBooksLinuxSidebarToggle(
+                key: const ValueKey('collection-sidebar-toggle'),
+                expanded: sidebarVisible,
+              ),
               BusyBooksHeaderIconButton(
                 key: const ValueKey('collection-home'),
                 tooltip: l.home,
@@ -207,6 +207,9 @@ class _CollectionScreenState extends ConsumerState<_CollectionWorkspace> {
             children: [
               BusyBooksHeaderIconButton(
                 tooltip: l.search,
+                shortcut: registry?[BusyBooksCommandIds.searchCollection]
+                    ?.shortcut
+                    ?.label,
                 icon: BusyBooksGlyphs.search,
                 selected: search.active,
                 onPressed: () => ref
@@ -219,20 +222,19 @@ class _CollectionScreenState extends ConsumerState<_CollectionWorkspace> {
                     ),
               ),
               BusyBooksHeaderPopupMenuButton<String>(
-                tooltip: l.collection,
-                icon: BusyBooksGlyphs.menuHorizontal,
+                tooltip: l.collectionActions,
+                icon: BusyBooksGlyphs.collectionActions,
                 itemBuilder: (_) => [
-                  BusyBooksPopupMenuItem(
-                    value: BusyBooksCommandIds.refreshWorkspace,
-                    label: l.refresh,
+                  collectionAction(
+                    BusyBooksCommandIds.refreshWorkspace,
+                    l.refresh,
                   ),
-                  BusyBooksPopupMenuItem(
-                    value: BusyBooksCommandIds.closeWorkspace,
-                    label: l.closeCollection,
+                  collectionAction(
+                    BusyBooksCommandIds.closeWorkspace,
+                    l.closeCollection,
                   ),
                 ],
-                onSelected: (id) =>
-                    BusyBooksCommandRegistryScope.maybeOf(context)?.execute(id),
+                onSelected: (id) => registry?.execute(id),
               ),
               const BusyBooksMainMenuButton(),
             ],
@@ -276,8 +278,8 @@ class _CollectionScreenState extends ConsumerState<_CollectionWorkspace> {
                       BusyBooksHeaderIconButton(
                         tooltip: grid ? l.list : l.grid,
                         icon: grid
-                            ? BusyBooksGlyphs.editorView
-                            : BusyBooksGlyphs.previewView,
+                            ? BusyBooksGlyphs.listView
+                            : BusyBooksGlyphs.gridView,
                         onPressed: () => ref
                             .read(appSettingsControllerProvider.notifier)
                             .update({'grid': !grid}),
@@ -569,11 +571,11 @@ class _BookMenu extends ConsumerWidget {
     final l = context.l10n, data = ref.watch(workspaceControllerProvider);
     final known = data.readingData.containsKey(book.id);
     return BusyBooksHeaderPopupMenuButton<String>(
-      tooltip: l.bookDetails,
+      tooltip: l.moreActions,
       icon: BusyBooksGlyphs.menuVertical,
       itemBuilder: (_) => [
         if (known) ...[
-          BusyBooksPopupMenuItem(value: 'notebook', label: l.notebook),
+          BusyBooksPopupMenuItem(value: 'annotations', label: l.annotations),
           BusyBooksPopupMenuItem(value: 'move', label: l.moveBook),
           BusyBooksPopupMenuItem(value: 'properties', label: l.properties),
           BusyBooksPopupMenuItem(value: 'original', label: l.exportOriginal),
@@ -588,6 +590,7 @@ class _BookMenu extends ConsumerWidget {
               value: item.$1,
               label: item.$2,
               checked: book.state == item.$1,
+              trailingCheck: true,
             ),
         ],
         if (data.workspace?.editable == true)
@@ -600,8 +603,8 @@ class _BookMenu extends ConsumerWidget {
       onSelected: (value) async {
         try {
           switch (value) {
-            case 'notebook':
-              await openNotebook(context, ref, book.id);
+            case 'annotations':
+              await showAnnotations(context, ref, book.id);
             case 'move':
               await moveBook(context, ref, book);
             case 'properties':

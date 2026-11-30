@@ -5,10 +5,12 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:math';
+
 import 'package:archive/archive_io.dart';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
+
 import '../../core/atomic_file_writer.dart';
 import '../../annotations/domain/annotation_order.dart';
 import '../../core/reading_preferences.dart';
@@ -275,9 +277,8 @@ class _ReadingWorker {
         );
       }
     }
-    lock = await File(
-      p.join(root, '.reading-data-lock'),
-    ).open(mode: FileMode.append);
+    lock = await File(p.join(root, '.reading-data-lock'))
+        .open(mode: FileMode.append);
     await lock!.lock(FileLock.exclusive);
     // The profile lock makes these interrupted staging resources exclusively
     // owned by this worker. Never follow links while cleaning them up.
@@ -608,7 +609,7 @@ class _ReadingWorker {
 
   void checkSearchScope(Map<String, dynamic> args) {
     final category = args['category'];
-    if (!['books', 'notebook', 'bookmarks'].contains(category)) {
+    if (!['books', 'annotations', 'bookmarks'].contains(category)) {
       throw const FormatException('Unknown reading-data search category');
     }
     if (args['bookId'] != null && args['collectionId'] != null) {
@@ -1236,12 +1237,14 @@ class _ReadingWorker {
         checkCollectionName(args['name']);
         final id =
             'collection:${List.generate(16, (_) => Random.secure().nextInt(256).toRadixString(16).padLeft(2, '0')).join()}';
-        database
-            .execute('INSERT INTO collections(id,name,created) VALUES(?,?,?)', [
-              id,
-              (args['name'] as String).trim(),
-              DateTime.now().millisecondsSinceEpoch,
-            ]);
+        database.execute(
+          'INSERT INTO collections(id,name,created) VALUES(?,?,?)',
+          [
+            id,
+            (args['name'] as String).trim(),
+            DateTime.now().millisecondsSinceEpoch,
+          ],
+        );
         return openCollection(id);
       case 'renameCollection':
         checkCollectionName(args['name']);
@@ -1646,12 +1649,19 @@ class _ReadingWorker {
               ? 'Section ${(a['anchor']['index'] as int) + 1}'
               : 'Saved location';
           output.writeln(
-            '\n## $reference${a['annotationKind'] == 'region' ? ' · Region note' : ''}\n',
+            '\n## $reference${a['annotationKind'] == 'region' ? ' · Region' : ''}\n',
           );
           if (a['annotationKind'] == 'region') {
             final region = a['anchor']['region'] as List;
+            final coordinates = switch (a['anchor']['kind']) {
+              'pdf-region' => 'PDF region (page coordinates x/y/width/height)',
+              'fixed-region' => 'EPUB region (intrinsic page x/y/width/height)',
+              'illustration-region' =>
+                'Illustration region (relative x/y/width/height)',
+              _ => 'Image region (oriented page, relative x/y/width/height)',
+            };
             output.writeln(
-              'Image region (oriented page, relative x/y/width/height): ${region.map((n) => (n as num).toStringAsFixed(6)).join(', ')}\n',
+              '$coordinates: ${region.map((n) => (n as num).toStringAsFixed(6)).join(', ')}\n',
             );
           }
           final text = a['text'] as String? ?? '';

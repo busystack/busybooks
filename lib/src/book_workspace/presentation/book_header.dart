@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/busybooks_design.dart';
@@ -8,13 +8,11 @@ import '../../app/command_registry.dart';
 import '../../app/linux/linux_header_style.dart';
 import '../../app/localization.dart';
 import '../../app/product_actions.dart';
-import '../../notebook/presentation/book_view_selector.dart';
 import '../../platform/gtk_header_icon_service.dart';
 import '../../reading/application/reader_controller.dart';
 import '../../search/book_search_session.dart';
 import '../../search/book_search_widgets.dart';
 import '../../workspace/workspace_controller.dart';
-import '../application/book_presentation.dart';
 import '../application/book_sidebar_controller.dart';
 import 'book_context_menu.dart';
 import 'reading_location_control.dart';
@@ -27,9 +25,8 @@ Rect? bookControlBounds(BuildContext? context) {
 }
 
 class BookHeader extends ConsumerStatefulWidget {
-  const BookHeader({super.key, required this.bookId, required this.view});
+  const BookHeader({super.key, required this.bookId});
   final String bookId;
-  final BookView view;
   @override
   ConsumerState<BookHeader> createState() => _BookHeaderState();
 }
@@ -61,18 +58,11 @@ class _BookHeaderState extends ConsumerState<BookHeader> {
     final state = ref.watch(readerControllerProvider),
         sidebar = ref.watch(bookSidebarProvider(widget.bookId)),
         search = ref.watch(bookSearchSessionProvider),
-        presentation = ref.watch(bookPresentationProvider),
         book = ref.watch(workspaceControllerProvider).bookById(widget.bookId),
         l = context.l10n;
     final registry =
         BusyBooksCommandRegistryScope.maybeOf(context) ??
         BusyBooksCommandCatalog.metadata;
-    final collapsedNotebook =
-        widget.view == BookView.split &&
-        presentation.bookId == widget.bookId &&
-        !presentation.splitAvailable &&
-        presentation.lastPane == BookPane.notebook;
-    final reading = widget.view.hasReader && !collapsedNotebook;
     String? binding(String id) => registry[id]?.shortcut?.label;
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -83,38 +73,47 @@ class _BookHeaderState extends ConsumerState<BookHeader> {
             constraints.maxWidth -
             insets.leftObstruction -
             insets.rightObstruction -
-            BusyBooksSpacing.headerInset * 2;
-        final button = BusyBooksSizes.iconButton + BusyBooksSpacing.xs;
-        final compact =
-            available <
-            button * (reading ? 10 : 7) +
-                MediaQuery.textScalerOf(context).scale(120);
-        final paging = reading && !search.active && available >= button * 8;
-        final location = paging && !compact;
-        final selector = book != null && !search.active && !compact;
-        final readingControls = reading && selector;
+            BusyBooksSpacing.headerInset * 4;
+        const leadingButtons = 2; // Sidebar and Home.
+        const pagingButtons = 2;
+        const trailingButtons = 3; // Book Actions, Search and Main Menu.
+        final canShowRegion =
+            registry[BusyBooksCommandIds.addRegion]?.visible() == true;
+        final readingButtons = book == null ? 0 : (canShowRegion ? 3 : 2);
+        final location = !search.active
+            ? ReadingLocationControl.forReader(context, state, _reader)
+            : null;
+        final compactWidth =
+            BusyBooksLinuxHeaderControlGroup.widthFor(
+              leadingButtons + pagingButtons,
+            ) +
+            BusyBooksLinuxHeaderControlGroup.widthFor(trailingButtons);
+        final fullWidth =
+            BusyBooksLinuxHeaderControlGroup.widthFor(
+              leadingButtons + pagingButtons,
+              additionalControlWidth: location?.widthFor(context),
+            ) +
+            BusyBooksLinuxHeaderControlGroup.widthFor(
+              trailingButtons + readingButtons,
+            );
+        final full =
+            location != null &&
+            available >=
+                fullWidth + MediaQuery.textScalerOf(context).scale(120);
+        final paging =
+            full ||
+            (!search.active &&
+                available >= compactWidth + BusyBooksSizes.iconButton);
+        final readingControls = full && readingButtons > 0;
         return BusyBooksLinuxHeaderLayout(
           centerAllocation: search.active
               ? BusyBooksLinuxHeaderCenterAllocation.fillBetweenControls
               : BusyBooksLinuxHeaderCenterAllocation.centeredBetweenControls,
           leading: BusyBooksLinuxHeaderControlGroup(
-            tooltipPositionDelegate: tooltipPosition,
             children: [
-              BusyBooksHeaderIconButton(
+              BusyBooksLinuxSidebarToggle(
                 key: const ValueKey('book-sidebar-toggle'),
-                tooltip: l.sidebar,
-                shortcut: binding(BusyBooksCommandIds.sidebar),
-                icon: BusyBooksGlyphs.sidebar,
-                selected: sidebar.open || search.active,
-                onPressed: () => runAppAction(context, () async {
-                  if (search.active) {
-                    ref.read(bookSearchSessionProvider.notifier).close();
-                  } else {
-                    await ref
-                        .read(bookSidebarProvider(widget.bookId).notifier)
-                        .toggleOpen();
-                  }
-                }),
+                expanded: sidebar.open || search.active,
               ),
               BusyBooksHeaderIconButton(
                 key: const ValueKey('book-home'),
@@ -142,7 +141,7 @@ class _BookHeaderState extends ConsumerState<BookHeader> {
                       ? () => registry.execute(BusyBooksCommandIds.previous)
                       : null,
                 ),
-                if (location) const ReadingLocationControl(),
+                if (full) location,
                 BusyBooksLinuxHeaderIconButton(
                   key: const ValueKey('reader-next'),
                   tooltip: l.nextPage,
@@ -161,17 +160,20 @@ class _BookHeaderState extends ConsumerState<BookHeader> {
           ),
           title: search.active
               ? BookSearchHeaderField(tooltipPositionDelegate: tooltipPosition)
-              : BusyBooksLinuxHeaderTitle(
-                  reading
-                      ? book?.title ?? l.reader
-                      : '${l.notebook} · ${book?.title ?? l.book}',
-                ),
+              : BusyBooksLinuxHeaderTitle(book?.title ?? l.reader),
           trailing: BusyBooksLinuxHeaderControlGroup(
-            tooltipPositionDelegate: tooltipPosition,
             children: [
-              if (selector)
-                BookViewSelector(id: widget.bookId, view: widget.view),
               if (readingControls) ...[
+                if (canShowRegion)
+                  BusyBooksHeaderIconButton(
+                    key: const ValueKey('reader-add-region'),
+                    tooltip: l.addRegion,
+                    shortcut: binding(BusyBooksCommandIds.addRegion),
+                    icon: BusyBooksGlyphs.selectAll,
+                    onPressed: _reader.canBeginRegion
+                        ? () => registry.execute(BusyBooksCommandIds.addRegion)
+                        : null,
+                  ),
                 Semantics(
                   value: _reader.bookmarkPending ? l.busy : null,
                   child: BusyBooksHeaderIconButton(
@@ -206,7 +208,7 @@ class _BookHeaderState extends ConsumerState<BookHeader> {
               KeyedSubtree(
                 key: _context,
                 child: BookContextMenu(
-                  reading: reading,
+                  reading: true,
                   readingControlsVisible: readingControls,
                   pageControlsVisible: paging,
                 ),
@@ -220,7 +222,7 @@ class _BookHeaderState extends ConsumerState<BookHeader> {
                     .read(bookSearchSessionProvider.notifier)
                     .toggle(actions: bookSearchActions(context, registry)),
               ),
-              BusyBooksMainMenuButton(bookViewSelectorVisible: selector),
+              const BusyBooksMainMenuButton(),
             ],
           ),
         );

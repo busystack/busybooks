@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import '../app/busybooks_glyphs.dart';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 const gtkHeaderIconsChannelName = 'com.busybooks.app/gtk_header_icons';
@@ -39,8 +40,11 @@ enum BusyBooksLinuxHeaderIcon {
   search,
   searchClear,
   mainMenu,
+  overflow,
+  listView,
+  gridView,
+  collectionActions,
   reading,
-  notebook,
   annotations,
   bookmark,
   appearance,
@@ -57,8 +61,11 @@ extension BusyBooksLinuxHeaderIconNames on BusyBooksLinuxHeaderIcon {
     BusyBooksLinuxHeaderIcon.search => const ['system-search-symbolic'],
     BusyBooksLinuxHeaderIcon.searchClear => const ['edit-clear-symbolic'],
     BusyBooksLinuxHeaderIcon.mainMenu => const ['open-menu-symbolic'],
+    BusyBooksLinuxHeaderIcon.overflow => const ['view-more-symbolic'],
+    BusyBooksLinuxHeaderIcon.listView => const ['view-list-symbolic'],
+    BusyBooksLinuxHeaderIcon.gridView => const ['view-grid-symbolic'],
+    BusyBooksLinuxHeaderIcon.collectionActions => const ['folder-symbolic'],
     BusyBooksLinuxHeaderIcon.reading => const ['view-paged-symbolic'],
-    BusyBooksLinuxHeaderIcon.notebook => const ['document-edit-symbolic'],
     BusyBooksLinuxHeaderIcon.annotations => const [
       'accessories-notes-symbolic',
     ],
@@ -80,9 +87,13 @@ BusyBooksLinuxHeaderIcon? _nativeHeaderIcon(IconData glyph) => switch (glyph) {
   BusyBooksGlyphs.sidebar => BusyBooksLinuxHeaderIcon.sidebar,
   BusyBooksGlyphs.search => BusyBooksLinuxHeaderIcon.search,
   BusyBooksGlyphs.clear => BusyBooksLinuxHeaderIcon.searchClear,
-  BusyBooksGlyphs.menuVertical => BusyBooksLinuxHeaderIcon.mainMenu,
+  BusyBooksGlyphs.mainMenu => BusyBooksLinuxHeaderIcon.mainMenu,
+  BusyBooksGlyphs.menuVertical => BusyBooksLinuxHeaderIcon.overflow,
+  BusyBooksGlyphs.listView => BusyBooksLinuxHeaderIcon.listView,
+  BusyBooksGlyphs.gridView => BusyBooksLinuxHeaderIcon.gridView,
+  BusyBooksGlyphs.collectionActions =>
+    BusyBooksLinuxHeaderIcon.collectionActions,
   BusyBooksGlyphs.previewView => BusyBooksLinuxHeaderIcon.reading,
-  BusyBooksGlyphs.notebookView => BusyBooksLinuxHeaderIcon.notebook,
   BusyBooksGlyphs.annotations => BusyBooksLinuxHeaderIcon.annotations,
   BusyBooksGlyphs.bookmark => BusyBooksLinuxHeaderIcon.bookmark,
   BusyBooksGlyphs.font => BusyBooksLinuxHeaderIcon.appearance,
@@ -101,9 +112,8 @@ class BusyBooksGtkHeaderIcon extends StatelessWidget {
     final icon = nativeIcon ?? _nativeHeaderIcon(glyph);
     final asset = icon == null
         ? null
-        : GtkHeaderIconScope.of(
-            context,
-          ).catalog.assetFor(icon, Directionality.of(context));
+        : GtkHeaderIconScope.of(context).catalog
+              .assetFor(icon, Directionality.of(context));
     if (asset == null) return Icon(glyph, size: 16);
     return ExcludeSemantics(
       child: Image.memory(
@@ -139,8 +149,9 @@ final class GtkHeaderIconCatalog {
   ) => assets[_catalogKey(icon, direction)];
 }
 
-typedef GtkHeaderIconBatchLoader =
-    Future<Object?> Function(List<Map<String, Object>> requests);
+typedef GtkHeaderIconBatchLoader = Future<Object?> Function(
+  List<Map<String, Object>> requests,
+);
 
 /// Cached Linux application-header artwork supplied by GTK's active icon
 /// theme. A replacement catalog is published only after its full batch loads.

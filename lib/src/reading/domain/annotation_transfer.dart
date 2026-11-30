@@ -8,7 +8,7 @@ bool inlineAnnotations(List<Map<String, dynamic>> annotations) =>
     utf8.encode(jsonEncode(annotations)).length <= inlineAnnotationBytes;
 
 // A snapshot is committed only after its final chunk arrives. JSON strings
-// also bound a single large quotation/geometry record without truncating it.
+// also bound a single large geometry record without truncating it.
 // Even six-byte JSON escapes fit well below the hosts' 1 MiB command limit.
 Iterable<Map<String, dynamic>> annotationTransfer(
   List<Map<String, dynamic>> annotations,

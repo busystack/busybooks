@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+
 import 'package:busybooks/src/import_export/data/archive_guard.dart';
 import 'package:busybooks/src/library/data/book_inspection.dart';
 import 'package:busybooks/src/library/data/cache_resources.dart';
@@ -76,54 +77,48 @@ void main() {
     },
   );
 
-  test(
-    'PDF rendering uses verified snapshot after a timestamp-preserving replacement',
-    () async {
-      final owned = await Directory.systemTemp.createTemp(
-        'busybooks-pinned-pdf-',
+  test('PDF rendering uses verified snapshot after a timestamp-preserving replacement', () async {
+    final owned = await Directory.systemTemp.createTemp(
+      'busybooks-pinned-pdf-',
+    );
+    final source = await File('test/fixtures/text.pdf')
+        .copy(p.join(owned.path, 'book.pdf'));
+    final store = await ReadingDataStore.open(p.join(owned.path, 'profile'));
+    try {
+      final workspace =
+          await store.call('openPath', {'path': source.path}) as Map;
+      final book = (workspace['books'] as List).single as Map;
+      final descriptor = await store.call('prepare', {
+        'id': book['id'],
+        'path': book['path'],
+        'validationToken': book['validationToken'],
+      }) as Map;
+      final bytes = await source.readAsBytes(),
+          modified = await source.lastModified();
+      expect(descriptor['sourceInstance'], fileInstance(source.path));
+      final replacement = File(p.join(owned.path, 'replacement.pdf'));
+      final changed = Uint8List.fromList(bytes);
+      changed[20] ^= 1;
+      await replacement.writeAsBytes(changed);
+      await replacement.setLastModified(modified);
+      await source.delete();
+      await replacement.rename(source.path);
+      expect(await source.length(), bytes.length);
+      expect(await source.lastModified(), modified);
+      expect(fileInstance(source.path), isNot(descriptor['sourceInstance']));
+      final rendered = File(descriptor['publicationPath'] as String);
+      expect(rendered.path, isNot(source.path));
+      expect(await rendered.readAsBytes(), bytes);
+      expect(await fileSha256(rendered, () => false), book['id']);
+      await expectLater(
+        store.call('prepare', {'id': book['id'], 'path': source.path}),
+        throwsException,
       );
-      final source = await File(
-        'test/fixtures/text.pdf',
-      ).copy(p.join(owned.path, 'book.pdf'));
-      final store = await ReadingDataStore.open(p.join(owned.path, 'profile'));
-      try {
-        final workspace =
-            await store.call('openPath', {'path': source.path}) as Map;
-        final book = (workspace['books'] as List).single as Map;
-        final descriptor =
-            await store.call('prepare', {
-                  'id': book['id'],
-                  'path': book['path'],
-                  'validationToken': book['validationToken'],
-                })
-                as Map;
-        final bytes = await source.readAsBytes(),
-            modified = await source.lastModified();
-        expect(descriptor['sourceInstance'], fileInstance(source.path));
-        final replacement = File(p.join(owned.path, 'replacement.pdf'));
-        final changed = Uint8List.fromList(bytes);
-        changed[20] ^= 1;
-        await replacement.writeAsBytes(changed);
-        await replacement.setLastModified(modified);
-        await source.delete();
-        await replacement.rename(source.path);
-        expect(await source.length(), bytes.length);
-        expect(await source.lastModified(), modified);
-        expect(fileInstance(source.path), isNot(descriptor['sourceInstance']));
-        final rendered = File(descriptor['publicationPath'] as String);
-        expect(rendered.path, isNot(source.path));
-        expect(await rendered.readAsBytes(), bytes);
-        expect(await fileSha256(rendered, () => false), book['id']);
-        await expectLater(
-          store.call('prepare', {'id': book['id'], 'path': source.path}),
-          throwsException,
-        );
-      } finally {
-        await store.close();
-        await owned.delete(recursive: true);
-      }
-    },
-  );
+    } finally {
+      await store.close();
+      await owned.delete(recursive: true);
+    }
+  });
 
   for (final fixture in {
     'epub': 'test/fixtures/reflowable.epub',
@@ -208,92 +203,81 @@ void main() {
     );
   }
 
-  test(
-    'EXIF orientation and geometry share marker-fill and standalone-marker parsing',
-    () async {
-      final source = p.absolute('test/fixtures/formats/orientation6-fill.cbz');
-      final zip = await FileBackedZip.open(source);
-      final owned = await Directory.systemTemp.createTemp(
-        'busybooks-oriented-',
-      );
-      try {
-        final bytes = zip.read('page.jpg')!;
-        expect(comicOrientation(bytes), 6);
-        expect(boundedImageInfo(bytes)!.info.width, 600);
-        expect(boundedImageInfo(bytes)!.info.height, 900);
-        final comic = await extractComic(source, 'cbz', owned, () => false);
-        final page = (comic['pages'] as List).single as Map;
-        expect(page['width'], 900);
-        expect(page['height'], 600);
-        expect(comicOrientation(Uint8List.fromList([255, 216, 255, 255])), 1);
-      } finally {
-        await zip.close();
-        await owned.delete(recursive: true);
-      }
-    },
-  );
+  test('EXIF orientation and geometry share marker-fill and standalone-marker parsing', () async {
+    final source = p.absolute('test/fixtures/formats/orientation6-fill.cbz');
+    final zip = await FileBackedZip.open(source);
+    final owned = await Directory.systemTemp.createTemp('busybooks-oriented-');
+    try {
+      final bytes = zip.read('page.jpg')!;
+      expect(comicOrientation(bytes), 6);
+      expect(boundedImageInfo(bytes)!.info.width, 600);
+      expect(boundedImageInfo(bytes)!.info.height, 900);
+      final comic = await extractComic(source, 'cbz', owned, () => false);
+      final page = (comic['pages'] as List).single as Map;
+      expect(page['width'], 900);
+      expect(page['height'], 600);
+      expect(comicOrientation(Uint8List.fromList([255, 216, 255, 255])), 1);
+    } finally {
+      await zip.close();
+      await owned.delete(recursive: true);
+    }
+  });
 
-  test(
-    'large Unicode selections, narration and legacy commands fit bounded frames losslessly',
-    () {
-      final text = '📚' * 400000;
-      final anchor = {
-        'page': 0,
-        'segments': [
-          {
-            'page': 0,
-            'boxes': [
-              [0, 0, 10, 10],
-            ],
-            'start': 0,
-            'text': text,
-          },
-        ],
-      };
-      validateAnchor(anchor, 'pdf');
-      for (final type in ['selection', 'passage', 'pageText']) {
-        final message = {
-          'type': type,
-          'session': 'owned',
+  test('large Unicode selections, narration and legacy commands fit bounded frames losslessly', () {
+    final text = '📚' * 400000;
+    final anchor = {
+      'page': 0,
+      'segments': [
+        {
+          'page': 0,
+          'boxes': [
+            [0, 0, 10, 10],
+          ],
+          'start': 0,
           'text': text,
-          'anchor': anchor,
-        };
-        final frames = readerBridgeFrames(message, 1, command: false).toList();
-        expect(frames.length, greaterThan(1));
-        final assembler = ReaderBridgeAssembler();
-        Map<String, dynamic>? received;
-        for (final frame in frames) {
-          expect(
-            utf8.encode(jsonEncode(frame)).length,
-            lessThan(readerBridgeFrameBytes),
-          );
-          received = assembler.accept(frame);
-        }
-        expect(received, message);
-      }
-      final command = {'action': 'goto', 'session': 'owned', 'anchor': anchor};
-      final frames = readerBridgeFrames(command, 1, command: true).toList();
-      expect(
-        jsonDecode(frames.map((f) => f['chunk'] as String).join()),
-        command,
-      );
-      final compact = {
-        'page': 0,
-        'segments': [
-          {
-            'page': 0,
-            'boxes': [
-              [0, 0, 10, 10],
-            ],
-            'start': 0,
-            'length': text.length,
-          },
-        ],
+        },
+      ],
+    };
+    validateAnchor(anchor, 'pdf');
+    for (final type in ['selection', 'passage', 'pageText']) {
+      final message = {
+        'type': type,
+        'session': 'owned',
+        'text': text,
+        'anchor': anchor,
       };
-      validateAnchor(compact, 'pdf');
-      expect(jsonEncode(compact).length, lessThan(150));
-    },
-  );
+      final frames = readerBridgeFrames(message, 1, command: false).toList();
+      expect(frames.length, greaterThan(1));
+      final assembler = ReaderBridgeAssembler();
+      Map<String, dynamic>? received;
+      for (final frame in frames) {
+        expect(
+          utf8.encode(jsonEncode(frame)).length,
+          lessThan(readerBridgeFrameBytes),
+        );
+        received = assembler.accept(frame);
+      }
+      expect(received, message);
+    }
+    final command = {'action': 'goto', 'session': 'owned', 'anchor': anchor};
+    final frames = readerBridgeFrames(command, 1, command: true).toList();
+    expect(jsonDecode(frames.map((f) => f['chunk'] as String).join()), command);
+    final compact = {
+      'page': 0,
+      'segments': [
+        {
+          'page': 0,
+          'boxes': [
+            [0, 0, 10, 10],
+          ],
+          'start': 0,
+          'length': text.length,
+        },
+      ],
+    };
+    validateAnchor(compact, 'pdf');
+    expect(jsonEncode(compact).length, lessThan(150));
+  });
 
   test(
     'incomplete transfers cannot be acknowledged by flush or cross sessions',

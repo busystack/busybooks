@@ -2,10 +2,8 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../annotations/domain/annotation_filter.dart';
 import '../../library/domain/book.dart';
 import '../../workspace/workspace_controller.dart';
-import 'notebook_view.dart';
 
 class NoteDraft {
   const NoteDraft(
@@ -30,54 +28,27 @@ class NoteDraft {
   final bool actionFailed;
 }
 
-class NotebookViewState {
-  const NotebookViewState({
-    this.filter = AnnotationTypeFilter.all,
-    this.sort = NotebookSort.recentlyAdded,
-    this.withNotes = false,
-    this.selected,
-    this.scroll = 0,
-    this.scrollCenter,
-    this.revealRequest = 0,
-    this.editFocusRequest = 0,
-    this.editFocused = false,
-    this.revealAnnotation,
-  });
-  final AnnotationTypeFilter filter;
-  final NotebookSort sort;
-  final bool withNotes, editFocused;
-  final String? selected, scrollCenter;
-  final double scroll;
-  final int revealRequest, editFocusRequest;
-  final String? revealAnnotation;
-}
-
-class NotebookState {
-  const NotebookState({
-    this.views = const {},
+class AnnotationDraftState {
+  const AnnotationDraftState({
     this.drafts = const {},
     this.sources = const {},
     this.resolving = const {},
     this.saving = const {},
   });
-  final Map<String, NotebookViewState> views;
   final Map<String, NoteDraft> drafts;
   final Map<String, ReadingAnnotation> sources;
   final Set<String> resolving, saving;
-  NotebookState copy({
-    Map<String, NotebookViewState>? views,
+  AnnotationDraftState copy({
     Map<String, NoteDraft>? drafts,
     Map<String, ReadingAnnotation>? sources,
     Set<String>? resolving,
     Set<String>? saving,
-  }) => NotebookState(
-    views: views ?? this.views,
+  }) => AnnotationDraftState(
     drafts: drafts ?? this.drafts,
     sources: sources ?? this.sources,
     resolving: resolving ?? this.resolving,
     saving: saving ?? this.saving,
   );
-  NotebookViewState view(String id) => views[id] ?? const NotebookViewState();
   String effectiveNote(ReadingAnnotation annotation) =>
       drafts[annotation.id]?.text ?? annotation.note;
   ReadingAnnotation? findAnnotation(
@@ -111,89 +82,20 @@ class NotebookState {
 
 // Drafts outlive widgets, filters, books, and routes. Writes are serialized by
 // the shared repository. A failed write never acknowledges/removes the draft.
-class NotebookController extends Notifier<NotebookState> {
+class AnnotationDraftController extends Notifier<AnnotationDraftState> {
   final _timers = <String, Timer>{};
   final _saving = <String, Future<void>>{};
   final _baselines = <String, Future<ReadingAnnotation>>{};
   final _resolving = <String, Completer<void>>{};
   int _revision = 0;
   @override
-  NotebookState build() {
+  AnnotationDraftState build() {
     ref.onDispose(() {
       for (final timer in _timers.values) {
         timer.cancel();
       }
     });
-    return const NotebookState();
-  }
-
-  void view(
-    String id, {
-    AnnotationTypeFilter? filter,
-    NotebookSort? sort,
-    bool? withNotes,
-    String? selected,
-    double? scroll,
-    String? scrollCenter,
-    String? revealAnnotation,
-    bool clearReveal = false,
-    bool? focusEditor,
-  }) {
-    final old = state.view(id);
-    final reset =
-        filter != null && filter != old.filter ||
-        sort != null && sort != old.sort ||
-        withNotes != null && withNotes != old.withNotes;
-    state = state.copy(
-      views: {
-        ...state.views,
-        id: NotebookViewState(
-          filter: filter ?? old.filter,
-          sort: sort ?? old.sort,
-          withNotes: withNotes ?? old.withNotes,
-          selected: selected ?? old.selected,
-          scroll: scroll ?? (reset ? 0 : old.scroll),
-          scrollCenter: scrollCenter ?? (reset ? null : old.scrollCenter),
-          revealRequest: old.revealRequest + (revealAnnotation == null ? 0 : 1),
-          editFocusRequest:
-              old.editFocusRequest + (focusEditor == true ? 1 : 0),
-          editFocused: focusEditor ?? old.editFocused,
-          revealAnnotation: clearReveal
-              ? null
-              : revealAnnotation ?? old.revealAnnotation,
-        ),
-      },
-    );
-  }
-
-  void acknowledgeReveal(String bookId, int request) {
-    if (state.view(bookId).revealRequest == request) {
-      view(bookId, clearReveal: true);
-    }
-  }
-
-  void revealAnnotation(
-    String bookId,
-    String annotationId, {
-    bool focusEditor = true,
-  }) {
-    final a = state.findAnnotation(
-      bookId,
-      annotationId,
-      ref.read(workspaceControllerProvider).annotations,
-    );
-    view(
-      bookId,
-      selected: annotationId,
-      filter: a?.kind == 'bookmark'
-          ? AnnotationTypeFilter.bookmarks
-          : AnnotationTypeFilter.all,
-      withNotes: false,
-      revealAnnotation: annotationId,
-      scrollCenter: annotationId,
-      scroll: 0,
-      focusEditor: focusEditor,
-    );
+    return const AnnotationDraftState();
   }
 
   void edit(ReadingAnnotation annotation, String text) {
@@ -428,7 +330,7 @@ class NotebookController extends Notifier<NotebookState> {
     }
   }
 
-  Future<void> discard(
+  Future<bool> discard(
     String id, {
     required Future<bool> Function() confirm,
   }) async {
@@ -438,17 +340,19 @@ class NotebookController extends Notifier<NotebookState> {
       );
     }
     final target = state.drafts[id], source = state.sources[id];
-    if (target == null || source == null) return;
+    if (target == null || source == null) return false;
     if (target.creating) {
       // The hold starts before confirmation and settles any insertion. Only
       // this explicit creation can be removed; later edits keep their intent.
-      return ref
+      var accepted = false;
+      await ref
           .read(workspaceControllerProvider.notifier)
           .deleteAnnotation(
             id,
-            confirm: confirm,
+            confirm: () async => accepted = await confirm(),
             discardedCreationRevision: target.revision,
           );
+      return accepted;
     }
     // Capture the edit and its baseline before displaying the confirmation.
     final hold = _hold(id);
@@ -458,7 +362,7 @@ class NotebookController extends Notifier<NotebookState> {
     try {
       final accepted = await confirm();
       await _settleSave(id);
-      if (!accepted) return;
+      if (!accepted) return false;
       baseline ??= (await baselineLookup!).note;
       await ref.read(workspaceControllerProvider.notifier).updateAnnotation(
         id,
@@ -476,6 +380,7 @@ class NotebookController extends Notifier<NotebookState> {
           },
         );
       }
+      return true;
     } catch (error) {
       failure = error;
       final current = state.drafts[id];
@@ -560,5 +465,7 @@ class NotebookController extends Notifier<NotebookState> {
   }
 }
 
-final notebookControllerProvider =
-    NotifierProvider<NotebookController, NotebookState>(NotebookController.new);
+final annotationDraftsProvider =
+    NotifierProvider<AnnotationDraftController, AnnotationDraftState>(
+      AnnotationDraftController.new,
+    );

@@ -10,8 +10,8 @@ import 'package:ubuntu_localizations/ubuntu_localizations.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../book_workspace/application/book_presentation.dart';
 import '../book_workspace/application/book_sidebar_controller.dart';
-import '../notebook/application/notebook_controller.dart';
-import '../notebook/presentation/book_view_selector.dart';
+import '../annotations/application/annotation_drafts.dart';
+import '../library/application/collection_view_controller.dart';
 import '../platform/gtk_animation_settings_service.dart';
 import '../platform/gtk_header_icon_service.dart';
 import '../platform/speech_service.dart';
@@ -25,6 +25,7 @@ import 'app_locale.dart';
 import 'app_router.dart';
 import 'app_settings.dart';
 import 'app_theme.dart';
+import 'busybooks_design.dart';
 import 'busybooks_toast.dart';
 import 'busybooks_modal_surface.dart';
 import 'busybooks_search_field.dart';
@@ -73,7 +74,7 @@ class _BusyBooksAppState extends ConsumerState<BusyBooksApp> {
       try {
         await ref.read(workspaceControllerProvider.notifier).navigate(() async {
           await ref.read(narrationControllerProvider.notifier).stop();
-          await ref.read(notebookControllerProvider.notifier).flush();
+          await ref.read(annotationDraftsProvider.notifier).flush();
           await ref.read(readerControllerProvider.notifier).close();
           await ref.read(appSettingsControllerProvider.notifier).flush();
           await ref.read(speechServiceProvider).dispose();
@@ -142,31 +143,23 @@ class _BusyBooksAppState extends ConsumerState<BusyBooksApp> {
         ref.read(workspaceControllerProvider).workspace?.id == workspaceId;
     String routePath() =>
         ref.read(appRouterProvider).routeInformationProvider.value.uri.path;
-    BookView? activeView() => bookViewForRoute(routePath());
     String? activeBook() => bookIdForRoute(routePath());
     bool reading() {
       final state = ref.read(readerControllerProvider);
-      return activeView()?.hasReader == true &&
+      return activeBook() != null &&
           state.surfaceVisible &&
           state.ready &&
           state.error == null &&
           reader.stateBookId == activeBook();
     }
 
-    bool bookView() => activeView() != null;
+    bool bookView() => activeBook() != null;
     bool hasBook() =>
         bookView() &&
         ref.read(workspaceControllerProvider).bookById(activeBook()) != null;
-    bool notebook() => activeView() == BookView.notebook;
-    bool notebookFocused() {
-      final view = activeView();
-      final presentation = ref.read(bookPresentationProvider);
-      return view == BookView.notebook ||
-          view == BookView.split &&
-              presentation.bookId == activeBook() &&
-              presentation.lastPane == BookPane.notebook;
-    }
-
+    bool homeView() => routePath() == '/';
+    bool collectionView() => routePath() == '/workspace' && workspaceId != null;
+    bool sidebarAvailable() => homeView() || collectionView() || hasBook();
     BookSearchScope defaultScope(BookSearchCategory category) {
       final data = ref.read(workspaceControllerProvider);
       if (bookView() && category != BookSearchCategory.books) {
@@ -191,30 +184,7 @@ class _BusyBooksAppState extends ConsumerState<BusyBooksApp> {
       return const BookSearchScope.all();
     }
 
-    const sharedBookCommands = {
-      BusyBooksCommandIds.viewReading,
-      BusyBooksCommandIds.viewNotebook,
-      BusyBooksCommandIds.viewSplit,
-      BusyBooksCommandIds.bookProperties,
-      BusyBooksCommandIds.moveBook,
-      BusyBooksCommandIds.locateBook,
-      BusyBooksCommandIds.export,
-      BusyBooksCommandIds.search,
-      BusyBooksCommandIds.sidebar,
-      BusyBooksCommandIds.outline,
-      BusyBooksCommandIds.thumbnails,
-      BusyBooksCommandIds.readerBooks,
-      BusyBooksCommandIds.annotations,
-      BusyBooksCommandIds.nextResult,
-      BusyBooksCommandIds.previousResult,
-    };
     final actions = <String, BusyBooksCommandCallback>{
-      BusyBooksCommandIds.viewReading: () =>
-          openReading(context, ref, activeBook()!, view: BookView.reading),
-      BusyBooksCommandIds.viewNotebook: () =>
-          openNotebook(context, ref, activeBook()!, view: BookView.notebook),
-      BusyBooksCommandIds.viewSplit: () =>
-          openReading(context, ref, activeBook()!, view: BookView.split),
       BusyBooksCommandIds.bookProperties: () async {
         final book = ref
             .read(workspaceControllerProvider)
@@ -259,20 +229,16 @@ class _BusyBooksAppState extends ConsumerState<BusyBooksApp> {
             .read(bookSidebarProvider(activeBook()!).notifier)
             .selectPanel(BookSidebarPanel.books);
       },
-      BusyBooksCommandIds.search: () async {
-        final search = ref.read(bookSearchSessionProvider.notifier);
-        await search.open(
-          category: notebookFocused()
-              ? BookSearchCategory.notebook
-              : BookSearchCategory.bookText,
-          scope: defaultScope(
-            notebookFocused()
-                ? BookSearchCategory.notebook
-                : BookSearchCategory.bookText,
-          ),
-          actions: bookSearchActions(context, _registry(context)),
-        );
-      },
+      for (final id in [
+        BusyBooksCommandIds.searchHome,
+        BusyBooksCommandIds.search,
+      ])
+        id: () async {
+          final search = ref.read(bookSearchSessionProvider.notifier);
+          await search.open(
+            actions: bookSearchActions(context, _registry(context)),
+          );
+        },
       BusyBooksCommandIds.searchCollection: () => ref
           .read(bookSearchSessionProvider.notifier)
           .open(
@@ -291,13 +257,62 @@ class _BusyBooksAppState extends ConsumerState<BusyBooksApp> {
             ),
       BusyBooksCommandIds.sidebar: () async {
         final search = ref.read(bookSearchSessionProvider.notifier);
-        if (ref.read(bookSearchSessionProvider).active) {
-          search.close();
-        } else {
-          await ref
-              .read(bookSidebarProvider(activeBook()!).notifier)
-              .toggleOpen();
+        final searchState = ref.read(bookSearchSessionProvider);
+        bool ownsSearch() {
+          if (!mounted || !ownsContext()) return false;
+          final current = ref.read(bookSearchSessionProvider);
+          return current.active == searchState.active &&
+              current.focusRequest == searchState.focusRequest;
         }
+
+        final bookId = activeBook();
+        if (bookId != null) {
+          final provider = bookSidebarProvider(bookId);
+          final browsingOpen = ref.read(provider).open;
+          if (browsingOpen || !searchState.active) {
+            await ref
+                .read(provider.notifier)
+                .setOpen(!browsingOpen, isCurrent: ownsSearch);
+          }
+          if (searchState.active && ownsSearch() && !ref.read(provider).open) {
+            search.close();
+          }
+          return;
+        }
+
+        final narrow =
+            MediaQuery.sizeOf(context).width <
+            BusyBooksSizes.workspaceSidebarBreakpoint;
+        Future<void>? save;
+        if (!narrow) {
+          final browsingOpen = ref
+              .read(appSettingsControllerProvider)
+              .workspaceSidebarOpen;
+          final show = !(browsingOpen || searchState.active);
+          if (show != browsingOpen) {
+            save = ref.read(appSettingsControllerProvider.notifier).update({
+              'sidebar': show,
+            });
+          }
+        } else if (homeView()) {
+          final provider = welcomeSidebarOverlayProvider;
+          ref
+              .read(provider.notifier)
+              .setOpen(!(ref.read(provider) || searchState.active));
+        } else if (workspaceId != null) {
+          final provider = collectionViewProvider(workspaceId);
+          ref
+              .read(provider.notifier)
+              .update(
+                sidebarOverlayOpen:
+                    !(ref.read(provider).sidebarOverlayOpen ||
+                        searchState.active),
+              );
+        }
+        if (searchState.active) {
+          search.close();
+        }
+        await save;
       },
       BusyBooksCommandIds.backToCollection: () =>
           returnToWorkspace(context, ref),
@@ -306,12 +321,12 @@ class _BusyBooksAppState extends ConsumerState<BusyBooksApp> {
           _activateSearchStep(context, activeBook()!, 1),
       BusyBooksCommandIds.previousResult: () =>
           _activateSearchStep(context, activeBook()!, -1),
-      BusyBooksCommandIds.addNote: reader.addNote,
+      BusyBooksCommandIds.addRegion: reader.beginRegion,
       BusyBooksCommandIds.annotations: () async {
         ref.read(bookSearchSessionProvider.notifier).close(restoreFocus: false);
         await ref
             .read(bookSidebarProvider(activeBook()!).notifier)
-            .selectPanel(BookSidebarPanel.marks);
+            .selectPanel(BookSidebarPanel.annotations);
       },
       BusyBooksCommandIds.appearance: () =>
           showReadingAppearanceMenu(context, reader, isCurrent: ownsContext),
@@ -339,18 +354,7 @@ class _BusyBooksAppState extends ConsumerState<BusyBooksApp> {
             ref.read(readerControllerProvider).fixed
             ? c.l10n.viewOptions
             : c.l10n.appearance,
-        BusyBooksCommandIds.search: (c) =>
-            notebookFocused() ? c.l10n.searchNotebook : c.l10n.searchBook,
-      },
-      disabledReasons: {
-        BusyBooksCommandIds.viewSplit: (c) {
-          final presentation = ref.read(bookPresentationProvider);
-          return hasBook() && !presentation.splitAvailable
-              ? c.l10n.splitMinimumWidth(
-                  presentation.splitMetrics.minimumWidth.ceil(),
-                )
-              : null;
-        },
+        BusyBooksCommandIds.search: (c) => c.l10n.searchBook,
       },
       executions: {
         for (final entry in actions.entries)
@@ -368,6 +372,8 @@ class _BusyBooksAppState extends ConsumerState<BusyBooksApp> {
         },
       },
       visible: {
+        BusyBooksCommandIds.searchHome: homeView,
+        BusyBooksCommandIds.sidebar: sidebarAvailable,
         for (final MapEntry(key: id, value: category)
             in searchCategoryCommands.entries)
           id: () => ref
@@ -390,16 +396,18 @@ class _BusyBooksAppState extends ConsumerState<BusyBooksApp> {
             ref.read(workspaceControllerProvider).workspace?.editable == true,
         for (final c in BusyBooksCommandCatalog.metadata.commands)
           if (c.scope == BusyBooksCommandScope.documentView)
-            c.id: () =>
-                bookView() &&
-                (!notebook() || sharedBookCommands.contains(c.id)),
+            c.id: () => bookView(),
         BusyBooksCommandIds.search: () => hasBook(),
         BusyBooksCommandIds.readAloud: () =>
-            reading() && reader.textInteraction,
+            reading() && reader.capabilities.narration,
         BusyBooksCommandIds.dictionary: () =>
             reading() && reader.textInteraction,
         BusyBooksCommandIds.highlight: () =>
             reading() && reader.textInteraction,
+        BusyBooksCommandIds.addRegion: () =>
+            reading() &&
+            (reader.capabilities.pageRegions ||
+                reader.capabilities.illustrationRegions),
         BusyBooksCommandIds.thumbnails: () =>
             hasBook() &&
             ref
@@ -412,6 +420,8 @@ class _BusyBooksAppState extends ConsumerState<BusyBooksApp> {
                 .available(BookSidebarPanel.books),
       },
       enabled: {
+        BusyBooksCommandIds.searchHome: homeView,
+        BusyBooksCommandIds.sidebar: sidebarAvailable,
         for (final MapEntry(key: id, value: category)
             in searchCategoryCommands.entries)
           id: () => ref
@@ -447,21 +457,14 @@ class _BusyBooksAppState extends ConsumerState<BusyBooksApp> {
           if (c.scope == BusyBooksCommandScope.documentView)
             c.id: () => reading(),
         for (final id in [
-          BusyBooksCommandIds.sidebar,
           BusyBooksCommandIds.outline,
           BusyBooksCommandIds.annotations,
-          BusyBooksCommandIds.viewReading,
-          BusyBooksCommandIds.viewNotebook,
-          BusyBooksCommandIds.viewSplit,
           BusyBooksCommandIds.bookProperties,
           BusyBooksCommandIds.moveBook,
           BusyBooksCommandIds.locateBook,
           BusyBooksCommandIds.export,
-          BusyBooksCommandIds.search,
         ])
           id: () => hasBook(),
-        BusyBooksCommandIds.viewSplit: () =>
-            hasBook() && ref.read(bookPresentationProvider).splitAvailable,
         BusyBooksCommandIds.thumbnails: () =>
             hasBook() &&
             ref
@@ -475,7 +478,7 @@ class _BusyBooksAppState extends ConsumerState<BusyBooksApp> {
         BusyBooksCommandIds.search: () => hasBook(),
         BusyBooksCommandIds.readAloud: () =>
             reading() &&
-            reader.textInteraction &&
+            reader.capabilities.narration &&
             ref.read(readerControllerProvider).location['noText'] != true,
         BusyBooksCommandIds.backToCollection: () =>
             bookView() &&
@@ -491,10 +494,7 @@ class _BusyBooksAppState extends ConsumerState<BusyBooksApp> {
         BusyBooksCommandIds.previous: () =>
             reading() && ref.read(readerControllerProvider).canPrevious,
         BusyBooksCommandIds.bookmark: () => reading() && reader.canBookmark,
-        BusyBooksCommandIds.addNote: () =>
-            reading() &&
-            (reader.regionNotes ||
-                ref.read(readerControllerProvider).selection != null),
+        BusyBooksCommandIds.addRegion: () => reading() && reader.canBeginRegion,
         BusyBooksCommandIds.nextResult: () =>
             hasBook() &&
             ref.read(bookSearchSessionProvider).active &&
@@ -585,7 +585,6 @@ class _BusyBooksAppState extends ConsumerState<BusyBooksApp> {
     final settings = ref.watch(appSettingsControllerProvider),
         router = ref.watch(appRouterProvider);
     ref.watch(readerControllerProvider);
-    ref.watch(bookPresentationProvider);
     ref.watch(workspaceControllerProvider);
     final accent =
         ref.watch(systemAccentColorProvider).asData?.value ??
@@ -661,7 +660,7 @@ class _BusyBooksAppState extends ConsumerState<BusyBooksApp> {
                 shortcuts: registry.shortcutIntents(
                   scopes: {
                     BusyBooksCommandScope.application,
-                    if (bookViewForRoute(
+                    if (bookIdForRoute(
                           router.routeInformationProvider.value.uri.path,
                         ) !=
                         null)

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+
 import 'package:busybooks/src/library/data/book_inspection.dart';
 import 'package:busybooks/src/library/data/publication_cache.dart';
 
@@ -61,8 +62,7 @@ Future<void> main(List<String> args) async {
         'peakRss': peak,
         'growthBytes': growth,
         'osMaxRss': ProcessInfo.maxRss,
-        'scope':
-            'Actual inspection and cache extraction, 256 MiB expansion, sampled process RSS; no whole-book retained bytes',
+        'scope': 'Actual inspection and cache extraction, 256 MiB expansion, sampled process RSS; no whole-book retained bytes',
       }),
     );
   } finally {

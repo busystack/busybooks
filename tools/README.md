@@ -1,6 +1,8 @@
 # Development tools
 
-Run tools from the repository root with the pinned Flutter/Dart SDK and lockfile.
+Run tools from the repository root with Flutter 3.50.1 (stable), its bundled
+Dart 3.14.0, and the checked-in lockfile. To verify the selected SDK, run
+`python3 tools/release_metadata.py --toolchain`.
 The desktop CI commands are in [desktop.yml](../.github/workflows/desktop.yml).
 The [release procedure](../docs/development/releases.md) documents candidate and
 final artifacts, the required main ruleset and installed-package acceptance.
@@ -58,10 +60,10 @@ internal link and failed/stale layout cleanup against actual adapter functions.
 Native pane focus/clipboard acceptance still requires the actual desktop apps.
 
 Focused Flutter coverage lives in `book_presentation_test.dart`,
-`book_pane_layout_test.dart`, `reader_focus_geometry_test.dart`,
+`reader_focus_geometry_test.dart`,
 `deferred_reader_navigation_test.dart`,
 `book_search_session_test.dart`, `reader_workspace_test.dart` and the existing
-Notebook suites under `test/src`. The full `flutter test` entry includes them.
+annotation suites under `test/src`. The full `flutter test` entry includes them.
 
 Build the application first for the bundled RAR decoder. Set
 `BUSYBOOKS_COMIC_DECODER` to its absolute path for Dart format/resource checks;
@@ -82,6 +84,7 @@ headless CI. Build the Linux release first for bundled decoder/opening checks.
 | `bash tools/probe_linux_engines.sh` | WebKitGTK engine smoke using `prepare_engine_probe.dart` and `native_engine_probe.cc` |
 | `bash tools/probe_linux_formats.sh` | Format matrix, typed locator validation and real-store/cache restart using `prepare_format_acceptance.dart`, `formats_native_proof.js` and `validate_native_locations.dart` |
 | `bash tools/probe_linux_format_review.sh` | Overflow/spread/region, spine fallback and unnamed FB2 section regressions using `format_review_native_proof.js` and the same preparation/validation helpers |
+| `bash tools/probe_linux_format_review.sh --regions` | PDF page, fixed EPUB page, and EPUB/FB2 illustration selection geometry, native activation bounds, resize and storage/cache reopening in the existing WebKitGTK harness |
 | `bash tools/probe_review_corrections.sh` | Encoded paths, SVG resources, excerpts, page/flush ordering and missing first-document rejection; generates disposable inputs with `make_review_fixtures.py` and runs `review_native_proof.js` |
 | `bash tools/probe_format_hardening.sh` | Actual DOM/frame/EXIF behavior and verified PDF snapshot after source replacement, using `hardening_native_proof.js` |
 | `bash tools/probe_linux_typography.sh` | Pango/font preview and actual Foliate glyph/anchor checks using `native_typography_probe.cc`, `prepare_typography_probe.dart`, `make_typography_fixtures.py` and the `typography_*_proof.js` files |
@@ -119,43 +122,23 @@ documents prerequisites, build/run commands and `qualify_windows.ps1`. A native
 probe does not substitute for full application acceptance at different display
 scales, with keyboard/IME, assistive technology and audible speech.
 
-### Split workspace acceptance
+### Reader and annotation acceptance
 
-Use the actual release application, fixture books and disposable profiles on
-both Linux/WebKitGTK and Windows/WebView2. Follow
-[the workspace contract](../docs/development/reading-workspace.md) and check:
+Use actual desktop release bundles and the installed distributions on disposable
+profiles. Exercise the same fixture book through legacy URLs, sidebar switches,
+note popup activation, note editing and reopening. Confirm that the native
+publication instance and saved position remain stable.
 
-- Reading ↔ Notebook ↔ Split retains exact publication locations, Notebook
-  selection/scroll/filters and unsaved or failed-save drafts. Reading ↔ Split
-  must retain the same usable reader rather than reopening the book.
-- Drag and keyboard-resize the divider, including its minimum bounds, after
-  opening/closing the sidebar, window resize/maximization and display-scale
-  changes. Verify native content remains inside the reader pane and does not
-  cover Notebook, the divider, menus or dialogs. Check text scaling separately.
-- Below the measured content minimum, Split entry is disabled with its reason.
-  An active Split temporarily shows its last focused pane, keeps the same route
-  and sessions, and offers the other pane. Widening restores both panes and the
-  ratio; explicitly choosing Reading/Notebook cancels this preference.
-- Select a note in side-by-side Split and verify exact passage/highlight alignment
-  without stealing editing focus or resetting filters. In collapsed Notebook,
-  selecting/editing stays local; Show in Reading deliberately reveals its source.
-  Check new annotations, independent scrolling, missing originals and reader Retry.
-- Exercise keyboard traversal, note text selection, clipboard, undo, IME and
-  focus return. Ctrl+F follows the focused content pane; delayed native input
-  must not take over Notebook. Hidden panes must not remain accessibility targets.
-- After resizing a PDF, collapse Split to Notebook and export through the real
-  Save As workflow. Verify completion, full note text and unchanged saved PDF
-  segments; widen and verify the same source position returns. Escape must close
-  a noneditable selection popup before it can close the shared search sidebar.
-- Activate same-book and cross-book search results with retained query/scopes,
-  including narrow-overlay dismissal, deleted annotations and interrupted
-  opening/recovery. Verify renderer Retry resumes the latest applicable query
-  and does not navigate a superseded book.
+- Verify normal focus, Escape, IME and clipboard editing above WebKitGTK and
+  WebView2. Test compact read-only notes, editor growth, autosave, Retry and Discard.
+- Test PDF native coordinates, comic anchors, fixed EPUB intrinsic page geometry,
+  and illustration occurrences in EPUB and raw and wrapped FB2. Compare restored
+  marks after resize, zoom, pagination and cache regeneration.
+- Check profile backup, old comic anchors, missing originals, stale geometry and
+  application close with pending annotation saves.
 
-Record the platform/runtime, display and text scales, inputs and observations
-outside maintained source. Controlled Flutter/JavaScript tests and successful
-compilation do not establish these native checks. Complex IME, assistive
-technology and physical display/GPU behavior require explicit qualification.
+Record platform, renderer runtime, package hash, scale, fixture and exact outcome.
+Controlled probes cover their own geometry and state contracts.
 
 ## Linux workspace and shutdown diagnostics
 

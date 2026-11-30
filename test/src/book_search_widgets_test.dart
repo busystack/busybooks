@@ -1,9 +1,114 @@
+import 'package:busybooks/l10n/generated/app_localizations.dart';
+import 'package:busybooks/src/app/busybooks_design.dart';
+import 'package:busybooks/src/app/command_registry.dart';
 import 'package:busybooks/src/library/domain/book.dart';
+import 'package:busybooks/src/reading/domain/publication_outline.dart';
 import 'package:busybooks/src/search/book_search_session.dart';
 import 'package:busybooks/src/search/book_search_widgets.dart';
+import 'package:busybooks/src/workspace/workspace_model.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('Search and grouped Actions inset the entire row surface', (
+    tester,
+  ) async {
+    final book = Book({
+      'id': 'book',
+      'title': 'Reference work',
+      'path': '/books/library.pdf',
+    });
+    final resources = [
+      const BookTextSearchResult('book', 'session', {
+        'text': 'Match',
+        'anchor': {'page': 2},
+      }),
+      for (final kind in ['bookmark', 'highlight'])
+        AnnotationSearchResult(
+          ReadingAnnotation({
+            'id': kind,
+            'bookId': 'book',
+            'annotationKind': kind,
+            'text': 'Recorded passage',
+            'reference': 'Page 1',
+          }),
+          'Note',
+          book: book,
+        ),
+      const ChapterSearchResult(
+        'book',
+        PublicationOutlineNode(
+          id: 'chapter',
+          title: 'Introduction',
+          depth: 0,
+          children: [],
+          destination: {'page': 0},
+        ),
+      ),
+      BookMetadataSearchResult(book),
+      RecentBookSearchResult(
+        RecentResource({
+          'resourceId': 'book',
+          'resourceKind': 'book',
+          'title': 'Former title',
+          'path': '/books/library.pdf',
+        }),
+        title: 'New title',
+      ),
+    ];
+    final action = BookActionSearchResult(
+      BusyBooksCommandCatalog.metadata[BusyBooksCommandIds.open]!,
+      'Open Book',
+      category: 'Workspace',
+      enabled: true,
+    );
+    for (final (results, grouped) in [
+      (resources, false),
+      ([action], true),
+    ]) {
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Align(
+              alignment: Alignment.topLeft,
+              child: SizedBox(
+                width: BusyBooksSizes.sidebarWidth,
+                height: 580,
+                child: BookSearchResultList(
+                  results: results,
+                  selected: 0,
+                  generation: 0,
+                  query: '',
+                  groupActions: grouped,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      for (final result in results) {
+        final row = find.byKey(ValueKey(result.identity));
+        final surface = find
+            .descendant(of: row, matching: find.byType(Material))
+            .first;
+        expect(tester.getRect(surface).left, BusyBooksInsets.sidebarList.left);
+        expect(
+          tester.getRect(surface).right,
+          BusyBooksSizes.sidebarWidth - BusyBooksInsets.sidebarList.right,
+        );
+      }
+      if (!grouped) {
+        expect(find.text('New title', findRichText: true), findsOneWidget);
+        expect(find.text('Former title', findRichText: true), findsNothing);
+      }
+      expect(tester.takeException(), isNull);
+    }
+  });
+
   test(
     'metadata rows retain matches in historical paths and clipped fields',
     () {

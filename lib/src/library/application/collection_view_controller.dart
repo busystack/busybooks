@@ -8,10 +8,10 @@ class CollectionViewState {
     this.selectedBook,
     this.scrollOffset = 0,
     this.sort = 'added',
-    this.sidebarOpen = false,
+    this.sidebarOverlayOpen = false,
   });
   final String filter, sort;
-  final bool sidebarOpen;
+  final bool sidebarOverlayOpen;
   final String? selectedBook;
   final double scrollOffset;
 }
@@ -28,10 +28,10 @@ class CollectionViewController extends Notifier<CollectionViewState> {
     String? sort,
     String? selectedBook,
     double? scrollOffset,
-    bool? sidebarOpen,
+    bool? sidebarOverlayOpen,
   }) {
     state = CollectionViewState(
-      sidebarOpen: sidebarOpen ?? state.sidebarOpen,
+      sidebarOverlayOpen: sidebarOverlayOpen ?? state.sidebarOverlayOpen,
       filter: filter ?? state.filter,
       sort: sort ?? state.sort,
       selectedBook: selectedBook ?? state.selectedBook,

@@ -14,9 +14,11 @@ import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = r'(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)'
-FLUTTER = '3.47.5'
-DART = '3.13.4'
-REVISION = '6a19cca56475dbfba1478ee68d7bd0c2ef891da1'
+FLUTTER = '3.50.1'
+DART = '3.14.0'
+REVISION = 'ae9b586f34a8443573f82ef57c3bf914a908cbf7'
+ENGINE_REVISION = '4d35714800b9266b6693a58e1225ecd7e9e45ed7'
+ENGINE_HASH = '51379e6df48ea8ee7205623b90fe66491cad8df3'
 
 
 def sha256(path):
@@ -56,6 +58,10 @@ def versions():
             raise ValueError(f'{source} version {value!r} differs from pubspec {version!r}')
     if match('pubspec.yaml', r'^  flutter: (\S+)$') != FLUTTER:
         raise ValueError('pubspec Flutter constraint differs from the pinned toolchain')
+    if match('pubspec.yaml', r"^  sdk: '>=([^ ]+) <4\.0\.0'$") != DART:
+        raise ValueError('pubspec Dart constraint differs from the pinned toolchain')
+    if match('pubspec.lock', r'^  flutter: "([^"]+)"$') != FLUTTER:
+        raise ValueError('Dependency lockfile Flutter constraint differs from the pinned toolchain')
     if match('snap/snapcraft.yaml', r"^      - BUSYBOOKS_FLUTTER_VERSION: '([^']+)'$") != FLUTTER:
         raise ValueError('Snap Flutter toolchain differs from the release toolchain')
     return version, build
@@ -104,40 +110,60 @@ def context(check_event=False):
     return result
 
 
-def toolchain():
-    flutter = shutil.which('flutter')
+def validate_toolchain(data):
+    expected = dict(frameworkVersion=FLUTTER, dartSdkVersion=DART,
+                    frameworkRevision=REVISION, engineRevision=ENGINE_REVISION,
+                    engineContentHash=ENGINE_HASH)
+    if not isinstance(data, dict) or any(data.get(key) != value for key, value in expected.items()):
+        raise ValueError(f'Expected official Flutter {FLUTTER} ({REVISION}) / Dart {DART}; got {data}')
+    return data
+
+
+def toolchain(executable=None):
+    flutter = shutil.which(executable or 'flutter')
     if not flutter:
         raise ValueError('Flutter is required')
+    flutter = str(Path(flutter).resolve())
     # The official Windows archive bootstraps flutter_tools on its first command.
     # Keep that command's human-readable output out of the machine JSON stream.
-    subprocess.run([flutter, '--version'], check=True, stdout=sys.stderr)
-    output = subprocess.check_output([flutter, '--version', '--machine'], encoding='utf-8')
+    subprocess.run([flutter, '--no-version-check', '--version'], check=True, stdout=sys.stderr)
+    output = subprocess.check_output([flutter, '--no-version-check', '--version', '--machine'], encoding='utf-8')
     try:
         data = json.loads(output)
     except json.JSONDecodeError as error:
         raise ValueError(f'Flutter machine output is not JSON: {output[:2000]}') from error
-    if (data['frameworkVersion'], data['dartSdkVersion'].split()[0], data['frameworkRevision']) != (FLUTTER, DART, REVISION):
-        raise ValueError(f'Expected official Flutter {FLUTTER} ({REVISION}) / Dart {DART}; got {data}')
+    validate_toolchain(data)
     # Detect modifications to tracked SDK sources as well as a misleading version label.
     sdk = Path(flutter).resolve().parent.parent
     if subprocess.check_output(['git', '-C', str(sdk), 'status', '--porcelain', '--untracked-files=no'], encoding='utf-8').strip():
         changes = subprocess.check_output(['git', '-C', str(sdk), 'diff', '--stat'], encoding='utf-8')
         raise ValueError(f'Tracked Flutter SDK sources have been modified: {changes}')
-    return data
+    dart = sdk / 'bin/cache/dart-sdk/bin' / ('dart.exe' if os.name == 'nt' else 'dart')
+    dart_version = subprocess.check_output([str(dart), '--version'], encoding='utf-8', stderr=subprocess.STDOUT)
+    if not dart_version.startswith(f'Dart SDK version: {DART} (stable)'):
+        raise ValueError(f'Bundled Dart at {dart} reports {dart_version.strip()}')
+    return dict(data, flutterExecutable=flutter, dartExecutable=str(dart))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--check-event', action='store_true')
     parser.add_argument('--github-output', action='store_true')
-    parser.add_argument('--toolchain', action='store_true')
+    toolchain_args = parser.add_mutually_exclusive_group()
+    toolchain_args.add_argument('--toolchain', action='store_true')
+    toolchain_args.add_argument('--toolchain-receipt', type=Path,
+                                help='Verify SDK metadata recorded inside a built artifact')
+    parser.add_argument('--flutter-bin', help='Flutter executable to verify with --toolchain')
     parser.add_argument('--evidence', type=Path)
     parser.add_argument('--package', type=Path)
     args = parser.parse_args()
     try:
         data = context(args.check_event)
         if args.toolchain:
-            data['toolchain'] = toolchain()
+            data['toolchain'] = toolchain(args.flutter_bin)
+        elif args.toolchain_receipt:
+            receipt = json.loads(args.toolchain_receipt.read_text(encoding='utf-8-sig'))
+            data['toolchain'] = validate_toolchain(receipt)
         if args.package:
             package = args.package.resolve(strict=True)
             if package.stat().st_size == 0:

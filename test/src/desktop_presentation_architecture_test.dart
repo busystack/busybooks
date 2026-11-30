@@ -16,13 +16,10 @@ void main() {
     },
   );
   test('visible primitive constructions have precise reviewed BusyMark owners', () {
-    final manifest =
-        jsonDecode(
-              File(
-                'docs/development/desktop-control-contracts.json',
-              ).readAsStringSync(),
-            )
-            as Map;
+    final manifest = jsonDecode(
+      File('docs/development/desktop-control-contracts.json')
+          .readAsStringSync(),
+    ) as Map;
     final reviewed = <String, int>{};
     for (final contract in manifest['contracts'] as List) {
       expect(
@@ -68,16 +65,13 @@ void main() {
     expect(
       actual,
       reviewed,
-      reason:
-          'New primitives require a specific reference construction and rendered review; no file-wide exemption.',
+      reason: 'New primitives require a specific reference construction and rendered review; no file-wide exemption.',
     );
-    final notebook = File(
-      'lib/src/notebook/presentation/notebook_item.dart',
-    ).readAsStringSync();
-    expect(notebook, contains('hoverColor: busyBooksRowHoverColor(context)'));
-    final selector = File(
-      'lib/src/app/busybooks_design.dart',
-    ).readAsStringSync();
+    final sidebar = File('lib/src/reading/presentation/reader_sidebar.dart')
+        .readAsStringSync();
+    expect(sidebar, contains('BusyBooksToolbarMenuButton'));
+    final selector = File('lib/src/app/busybooks_design.dart')
+        .readAsStringSync();
     expect(
       selector,
       contains('foregroundColor: neutralButtonStyle?.foregroundColor'),
@@ -102,9 +96,8 @@ void main() {
       );
     }
     expect(
-      File(
-        'lib/src/reading/application/reader_controller.dart',
-      ).readAsStringSync(),
+      File('lib/src/reading/application/reader_controller.dart')
+          .readAsStringSync(),
       contains("send('goto'"),
     );
     for (final path in [
@@ -143,57 +136,47 @@ void main() {
     }
   });
 
-  test(
-    'desktop menus have one native presentation path and no Flutter fallback route',
-    () {
-      final design = File(
-        'lib/src/app/busybooks_design.dart',
-      ).readAsStringSync();
-      expect(design, contains('menuHost.show('));
-      expect(design, contains('context.l10n.menuUnavailable'));
-      expect(
-        design,
-        isNot(
-          matches(
-            r'\bshowMenu\s*<|\bshowMenu\s*\(|MenuAnchor\(|MenuItemButton\(|extends PopupRoute|FallbackMenu|NestedMenuRoute',
-          ),
+  test('desktop menus have one native presentation path and no Flutter fallback route', () {
+    final design = File('lib/src/app/busybooks_design.dart').readAsStringSync();
+    expect(design, contains('menuHost.show('));
+    expect(design, contains('context.l10n.menuUnavailable'));
+    expect(
+      design,
+      isNot(
+        matches(
+          r'\bshowMenu\s*<|\bshowMenu\s*\(|MenuAnchor\(|MenuItemButton\(|extends PopupRoute|FallbackMenu|NestedMenuRoute',
         ),
-      );
-      final speech = File(
-        'lib/src/reading/presentation/speech_menu.dart',
-      ).readAsStringSync();
-      expect(speech, contains('showBusyBooksMenu<SpeechOption>'));
-      expect(speech, contains('speech.availableVoices()'));
-      final selection = File(
-        'lib/src/reading/presentation/selection_menu.dart',
-      ).readAsStringSync();
-      expect(selection, contains('showBusyBooksMenu<ReadingSelectionChoice>'));
-    },
-  );
+      ),
+    );
+    final speech = File('lib/src/reading/presentation/speech_menu.dart')
+        .readAsStringSync();
+    expect(speech, contains('showBusyBooksMenu<SpeechOption>'));
+    expect(speech, contains('speech.availableVoices()'));
+    final selection = File('lib/src/reading/presentation/selection_menu.dart')
+        .readAsStringSync();
+    expect(selection, contains('showBusyBooksMenu<ReadingSelectionChoice>'));
+  });
 
-  test(
-    'every application text editor and selectable label opts into desktop menus',
-    () {
-      for (final file
-          in Directory('lib/src')
-              .listSync(recursive: true)
-              .whereType<File>()
-              .where((f) => f.path.endsWith('.dart'))) {
-        final source = file.readAsStringSync();
-        final occurrences = RegExp(
-          r'\b(?:TextField|TextFormField|SelectableText)\(',
-        ).allMatches(source).length;
-        if (occurrences == 0) continue;
-        expect(
-          RegExp(
-            r'contextMenuBuilder:\s*busyBooksTextContextMenu',
-          ).allMatches(source).length,
-          occurrences,
-          reason: file.path,
-        );
-      }
-    },
-  );
+  test('every application text editor and selectable label opts into desktop menus', () {
+    for (final file
+        in Directory('lib/src')
+            .listSync(recursive: true)
+            .whereType<File>()
+            .where((f) => f.path.endsWith('.dart'))) {
+      final source = file.readAsStringSync();
+      final occurrences = RegExp(
+        r'\b(?:TextField|TextFormField|SelectableText)\(',
+      ).allMatches(source).length;
+      if (occurrences == 0) continue;
+      expect(
+        RegExp(r'contextMenuBuilder:\s*busyBooksTextContextMenu')
+            .allMatches(source)
+            .length,
+        occurrences,
+        reason: file.path,
+      );
+    }
+  });
 }
 
 final _visiblePrimitive = RegExp(

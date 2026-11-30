@@ -1,7 +1,9 @@
 import 'dart:ui' show Tristate;
 
 import 'package:busybooks/src/app/app_theme.dart';
+import 'package:busybooks/src/app/busybooks_glyphs.dart';
 import 'package:busybooks/l10n/generated/app_localizations.dart';
+import 'package:busybooks/src/platform/gtk_header_icon_service.dart';
 import 'package:busybooks/src/platform/native_menu_service.dart';
 import 'package:flutter/services.dart';
 import 'package:busybooks/src/app/busybooks_design.dart';
@@ -9,9 +11,83 @@ import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as image;
 import 'package:yaru/yaru.dart';
 
 void main() {
+  testWidgets(
+    'native and fallback header artwork preserves distinct action roles',
+    (tester) async {
+      final roles = {
+        BusyBooksGlyphs.mainMenu: 'open-menu-symbolic',
+        BusyBooksGlyphs.menuVertical: 'view-more-symbolic',
+        BusyBooksGlyphs.collectionActions: 'folder-symbolic',
+        BusyBooksGlyphs.listView: 'view-list-symbolic',
+        BusyBooksGlyphs.gridView: 'view-grid-symbolic',
+      };
+      final pixels = {
+        for (final (index, name) in roles.values.indexed)
+          name: image.encodePng(
+            image.Image(width: 2, height: 2)
+              ..setPixelRgb(0, 0, 20 * index, 80, 100),
+          ),
+      };
+      final icons = GtkHeaderIconService.testing(
+        loadBatch: (requests) async {
+          final matches = requests.where(
+            (request) => pixels.containsKey((request['names'] as List).first),
+          );
+          expect(matches.length, roles.length);
+          return {
+            for (final request in matches)
+              request['key']: {
+                'bytes': pixels[(request['names'] as List).first],
+                'resolvedName': (request['names'] as List).first,
+                'scale': 1,
+                'pixelWidth': 2,
+                'pixelHeight': 2,
+              },
+          };
+        },
+      );
+      addTearDown(icons.dispose);
+      const book = BusyBooksGlyphs.bookActions;
+      final glyphs = [...roles.keys, book];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: GtkHeaderIconScope(
+            service: icons,
+            child: Row(
+              children: [
+                for (final glyph in glyphs)
+                  BusyBooksGtkHeaderIcon(glyph, key: ValueKey(glyph)),
+              ],
+            ),
+          ),
+        ),
+      );
+      for (final glyph in glyphs) {
+        expect(find.byIcon(glyph), findsOneWidget);
+      }
+      expect(BusyBooksGlyphs.mainMenu, YaruIcons.menu);
+      expect(book, YaruIcons.book);
+      await icons.initialize();
+      await tester.pumpAndSettle();
+      for (final role in roles.entries) {
+        final native = find.descendant(
+          of: find.byKey(ValueKey(role.key)),
+          matching: find.byType(Image),
+        );
+        expect(
+          (tester.widget<Image>(native).image as MemoryImage).bytes,
+          orderedEquals(pixels[role.value]!),
+        );
+      }
+      expect(find.byIcon(book), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('icon actions expose names independently of tooltip metadata', (
     tester,
   ) async {

@@ -37,13 +37,10 @@ class WorkspaceService {
   Future<Map<String, dynamic>> addBooks(
     Workspace workspace,
     List<String> paths,
-  ) async =>
-      (await store.call('addBooks', {
-                'collectionId': workspace.id,
-                'paths': paths,
-              })
-              as Map)
-          .cast<String, dynamic>();
+  ) async => (await store.call('addBooks', {
+    'collectionId': workspace.id,
+    'paths': paths,
+  }) as Map).cast<String, dynamic>();
   Future<Workspace> removeBook(Workspace workspace, Book book) async =>
       _workspace(
         await store.call('removeBook', {

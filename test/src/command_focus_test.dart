@@ -10,63 +10,115 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  test(
-    'new category defaults yield to saved assignments and Marks keeps its binding',
-    () {
-      final catalog = BusyBooksCommandCatalog.metadata;
-      final marks = catalog[BusyBooksCommandIds.annotations]!.shortcut!.label;
-      expect(marks, 'Ctrl+Shift+H');
-      final registry = effectiveCommandRegistry(catalog, {
-        BusyBooksCommandIds.open: const BusyBooksKeyBinding(
-          LogicalKeyboardKey.keyD,
-          control: true,
-          shift: true,
-        ),
-        BusyBooksCommandIds.settings: const BusyBooksKeyBinding(
-          LogicalKeyboardKey.keyR,
-          control: true,
-          shift: true,
-        ),
-      });
-      expect(registry[BusyBooksCommandIds.searchBooks]!.shortcut, isNull);
-      expect(registry[BusyBooksCommandIds.searchRecent]!.shortcut, isNull);
-      expect(registry[BusyBooksCommandIds.searchBookmarks]!.shortcut, isNull);
-    },
-  );
+  test('new category defaults yield to saved assignments and Marks keeps its binding', () {
+    final catalog = BusyBooksCommandCatalog.metadata;
+    final marks = catalog[BusyBooksCommandIds.annotations]!.shortcut!.label;
+    expect(marks, 'Ctrl+Shift+H');
+    final registry = effectiveCommandRegistry(catalog, {
+      BusyBooksCommandIds.open: const BusyBooksKeyBinding(
+        LogicalKeyboardKey.keyD,
+        control: true,
+        shift: true,
+      ),
+      BusyBooksCommandIds.settings: const BusyBooksKeyBinding(
+        LogicalKeyboardKey.keyR,
+        control: true,
+        shift: true,
+      ),
+    });
+    expect(registry[BusyBooksCommandIds.searchBooks]!.shortcut, isNull);
+    expect(registry[BusyBooksCommandIds.searchRecent]!.shortcut, isNull);
+    expect(registry[BusyBooksCommandIds.searchBookmarks]!.shortcut, isNull);
+  });
 
-  test(
-    'Split is discoverable without stealing a binding and remains configurable',
-    () {
-      var enabled = false;
-      String? reason(BuildContext _) => 'Needs 772 px of content width.';
-      final catalog = BusyBooksCommandCatalog.create(
-        executions: {BusyBooksCommandIds.viewSplit: () {}},
-        enabled: {BusyBooksCommandIds.viewSplit: () => enabled},
-        disabledReasons: {BusyBooksCommandIds.viewSplit: reason},
-      );
-      final split = catalog[BusyBooksCommandIds.viewSplit]!;
-      expect(split.shortcut, isNull);
-      expect(split.scope, BusyBooksCommandScope.documentView);
-      expect(split.canExecute, isFalse);
-      final effective = effectiveCommandRegistry(catalog, {
-        BusyBooksCommandIds.viewSplit: const BusyBooksKeyBinding(
+  test('retired view shortcuts do not bind page commands', () {
+    final effective = effectiveCommandRegistry(
+      BusyBooksCommandCatalog.metadata,
+      {
+        'book.viewSplit': const BusyBooksKeyBinding(
           LogicalKeyboardKey.digit3,
           control: true,
           alt: true,
         ),
-      })[BusyBooksCommandIds.viewSplit]!;
-      expect(effective.shortcut!.label, 'Ctrl+Alt+3');
-      expect(effective.disabledReason, same(reason));
-      enabled = true;
-      expect(effective.canExecute, isTrue);
-      expect(
-        catalog[BusyBooksCommandIds.viewReading]!.shortcut!.label,
-        'Ctrl+Alt+1',
+        'reader.addNote': const BusyBooksKeyBinding(
+          LogicalKeyboardKey.keyN,
+          control: true,
+          shift: true,
+        ),
+      },
+    );
+    expect(effective['book.viewSplit'], isNull);
+    expect(effective['book.viewNotebook'], isNull);
+    expect(effective['reader.addNote'], isNull);
+    expect(effective[BusyBooksCommandIds.addRegion]!.shortcut, isNull);
+  });
+
+  test(
+    'Home Search has its own binding and leaves saved Search bindings intact',
+    () {
+      const home = BusyBooksKeyBinding(LogicalKeyboardKey.f6);
+      const collection = BusyBooksKeyBinding(LogicalKeyboardKey.f7);
+      const reader = BusyBooksKeyBinding(LogicalKeyboardKey.f8);
+      final registry = effectiveCommandRegistry(
+        BusyBooksCommandCatalog.metadata,
+        {
+          BusyBooksCommandIds.searchHome: home,
+          BusyBooksCommandIds.searchCollection: collection,
+          BusyBooksCommandIds.search: reader,
+        },
       );
+      expect(defaultBinding(registry[BusyBooksCommandIds.searchHome]!), home);
       expect(
-        catalog[BusyBooksCommandIds.viewNotebook]!.shortcut!.label,
-        'Ctrl+Alt+2',
+        defaultBinding(registry[BusyBooksCommandIds.searchCollection]!),
+        collection,
       );
+      expect(defaultBinding(registry[BusyBooksCommandIds.search]!), reader);
+    },
+  );
+
+  testWidgets(
+    'Search editing accepts function commands while IME composition owns input',
+    (tester) async {
+      final commands = <String>[];
+      var composing = false;
+      final query = TextEditingController(text: 'a query');
+      addTearDown(query.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: BusyBooksCommandShortcuts(
+            isComposing: () => composing,
+            shortcuts: const {
+              SingleActivator(LogicalKeyboardKey.f8): BusyBooksCommandIntent(
+                BusyBooksCommandIds.sidebar,
+              ),
+              SingleActivator(LogicalKeyboardKey.f11): BusyBooksCommandIntent(
+                BusyBooksCommandIds.fullScreen,
+              ),
+            },
+            child: Actions(
+              actions: {
+                BusyBooksCommandIntent: CallbackAction<BusyBooksCommandIntent>(
+                  onInvoke: (intent) => commands.add(intent.commandId),
+                ),
+              },
+              child: Scaffold(
+                body: BusyBooksSearchField(controller: query, autofocus: true),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.f8);
+      await tester.sendKeyEvent(LogicalKeyboardKey.f11);
+      expect(commands, [
+        BusyBooksCommandIds.sidebar,
+        BusyBooksCommandIds.fullScreen,
+      ]);
+      expect(query.text, 'a query');
+      composing = true;
+      await tester.sendKeyEvent(LogicalKeyboardKey.f8);
+      expect(commands, hasLength(2));
     },
   );
 
@@ -79,7 +131,10 @@ void main() {
           BusyBooksCommandIds.search: () => bookSearches++,
           BusyBooksCommandIds.searchCollection: () => collectionSearches++,
         },
-        visible: {BusyBooksCommandIds.searchCollection: () => false},
+        visible: {
+          BusyBooksCommandIds.searchHome: () => false,
+          BusyBooksCommandIds.searchCollection: () => false,
+        },
         enabled: {BusyBooksCommandIds.search: () => bookEnabled},
       );
       await tester.pumpWidget(

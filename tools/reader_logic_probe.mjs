@@ -55,3 +55,17 @@ await import('./pdf_selection_probe.mjs')
 await import('./comic_interaction_probe.mjs')
 
 await import('./literal_search_probe.mjs')
+
+const {box,intersection,regionIndicatorPosition}=await import('../assets/reader/region_geometry.mjs')
+const viewport=box(0,0,220,180)
+for(const rect of [box(0,0,2,6),box(190,136,30,44),box(30,70,108,30)]) {
+    const placed=[]
+    for(let i=0;i<12;i++){
+        const indicator=regionIndicatorPosition(rect,viewport,placed)
+        assert(indicator)
+        assert.deepEqual(intersection(indicator,viewport),indicator)
+        assert(!placed.some(other=>intersection(other,indicator)))
+        placed.push(indicator)
+    }
+}
+console.log(JSON.stringify({status:'passed',checks:36,scope:'separate region indicator targets at overlapping and edge regions'}))

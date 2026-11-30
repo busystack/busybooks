@@ -5,8 +5,13 @@ cd "$(dirname "$0")/.."
 package=$(realpath "${1:?Supply the Snapcraft output}")
 mkdir -p build/release/snap build/distributions
 exec > >(tee build/release/snap/verification.log) 2>&1
+metadata=(python3 tools/release_metadata.py)
+# A disposable local run records local evidence. Hosted releases require event identity.
+if [[ ${GITHUB_ACTIONS:-} == true || -n ${GITHUB_EVENT_NAME:-} ]]; then
+  metadata+=(--check-event)
+fi
 version=$(python3 tools/release_metadata.py | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')
-python3 tools/release_metadata.py --check-event --evidence build/release/snap
+"${metadata[@]}" --evidence build/release/snap
 expected="busybooks_${version}_amd64.snap"
 test "$(basename "$package")" = "$expected"
 root="$PWD/build/release/snap/unpacked"
@@ -19,21 +24,24 @@ for key, expected in dict(name='busybooks', version=sys.argv[2], base='core24', 
     if metadata.get(key) != expected:
         raise SystemExit(f'Snap metadata {key}: expected {expected!r}, got {metadata.get(key)!r}')
 app = metadata['apps']['busybooks']
-if app.get('common-id') != 'io.busystack.busybooks' or app['command'] != 'busybooks':
+if app.get('common-id') != 'io.busystack.busybooks' or app['command'] != 'bin/busybooks-launch':
     raise SystemExit('Snap application identity differs')
+if app['environment'].get('GDK_BACKEND') != 'x11,wayland':
+    raise SystemExit('Snap backend preference differs')
 required = {'home', 'removable-media', 'x11', 'wayland', 'desktop', 'browser-support'}
 if not required <= set(app['plugs']):
     raise SystemExit('Snap filesystem/desktop interfaces differ')
 PY
-python3 tools/verify_distribution.py --platform linux --bundle "$root" --output build/release/snap/distribution.json
-cp "$root/share/busybooks/flutter-toolchain.json" build/release/snap/flutter-toolchain.json
+test -x "$root/bin/busybooks-launch"
+cmp snap/local/busybooks-launch "$root/bin/busybooks-launch"
+# Snapcraft imports the source desktop entry and emits the app's launcher.
+python3 tools/verify_distribution.py --platform linux --bundle "$root" \
+  --snap-launcher "$root/meta/gui/busybooks.desktop" --output build/release/snap/distribution.json
+( cd "$root" && sha256sum --strict -c share/busybooks/runtime-sha256 )
+toolchain_receipt="$root/share/busybooks/flutter-toolchain.json"
+"${metadata[@]}" --toolchain-receipt "$toolchain_receipt"
+cp "$toolchain_receipt" build/release/snap/flutter-toolchain.json
 python3 tools/probe_linux_mime.py "$root/share/mime"
-# Snapcraft renames an apps.<name>.desktop source to <name>.desktop in meta/gui.
-desktop="$root/meta/gui/busybooks.desktop"
-test -f "$desktop"
-rg '^Name=BusyBooks$' "$desktop"
-rg '^StartupWMClass=io\.busystack\.busybooks$' "$desktop"
-rg '^Exec=busybooks( |$)' "$desktop"
 find "$root/usr/lib" -name 'libwebkit2gtk-4.1.so*' -print -quit | rg .
 find "$root/usr/lib" -name 'libhandy-1.so*' -print -quit | rg .
 find "$root" -name 'WebKitWebProcess' -print -quit | rg .
@@ -50,7 +58,10 @@ snap list busybooks | tee build/release/snap/installed.txt
 snap connections busybooks | tee build/release/snap/connections.txt
 # Verify the installed mounted bytes. Never execute the unpacked binary as proof
 # that strict confinement works.
-python3 tools/verify_distribution.py --platform linux --bundle /snap/busybooks/current --output build/release/snap/installed-distribution.json
+python3 tools/verify_distribution.py --platform linux --bundle /snap/busybooks/current \
+  --installed-snap-launcher /var/lib/snapd/desktop/applications/busybooks_busybooks.desktop \
+  --output build/release/snap/installed-distribution.json
+( cd /snap/busybooks/current && sha256sum --strict -c share/busybooks/runtime-sha256 )
 # Use the systemd user bus, not a private dbus-run-session without a user manager.
 timeout 30s systemctl --user show --property=Version > build/release/snap/systemd-user.txt
 # The Snap's private /tmp cannot read xvfb-run's default authority file. Keep its
@@ -60,6 +71,6 @@ trap 'rm -f "$authority"' EXIT
 xvfb-run -a -f "$authority" python3 tools/probe_linux_opening.py --snap
 sudo snap remove --purge busybooks
 cp "$package" "build/distributions/$expected"
-python3 tools/release_metadata.py --check-event --evidence build/release/snap --package "build/distributions/$expected"
-printf '%s\n' '{"status":"passed","checks":["metadata","architecture","vendor bytes","runtime inventory","desktop identity","strict installation","mounted inventory","Xvfb installed application launch and 19 rendered/saved fixtures through home interface","removal"],"manualAcceptance":"Real desktop portals/chooser, Wayland, removable-media, GPU, speech and complete GUI acceptance remain required"}' > build/release/snap/package-results.json
+"${metadata[@]}" --toolchain-receipt "$toolchain_receipt" --evidence build/release/snap --package "build/distributions/$expected"
+printf '%s\n' '{"status":"passed","checks":["metadata","architecture","vendor bytes","runtime checksums","generated and installed launcher identity and icon decoding","strict installation","mounted inventory","Xvfb installed application launch and 19 rendered/saved fixtures through home interface","removal"],"manualAcceptance":"Real desktop portals/chooser, Wayland, removable-media, GPU, speech and complete GUI acceptance remain required"}' > build/release/snap/package-results.json
 rm -rf "$root"

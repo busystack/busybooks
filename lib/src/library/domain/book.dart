@@ -1,4 +1,5 @@
 import 'dart:convert';
+
 import '../../core/reading_preferences.dart';
 import 'book_format.dart';
 

@@ -1,4 +1,5 @@
 import 'dart:async';
+
 import 'package:busybooks/l10n/generated/app_localizations.dart';
 import 'package:busybooks/src/app/app_router.dart';
 import 'package:busybooks/src/app/app_theme.dart';
@@ -281,7 +282,7 @@ void main() {
       );
       expect(await f.search.submit(), true);
       final generation = f.state.generation, results = f.state.results;
-      for (final route in ['/split/$_first', '/read/$_first']) {
+      for (final route in ['/read/$_first', '/read/$_first']) {
         router.go(route);
         expect(f.state.active, true);
         expect(f.state.originRoute, route);
@@ -292,7 +293,7 @@ void main() {
       expect(reader.dispatched, ['  needle  ']);
     },
   );
-  test('first Split search follows the last focused content pane', () async {
+  test('first book search uses text when available', () async {
     final f = _Fixture(
       state: WorkspaceState(
         openedBook: _book(_first),
@@ -300,18 +301,39 @@ void main() {
       ),
     );
     addTearDown(f.close);
-    f.container.read(appRouterProvider).go('/split/$_first');
-    final presentation = f.container.read(bookPresentationProvider.notifier);
-    presentation.enterBook(_first, BookView.split);
-    presentation.focusPane(_first, BookPane.notebook);
+    f.container.read(appRouterProvider).go('/read/$_first');
     await f.search.open();
-    expect(f.state.category, BookSearchCategory.notebook);
+    expect(f.state.category, BookSearchCategory.bookText);
     expect(f.state.scope.id, _first);
     expect(f.state.results, isEmpty);
     expect(f.store.requests, isEmpty);
   });
+  test('Split renderer retry survives its same-book Reading handoff with the latest query', () async {
+    final reader = _LoadingReader()..retryGate = Completer<void>();
+    final f = _Fixture(
+      reader: reader,
+      state: WorkspaceState(
+        openedBook: _book(_first),
+        readingData: {_first: _book(_first)},
+      ),
+    );
+    addTearDown(f.close);
+    final router = f.container.read(appRouterProvider);
+    router.go('/read/$_first');
+    reader.fail();
+    await f.search.open(category: BookSearchCategory.bookText, query: 'old');
+    final retry = f.search.retry();
+    router.go('/read/$_first');
+    f.search.query('  latest  ');
+    reader.retryGate!.complete();
+    await retry;
+    expect(await f.search.submit(), true);
+    expect(reader.retried, [_first]);
+    expect(reader.dispatched, ['  latest  ']);
+    expect(f.state.originRoute, '/read/$_first');
+  });
   test(
-    'Split renderer retry survives its same-book Reading handoff with the latest query',
+    'Reader retry stays abandoned after leaving and returning to the same book',
     () async {
       final reader = _LoadingReader()..retryGate = Completer<void>();
       final f = _Fixture(
@@ -323,42 +345,15 @@ void main() {
       );
       addTearDown(f.close);
       final router = f.container.read(appRouterProvider);
-      router.go('/split/$_first');
-      reader.fail();
-      await f.search.open(category: BookSearchCategory.bookText, query: 'old');
-      final retry = f.search.retry();
       router.go('/read/$_first');
-      f.search.query('  latest  ');
-      reader.retryGate!.complete();
-      await retry;
-      expect(await f.search.submit(), true);
-      expect(reader.retried, [_first]);
-      expect(reader.dispatched, ['  latest  ']);
-      expect(f.state.originRoute, '/read/$_first');
-    },
-  );
-  test(
-    'Split retry stays abandoned after Notebook and a return to the same book',
-    () async {
-      final reader = _LoadingReader()..retryGate = Completer<void>();
-      final f = _Fixture(
-        reader: reader,
-        state: WorkspaceState(
-          openedBook: _book(_first),
-          readingData: {_first: _book(_first)},
-        ),
-      );
-      addTearDown(f.close);
-      final router = f.container.read(appRouterProvider);
-      router.go('/split/$_first');
       reader.fail();
       await f.search.open(
         category: BookSearchCategory.bookText,
         query: 'needle',
       );
       final retry = f.search.retry();
-      router.go('/notebook/$_first');
-      router.go('/split/$_first');
+      router.go('/settings');
+      router.go('/read/$_first');
       reader.retryGate!.complete();
       await retry;
       expect(reader.retried, [_first]);
@@ -379,7 +374,7 @@ void main() {
       );
       addTearDown(f.close);
       final router = f.container.read(appRouterProvider);
-      router.go('/split/$_first');
+      router.go('/read/$_first');
       f.store.rows = [_passageRow()];
       await f.search.open(
         category: BookSearchCategory.bookmarks,
@@ -387,7 +382,7 @@ void main() {
         query: 'needle',
       );
       final result = f.state.results.single, generation = f.state.generation;
-      final target = readingTargetRoute('/split/$_first', _second);
+      final target = readingRoute(_second);
       expect(
         f.search.beginActivation(
           result,
@@ -401,50 +396,47 @@ void main() {
       f.search.retainDeferredActivation(request);
       router.go(target);
       f.search.endActivation();
-      expect(f.state.originRoute, '/split/$_second');
+      expect(f.state.originRoute, '/read/$_second');
       expect(f.state.scope, const BookSearchScope.all());
       expect(f.state.query, 'needle');
       expect(f.search.accepts(result, generation), true);
       expect(await f.search.validateResult(result, generation), true);
-      router.go('/notebook/$_first');
+      router.go('/read/$_first');
       await request.finished;
       expect(f.search.accepts(result, generation), false);
     },
   );
   TestWidgetsFlutterBinding.ensureInitialized();
-  test(
-    'Home exposes resource categories and only Actions enumerates an empty query',
-    () async {
-      final f = _Fixture();
-      addTearDown(f.close);
-      expect(f.search.categories, [
-        BookSearchCategory.notebook,
-        BookSearchCategory.bookmarks,
-        BookSearchCategory.books,
-        BookSearchCategory.recent,
-        BookSearchCategory.actions,
-      ]);
-      for (final category in f.search.categories.where(
-        (c) => c != BookSearchCategory.actions,
-      )) {
-        await f.search.open(category: category);
-        expect(f.state.waitingForInput, true);
-        expect(f.state.results, isEmpty);
-        expect(f.state.loading, false);
-      }
-      expect(f.store.requests, isEmpty);
-      await f.search.open(
-        category: BookSearchCategory.actions,
-        actions: [
-          _action('app.second', 'Second', 'Window'),
-          _action('app.first', 'First', 'Book'),
-        ],
-      );
-      expect(f.state.showingInitialList, true);
-      expect(f.state.results, hasLength(2));
-      expect(f.store.requests, isEmpty);
-    },
-  );
+  test('Home exposes resource categories and only Actions enumerates an empty query', () async {
+    final f = _Fixture();
+    addTearDown(f.close);
+    expect(f.search.categories, [
+      BookSearchCategory.annotations,
+      BookSearchCategory.bookmarks,
+      BookSearchCategory.books,
+      BookSearchCategory.recent,
+      BookSearchCategory.actions,
+    ]);
+    for (final category in f.search.categories.where(
+      (c) => c != BookSearchCategory.actions,
+    )) {
+      await f.search.open(category: category);
+      expect(f.state.waitingForInput, true);
+      expect(f.state.results, isEmpty);
+      expect(f.state.loading, false);
+    }
+    expect(f.store.requests, isEmpty);
+    await f.search.open(
+      category: BookSearchCategory.actions,
+      actions: [
+        _action('app.second', 'Second', 'Window'),
+        _action('app.first', 'First', 'Book'),
+      ],
+    );
+    expect(f.state.showingInitialList, true);
+    expect(f.state.results, hasLength(2));
+    expect(f.store.requests, isEmpty);
+  });
   test('Enter flushes debounce and awaits exactly the owned request', () async {
     final f = _Fixture();
     addTearDown(f.close);
@@ -507,75 +499,69 @@ void main() {
       },
     );
   }
-  test(
-    'clear cancels work without content enumeration and retains the open session',
-    () async {
-      final f = _Fixture();
-      addTearDown(f.close);
-      await f.search.open(
-        category: BookSearchCategory.notebook,
-        query: 'needle',
-      );
-      await f.search.submit();
-      final count = f.store.requests.length;
-      f.search.query('');
-      expect(f.state.active, true);
-      expect(f.state.loading, false);
-      expect(f.state.results, isEmpty);
-      expect(f.state.selected, -1);
-      await Future<void>.delayed(const Duration(milliseconds: 150));
-      expect(f.store.requests, hasLength(count));
-    },
-  );
-  test(
-    'owned cross-book handoff retains collection scope and unrelated route invalidates it',
-    () async {
-      final workspace = Workspace({
-        'id': 'collection',
-        'name': 'Shelf',
-        'kind': 'collection',
-        'books': [],
-      });
-      final f = _Fixture(
-        state: WorkspaceState(
-          workspace: workspace,
-          collections: const [
-            {'id': 'collection', 'name': 'Shelf'},
-          ],
-        ),
-      );
-      addTearDown(f.close);
-      final router = f.container.read(appRouterProvider);
-      router.go('/workspace');
-      f.store.rows = [
-        {'book': _book(_first).data, 'sourceDigest': 'one'},
-      ];
-      await f.search.open(category: BookSearchCategory.books, query: 'Book');
-      await f.search.submit();
-      final result = f.state.results.single,
-          generation = f.state.generation,
-          scope = f.state.scope;
-      expect(scope.kind, BookSearchScopeKind.currentCollection);
-      expect(
-        f.search.beginActivation(
-          result,
-          generation,
-          targetBookId: _first,
-          targetRoute: '/notebook/$_first',
-        ),
-        true,
-      );
-      router.go('/notebook/$_first');
-      f.search.endActivation();
-      expect(f.state.active, true);
-      expect(f.state.scope, scope);
-      expect(f.state.query, 'Book');
-      expect(f.search.accepts(result, generation), true);
-      router.go('/notebook/$_second');
-      expect(f.search.accepts(result, generation), false);
-      expect(f.state.active, false);
-    },
-  );
+  test('clear cancels work without content enumeration and retains the open session', () async {
+    final f = _Fixture();
+    addTearDown(f.close);
+    await f.search.open(
+      category: BookSearchCategory.annotations,
+      query: 'needle',
+    );
+    await f.search.submit();
+    final count = f.store.requests.length;
+    f.search.query('');
+    expect(f.state.active, true);
+    expect(f.state.loading, false);
+    expect(f.state.results, isEmpty);
+    expect(f.state.selected, -1);
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+    expect(f.store.requests, hasLength(count));
+  });
+  test('owned cross-book handoff retains collection scope and unrelated route invalidates it', () async {
+    final workspace = Workspace({
+      'id': 'collection',
+      'name': 'Shelf',
+      'kind': 'collection',
+      'books': [],
+    });
+    final f = _Fixture(
+      state: WorkspaceState(
+        workspace: workspace,
+        collections: const [
+          {'id': 'collection', 'name': 'Shelf'},
+        ],
+      ),
+    );
+    addTearDown(f.close);
+    final router = f.container.read(appRouterProvider);
+    router.go('/workspace');
+    f.store.rows = [
+      {'book': _book(_first).data, 'sourceDigest': 'one'},
+    ];
+    await f.search.open(category: BookSearchCategory.books, query: 'Book');
+    await f.search.submit();
+    final result = f.state.results.single,
+        generation = f.state.generation,
+        scope = f.state.scope;
+    expect(scope.kind, BookSearchScopeKind.currentCollection);
+    expect(
+      f.search.beginActivation(
+        result,
+        generation,
+        targetBookId: _first,
+        targetRoute: '/read/$_first',
+      ),
+      true,
+    );
+    router.go('/read/$_first');
+    f.search.endActivation();
+    expect(f.state.active, true);
+    expect(f.state.scope, scope);
+    expect(f.state.query, 'Book');
+    expect(f.search.accepts(result, generation), true);
+    router.go('/read/$_second');
+    expect(f.search.accepts(result, generation), false);
+    expect(f.state.active, false);
+  });
   testWidgets(
     'action metadata refresh preserves identity and never selects a replacement for removal',
     (tester) async {
@@ -639,81 +625,72 @@ void main() {
     expect(f.state.category, BookSearchCategory.actions);
     expect(f.state.bookId, isNull);
   });
-  test(
-    'PDF page text does not alter publication category query or scanned outcome',
-    () async {
-      final reader = _OccurrenceReader();
-      final f = _Fixture(
-        reader: reader,
-        state: WorkspaceState(
-          openedBook: _book(_first),
-          readingData: {_first: _book(_first)},
-        ),
-      );
-      addTearDown(f.close);
-      f.container.read(appRouterProvider).go('/read/$_first');
-      reader.pageWithoutText(true);
-      expect(f.search.categories, contains(BookSearchCategory.bookText));
-      await f.search.open(
-        category: BookSearchCategory.bookText,
-        query: '  body text  ',
-      );
-      expect(await f.search.submit(), true);
-      final generation = f.state.generation;
-      reader.pageWithoutText(false);
-      reader.pageWithoutText(true);
-      expect(f.state.category, BookSearchCategory.bookText);
-      expect(f.state.query, '  body text  ');
-      expect(f.state.generation, generation);
-      expect(reader.dispatched, ['  body text  ']);
-      reader.total = 0;
-      await f.search.open(
-        category: BookSearchCategory.bookText,
-        query: 'scanned',
-      );
-      expect(await f.search.submit(), false);
-      expect(f.state.totalOccurrences, 0);
-      expect(f.state.results, isEmpty);
-      expect(f.state.error, isNull);
-      expect(f.state.unavailable, isNull);
-    },
-  );
+  test('PDF page text does not alter publication category query or scanned outcome', () async {
+    final reader = _OccurrenceReader();
+    final f = _Fixture(
+      reader: reader,
+      state: WorkspaceState(
+        openedBook: _book(_first),
+        readingData: {_first: _book(_first)},
+      ),
+    );
+    addTearDown(f.close);
+    f.container.read(appRouterProvider).go('/read/$_first');
+    reader.pageWithoutText(true);
+    expect(f.search.categories, contains(BookSearchCategory.bookText));
+    await f.search.open(
+      category: BookSearchCategory.bookText,
+      query: '  body text  ',
+    );
+    expect(await f.search.submit(), true);
+    final generation = f.state.generation;
+    reader.pageWithoutText(false);
+    reader.pageWithoutText(true);
+    expect(f.state.category, BookSearchCategory.bookText);
+    expect(f.state.query, '  body text  ');
+    expect(f.state.generation, generation);
+    expect(reader.dispatched, ['  body text  ']);
+    reader.total = 0;
+    await f.search.open(
+      category: BookSearchCategory.bookText,
+      query: 'scanned',
+    );
+    expect(await f.search.submit(), false);
+    expect(f.state.totalOccurrences, 0);
+    expect(f.state.results, isEmpty);
+    expect(f.state.error, isNull);
+    expect(f.state.unavailable, isNull);
+  });
 
-  test(
-    'Book Text previous without active occurrence loads final window and wraps only at book boundary',
-    () async {
-      final reader = _OccurrenceReader();
-      final f = _Fixture(
-        reader: reader,
-        state: WorkspaceState(
-          openedBook: _book(_first),
-          readingData: {_first: _book(_first)},
-        ),
-      );
-      addTearDown(f.close);
-      f.container.read(appRouterProvider).go('/read/$_first');
-      await f.search.open(
-        category: BookSearchCategory.bookText,
-        query: 'needle',
-      );
-      expect(await f.search.submit(), true);
-      expect(f.state.results, hasLength(200));
-      expect(f.state.totalOccurrences, 1201);
-      expect(await f.search.selectOccurrence(-1), true);
-      expect(f.state.activeOccurrence, 1200);
-      expect(f.state.resultOffset, 1200);
-      expect(f.state.results, hasLength(1));
-      expect(
-        (f.search.selectedResult as BookTextSearchResult).anchor['page'],
-        1200,
-      );
-      expect(await f.search.selectOccurrence(1), true);
-      expect(f.state.activeOccurrence, 0);
-      expect(f.state.resultOffset, 0);
-      expect(await f.search.selectOccurrence(1), true);
-      expect(f.state.activeOccurrence, 1);
-    },
-  );
+  test('Book Text previous without active occurrence loads final window and wraps only at book boundary', () async {
+    final reader = _OccurrenceReader();
+    final f = _Fixture(
+      reader: reader,
+      state: WorkspaceState(
+        openedBook: _book(_first),
+        readingData: {_first: _book(_first)},
+      ),
+    );
+    addTearDown(f.close);
+    f.container.read(appRouterProvider).go('/read/$_first');
+    await f.search.open(category: BookSearchCategory.bookText, query: 'needle');
+    expect(await f.search.submit(), true);
+    expect(f.state.results, hasLength(200));
+    expect(f.state.totalOccurrences, 1201);
+    expect(await f.search.selectOccurrence(-1), true);
+    expect(f.state.activeOccurrence, 1200);
+    expect(f.state.resultOffset, 1200);
+    expect(f.state.results, hasLength(1));
+    expect(
+      (f.search.selectedResult as BookTextSearchResult).anchor['page'],
+      1200,
+    );
+    expect(await f.search.selectOccurrence(1), true);
+    expect(f.state.activeOccurrence, 0);
+    expect(f.state.resultOffset, 0);
+    expect(await f.search.selectOccurrence(1), true);
+    expect(f.state.activeOccurrence, 1);
+  });
   test(
     'cross-book Notebook handoff releases origin outline controller',
     () async {
@@ -725,7 +702,7 @@ void main() {
       );
       addTearDown(f.close);
       final router = f.container.read(appRouterProvider);
-      router.go('/notebook/$_first');
+      router.go('/read/$_first');
       f.store.rows = [
         {
           'book': _book(_second).data,
@@ -741,7 +718,7 @@ void main() {
         },
       ];
       await f.search.open(
-        category: BookSearchCategory.notebook,
+        category: BookSearchCategory.annotations,
         scope: const BookSearchScope.all(),
         query: 'needle',
       );
@@ -756,11 +733,11 @@ void main() {
           result,
           generation,
           targetBookId: _second,
-          targetRoute: '/notebook/$_second',
+          targetRoute: '/read/$_second',
         ),
         true,
       );
-      router.go('/notebook/$_second');
+      router.go('/read/$_second');
       f.search.endActivation();
       await f.container.pump();
       expect(f.container.exists(bookSidebarProvider(_first)), false);
@@ -793,38 +770,35 @@ void main() {
       expect(await f.search.submit(), false);
     },
   );
-  test(
-    'Book Text renderer loading failure recovers through reader retry and retains query',
-    () async {
-      final reader = _LoadingReader();
-      final f = _Fixture(
-        reader: reader,
-        state: WorkspaceState(
-          openedBook: _book(_first),
-          readingData: {_first: _book(_first)},
-        ),
-      );
-      addTearDown(f.close);
-      f.container.read(appRouterProvider).go('/read/$_first');
-      await f.search.open(
-        category: BookSearchCategory.bookText,
-        query: '  intended query  ',
-      );
-      expect(f.state.loading, true);
-      expect(reader.dispatched, isEmpty);
-      reader.fail();
-      expect(f.state.loading, false);
-      expect(f.state.error, isNotNull);
-      expect(f.state.unavailable, 'reader-error');
-      expect(f.state.query, '  intended query  ');
-      await f.search.retry();
-      expect(reader.retried, [_first]);
-      expect(await f.search.submit(), true);
-      expect(reader.dispatched, ['  intended query  ']);
-      expect(f.state.error, isNull);
-      expect(f.state.unavailable, isNull);
-    },
-  );
+  test('Book Text renderer loading failure recovers through reader retry and retains query', () async {
+    final reader = _LoadingReader();
+    final f = _Fixture(
+      reader: reader,
+      state: WorkspaceState(
+        openedBook: _book(_first),
+        readingData: {_first: _book(_first)},
+      ),
+    );
+    addTearDown(f.close);
+    f.container.read(appRouterProvider).go('/read/$_first');
+    await f.search.open(
+      category: BookSearchCategory.bookText,
+      query: '  intended query  ',
+    );
+    expect(f.state.loading, true);
+    expect(reader.dispatched, isEmpty);
+    reader.fail();
+    expect(f.state.loading, false);
+    expect(f.state.error, isNotNull);
+    expect(f.state.unavailable, 'reader-error');
+    expect(f.state.query, '  intended query  ');
+    await f.search.retry();
+    expect(reader.retried, [_first]);
+    expect(await f.search.submit(), true);
+    expect(reader.dispatched, ['  intended query  ']);
+    expect(f.state.error, isNull);
+    expect(f.state.unavailable, isNull);
+  });
   testWidgets(
     'the search banner Retry restarts the failed reader and resubmits its literal query',
     (tester) async {
@@ -957,7 +931,7 @@ void main() {
       reader.fail();
       await f.search.open(category: BookSearchCategory.bookText, query: 'old');
       final retry = f.search.retry();
-      f.container.read(appRouterProvider).go('/notebook/$_second');
+      f.container.read(appRouterProvider).go('/read/$_second');
       reader.retryGate!.complete();
       await retry;
       expect(f.state.active, false);
@@ -980,7 +954,7 @@ void main() {
     reader.fail();
     await f.search.open(category: BookSearchCategory.bookText, query: 'old');
     final retry = f.search.retry();
-    router.go('/notebook/$_second');
+    router.go('/read/$_second');
     router.go('/read/$_first');
     reader.retryGate!.complete();
     await retry;
@@ -1003,7 +977,7 @@ void main() {
         );
         addTearDown(f.close);
         final router = f.container.read(appRouterProvider);
-        router.go('/notebook/$_first');
+        router.go('/read/$_first');
         f.store.rows = [_passageRow()];
         await f.search.open(
           category: BookSearchCategory.bookmarks,
@@ -1067,7 +1041,7 @@ void main() {
         );
         addTearDown(f.close);
         final router = f.container.read(appRouterProvider);
-        router.go('/notebook/$_first');
+        router.go('/read/$_first');
         f.store.rows = [_passageRow()];
         await f.search.open(
           category: BookSearchCategory.bookmarks,
@@ -1128,7 +1102,7 @@ void main() {
       );
       addTearDown(f.close);
       final router = f.container.read(appRouterProvider);
-      router.go('/notebook/$_first');
+      router.go('/read/$_first');
       f.store.rows = [_passageRow()];
       await f.search.open(
         category: BookSearchCategory.bookmarks,
@@ -1162,134 +1136,122 @@ void main() {
       expect(f.state.results, isEmpty);
     },
   );
-  test(
-    'a superseded deferred completion cannot release the newer passage ownership',
-    () async {
-      final reader = _Reader();
-      final f = _Fixture(
-        reader: reader,
-        state: WorkspaceState(
-          openedBook: _book(_first),
-          readingData: {_first: _book(_first), _second: _book(_second)},
-        ),
-      );
-      addTearDown(f.close);
-      final router = f.container.read(appRouterProvider);
-      router.go('/notebook/$_first');
-      f.store.rows = [_passageRow(), _passageRow(id: 'later', page: 2)];
-      await f.search.open(
-        category: BookSearchCategory.bookmarks,
-        scope: const BookSearchScope.all(),
-        query: 'needle',
-      );
-      final first = f.state.results.first,
-          next = f.state.results.last,
-          generation = f.state.generation;
-      expect(
-        f.search.beginActivation(
-          first,
-          generation,
-          targetBookId: _second,
-          targetRoute: '/read/$_second',
-        ),
-        true,
-      );
-      var firstReleased = false;
-      final firstRequest = reader.deferJump(
-        bookId: _second,
-        anchor: const {'page': 1},
-        onReleased: () => firstReleased = true,
-      );
-      f.search.retainDeferredActivation(firstRequest);
-      router.go('/read/$_second');
-      f.search.endActivation();
-      f.store.changed();
-      expect(
-        f.search.beginActivation(
-          next,
-          generation,
-          targetBookId: _second,
-          targetRoute: '/read/$_second',
-        ),
-        true,
-      );
-      expect(firstReleased, true);
-      final nextRequest = reader.deferJump(
-        bookId: _second,
-        anchor: const {'page': 2},
-      );
-      f.search.retainDeferredActivation(nextRequest);
-      f.search.endActivation();
-      await firstRequest.finished;
-      await f.container.pump();
-      f.search.dismissForActivation();
-      expect(f.state.active, false);
-      expect(f.state.generation, generation);
-      expect(f.search.accepts(next, generation), true);
-      nextRequest.cancel();
-      await nextRequest.finished;
-      await f.container.pump();
-      expect(f.search.accepts(next, generation), false);
-    },
-  );
-  test(
-    'deferred chapter navigation accepts an equivalent outline reload and rejects changed destinations',
-    () async {
-      final reader = _Reader();
-      final f = _Fixture(
-        reader: reader,
-        state: WorkspaceState(
-          openedBook: _book(_first),
-          readingData: {_first: _book(_first)},
-        ),
-      );
-      addTearDown(f.close);
-      f.container.read(appRouterProvider).go('/notebook/$_first');
-      final subscription = f.container.listen(
-        bookSidebarProvider(_first),
-        (_, _) {},
-      );
-      addTearDown(subscription.close);
-      final sidebar =
-          f.container.read(bookSidebarProvider(_first).notifier) as _Sidebar;
-      PublicationOutline outline(int page) => PublicationOutline.fromRecords([
-        {'id': 'parent', 'label': 'Part', 'depth': 0},
-        {
-          'id': 'chapter',
-          'label': 'needle',
-          'depth': 1,
-          'anchor': {'page': page},
-        },
-      ], pdf: true);
-      sidebar.replaceOutline(outline(1));
-      await f.search.open(
-        category: BookSearchCategory.chapters,
-        query: 'needle',
-      );
-      final result = f.state.results.single, generation = f.state.generation;
-      expect(
-        f.search.beginActivation(
-          result,
-          generation,
-          targetBookId: _first,
-          targetRoute: '/read/$_first',
-        ),
-        true,
-      );
-      final request = reader.deferJump(
-        bookId: _first,
-        anchor: const {'page': 1},
-      );
-      f.search.retainDeferredActivation(request);
-      f.container.read(appRouterProvider).go('/read/$_first');
-      f.search.endActivation();
-      sidebar.replaceOutline(outline(1));
-      expect(f.state.generation, generation);
-      expect(f.search.accepts(result, generation), true);
-      sidebar.replaceOutline(outline(2));
-      expect(f.search.accepts(result, generation), false);
-      request.cancel();
-      await request.finished;
-    },
-  );
+  test('a superseded deferred completion cannot release the newer passage ownership', () async {
+    final reader = _Reader();
+    final f = _Fixture(
+      reader: reader,
+      state: WorkspaceState(
+        openedBook: _book(_first),
+        readingData: {_first: _book(_first), _second: _book(_second)},
+      ),
+    );
+    addTearDown(f.close);
+    final router = f.container.read(appRouterProvider);
+    router.go('/read/$_first');
+    f.store.rows = [_passageRow(), _passageRow(id: 'later', page: 2)];
+    await f.search.open(
+      category: BookSearchCategory.bookmarks,
+      scope: const BookSearchScope.all(),
+      query: 'needle',
+    );
+    final first = f.state.results.first,
+        next = f.state.results.last,
+        generation = f.state.generation;
+    expect(
+      f.search.beginActivation(
+        first,
+        generation,
+        targetBookId: _second,
+        targetRoute: '/read/$_second',
+      ),
+      true,
+    );
+    var firstReleased = false;
+    final firstRequest = reader.deferJump(
+      bookId: _second,
+      anchor: const {'page': 1},
+      onReleased: () => firstReleased = true,
+    );
+    f.search.retainDeferredActivation(firstRequest);
+    router.go('/read/$_second');
+    f.search.endActivation();
+    f.store.changed();
+    expect(
+      f.search.beginActivation(
+        next,
+        generation,
+        targetBookId: _second,
+        targetRoute: '/read/$_second',
+      ),
+      true,
+    );
+    expect(firstReleased, true);
+    final nextRequest = reader.deferJump(
+      bookId: _second,
+      anchor: const {'page': 2},
+    );
+    f.search.retainDeferredActivation(nextRequest);
+    f.search.endActivation();
+    await firstRequest.finished;
+    await f.container.pump();
+    f.search.dismissForActivation();
+    expect(f.state.active, false);
+    expect(f.state.generation, generation);
+    expect(f.search.accepts(next, generation), true);
+    nextRequest.cancel();
+    await nextRequest.finished;
+    await f.container.pump();
+    expect(f.search.accepts(next, generation), false);
+  });
+  test('deferred chapter navigation accepts an equivalent outline reload and rejects changed destinations', () async {
+    final reader = _Reader();
+    final f = _Fixture(
+      reader: reader,
+      state: WorkspaceState(
+        openedBook: _book(_first),
+        readingData: {_first: _book(_first)},
+      ),
+    );
+    addTearDown(f.close);
+    f.container.read(appRouterProvider).go('/read/$_first');
+    final subscription = f.container.listen(
+      bookSidebarProvider(_first),
+      (_, _) {},
+    );
+    addTearDown(subscription.close);
+    final sidebar =
+        f.container.read(bookSidebarProvider(_first).notifier) as _Sidebar;
+    PublicationOutline outline(int page) => PublicationOutline.fromRecords([
+      {'id': 'parent', 'label': 'Part', 'depth': 0},
+      {
+        'id': 'chapter',
+        'label': 'needle',
+        'depth': 1,
+        'anchor': {'page': page},
+      },
+    ], pdf: true);
+    sidebar.replaceOutline(outline(1));
+    await f.search.open(category: BookSearchCategory.chapters, query: 'needle');
+    final result = f.state.results.single, generation = f.state.generation;
+    expect(
+      f.search.beginActivation(
+        result,
+        generation,
+        targetBookId: _first,
+        targetRoute: '/read/$_first',
+      ),
+      true,
+    );
+    final request = reader.deferJump(bookId: _first, anchor: const {'page': 1});
+    f.search.retainDeferredActivation(request);
+    f.container.read(appRouterProvider).go('/read/$_first');
+    f.search.endActivation();
+    sidebar.replaceOutline(outline(1));
+    expect(f.state.generation, generation);
+    expect(f.search.accepts(result, generation), true);
+    sidebar.replaceOutline(outline(2));
+    expect(f.search.accepts(result, generation), false);
+    request.cancel();
+    await request.finished;
+  });
 }

@@ -1,7 +1,7 @@
 // Adapted from BusyMark command registry. Product catalog is independent.
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter/services.dart';
 
 import 'busybooks_shortcuts.dart';
@@ -152,7 +152,16 @@ class BusyBooksCommandRegistry {
   }
 
   /// Commands can receive shortcuts across overlapping workspace scopes.
-  static bool contextsOverlap(BusyBooksCommand a, BusyBooksCommand b) => true;
+  static bool contextsOverlap(BusyBooksCommand a, BusyBooksCommand b) {
+    const otherSearchRoutes = {
+      BusyBooksCommandIds.search,
+      BusyBooksCommandIds.searchCollection,
+    };
+    return !(a.id == BusyBooksCommandIds.searchHome &&
+            otherSearchRoutes.contains(b.id) ||
+        b.id == BusyBooksCommandIds.searchHome &&
+            otherSearchRoutes.contains(a.id));
+  }
 
   List<BusyBooksCommand> conflicts(String id, BusyBooksKeyBinding binding) {
     final command = this[id];
@@ -161,9 +170,9 @@ class BusyBooksCommandRegistry {
       for (final other in commands)
         if (other.id != id &&
             contextsOverlap(command, other) &&
-            activators(other.id).whereType<SingleActivator>().any(
-              (a) => BusyBooksKeyBinding.fromActivator(a) == binding,
-            ))
+            activators(other.id)
+                .whereType<SingleActivator>()
+                .any((a) => BusyBooksKeyBinding.fromActivator(a) == binding))
           other,
     ];
   }
@@ -183,9 +192,9 @@ class BusyBooksCommandRegistry {
     final candidates = commands.where((c) => c.canExecute).toList()
       ..sort((a, b) => b.scope.index.compareTo(a.scope.index));
     for (final command in candidates) {
-      if (activators(command.id).whereType<SingleActivator>().any(
-        (a) => BusyBooksKeyBinding.fromActivator(a) == binding,
-      )) {
+      if (activators(command.id)
+          .whereType<SingleActivator>()
+          .any((a) => BusyBooksKeyBinding.fromActivator(a) == binding)) {
         return command;
       }
     }
@@ -222,9 +231,8 @@ class BusyBooksCommandRegistry {
     final shortcuts =
         <(BusyBooksCommandScope, Object), List<BusyBooksCommand>>{};
     for (final command in commands) {
-      if (!RegExp(
-        r'^[a-z][A-Za-z0-9]*(?:\.[a-z][A-Za-z0-9]*)+$',
-      ).hasMatch(command.id)) {
+      if (!RegExp(r'^[a-z][A-Za-z0-9]*(?:\.[a-z][A-Za-z0-9]*)+$')
+          .hasMatch(command.id)) {
         throw BusyBooksCommandRegistryValidationException(
           'Invalid command ID: ${command.id}',
         );
@@ -279,10 +287,11 @@ abstract final class BusyBooksCommandIds {
   static const closeWorkspace = 'workspace.close';
   static const refreshWorkspace = 'workspace.refresh';
   static const welcome = 'app.welcome';
+  static const searchHome = 'app.search';
   static const search = 'reader.search';
   static const searchCollection = 'workspace.search';
   static const searchBookText = 'search.bookText';
-  static const searchNotebook = 'search.notebook';
+  static const searchAnnotations = 'search.annotations';
   static const searchBookmarks = 'search.bookmarks';
   static const searchChapters = 'search.chapters';
   static const searchBooks = 'search.books';
@@ -292,7 +301,7 @@ abstract final class BusyBooksCommandIds {
   static const returnToPassage = 'reader.returnToPassage';
   static const nextResult = 'reader.nextResult';
   static const previousResult = 'reader.previousResult';
-  static const addNote = 'reader.addNote';
+  static const addRegion = 'reader.addRegion';
   static const outline = 'reader.outline';
   static const annotations = 'reader.annotations';
   static const thumbnails = 'reader.thumbnails';
@@ -310,9 +319,6 @@ abstract final class BusyBooksCommandIds {
   static const settings = 'app.settings';
   static const commandPalette = 'app.commandPalette';
   static const export = 'book.exportAnnotations';
-  static const viewReading = 'book.viewReading';
-  static const viewNotebook = 'book.viewNotebook';
-  static const viewSplit = 'book.viewSplit';
   static const bookProperties = 'book.properties';
   static const moveBook = 'book.move';
   static const locateBook = 'book.locate';
@@ -350,6 +356,7 @@ abstract final class BusyBooksCommandCatalog {
             ? BusyBooksCommandScope.documentView
             : BusyBooksCommandScope.application,
         defaultYieldsToOverrides: const {
+          BusyBooksCommandIds.searchHome,
           BusyBooksCommandIds.searchBooks,
           BusyBooksCommandIds.searchRecent,
         }.contains(id),
@@ -365,30 +372,6 @@ abstract final class BusyBooksCommandCatalog {
     }
 
     return BusyBooksCommandRegistry([
-      command(
-        BusyBooksCommandIds.viewReading,
-        (c) => c.l10n.reading,
-        LogicalKeyboardKey.digit1,
-        control: true,
-        alt: true,
-      ),
-      command(
-        BusyBooksCommandIds.viewNotebook,
-        (c) => c.l10n.notebook,
-        LogicalKeyboardKey.digit2,
-        control: true,
-        alt: true,
-      ),
-      BusyBooksCommand(
-        id: BusyBooksCommandIds.viewSplit,
-        label: labels[BusyBooksCommandIds.viewSplit] ?? (c) => c.l10n.split,
-        category: (c) => c.l10n.book,
-        scope: BusyBooksCommandScope.documentView,
-        disabledReason: disabledReasons[BusyBooksCommandIds.viewSplit],
-        execute: executions[BusyBooksCommandIds.viewSplit],
-        enabled: enabled[BusyBooksCommandIds.viewSplit] ?? () => true,
-        visible: visible[BusyBooksCommandIds.viewSplit] ?? () => true,
-      ),
       BusyBooksCommand(
         id: BusyBooksCommandIds.bookProperties,
         label:
@@ -413,6 +396,13 @@ abstract final class BusyBooksCommandCatalog {
         LogicalKeyboardKey.keyL,
         control: true,
         alt: true,
+      ),
+      command(
+        BusyBooksCommandIds.searchHome,
+        (c) => c.l10n.search,
+        LogicalKeyboardKey.keyF,
+        control: true,
+        reader: false,
       ),
       command(
         BusyBooksCommandIds.searchCollection,
@@ -440,8 +430,8 @@ abstract final class BusyBooksCommandCatalog {
           (BuildContext c) => c.l10n.searchBookText,
         ),
         (
-          BusyBooksCommandIds.searchNotebook,
-          (BuildContext c) => c.l10n.searchNotebook,
+          BusyBooksCommandIds.searchAnnotations,
+          (BuildContext c) => c.l10n.searchAnnotations,
         ),
         (
           BusyBooksCommandIds.searchBookmarks,
@@ -465,6 +455,7 @@ abstract final class BusyBooksCommandCatalog {
         BusyBooksCommandIds.sidebar,
         (c) => c.l10n.sidebar,
         LogicalKeyboardKey.f9,
+        reader: false,
       ),
       command(
         BusyBooksCommandIds.nextResult,
@@ -477,12 +468,14 @@ abstract final class BusyBooksCommandCatalog {
         LogicalKeyboardKey.f3,
         shift: true,
       ),
-      command(
-        BusyBooksCommandIds.addNote,
-        (c) => c.l10n.addNote,
-        LogicalKeyboardKey.keyN,
-        control: true,
-        shift: true,
+      BusyBooksCommand(
+        id: BusyBooksCommandIds.addRegion,
+        label: (c) => c.l10n.addRegion,
+        category: (c) => c.l10n.book,
+        scope: BusyBooksCommandScope.documentView,
+        execute: executions[BusyBooksCommandIds.addRegion],
+        enabled: enabled[BusyBooksCommandIds.addRegion] ?? () => true,
+        visible: visible[BusyBooksCommandIds.addRegion] ?? () => true,
       ),
       command(
         BusyBooksCommandIds.open,
@@ -587,7 +580,7 @@ abstract final class BusyBooksCommandCatalog {
         ),
       command(
         BusyBooksCommandIds.annotations,
-        (c) => c.l10n.marks,
+        (c) => c.l10n.annotations,
         LogicalKeyboardKey.keyH,
         control: true,
         shift: true,

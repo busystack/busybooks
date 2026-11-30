@@ -1,5 +1,6 @@
 // Adapted from BusyMark (BusyStack, Apache-2.0); modified for BusyBooks.
 import 'dart:async';
+
 import 'package:window_manager/window_manager.dart';
 
 import 'package:flutter/gestures.dart';
@@ -415,9 +416,8 @@ class _LinuxWindowControlState extends State<_LinuxWindowControl> {
         child: DecoratedBox(
           decoration: BoxDecoration(
             shape: BoxShape.circle,
-            color: Theme.of(
-              context,
-            ).colorScheme.onSurface.withValues(alpha: alpha),
+            color: Theme.of(context).colorScheme.onSurface
+                .withValues(alpha: alpha),
           ),
           child: control,
         ),

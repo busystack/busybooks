@@ -6,6 +6,7 @@ import { fitScale, validPage, cssColor, tabTarget } from './reading_geometry.mjs
 import { noTypography, reflowableTypography, createLocalFont, prepareLocalFont, installLocalFont, typographyCSS, protectSpecializedFonts, applyFontFamily, validateTypographyUpdate, TypographyWork } from './typography.mjs'
 import * as CFI from './vendor/foliate/epubcfi.js'
 import { makePreparedFB2 } from './prepared_book.mjs'
+import { box,intersection,toAbsolute,toRelative,pdfRegion,renderedPdfRegion,structuralPath,structuralElement,fittedArtwork,regionIndicatorPosition } from './region_geometry.mjs'
 import { makeComicBook, comicAnchor, normalizedRegion, decodeComicImage } from './comic_book.mjs'
 import { makeEpubBook } from './epub_integration.mjs'
 import { FixedLayoutIntegration, readerContents } from './fixed_layout_integration.mjs'
@@ -95,14 +96,73 @@ function receiveAnnotations(command){
     annotationRevision=revision;annotationTransfer=null
     const operation=annotationOperation.catch(()=>{}).then(async()=>{
         if(revision!==annotationRevision)return
-        if(view)for(const a of annotations)if(a.anchor?.cfi){
-            if(fixedLayout)for(const part of getContents(view))part.overlayer?.remove(a.anchor.cfi)
-            else await view.deleteAnnotation({value:a.anchor.cfi})
+        if(view)for(const a of annotations)if(a.anchor?.cfi&&a.annotationKind==='highlight'){
+            for(const part of getContents(view))part.overlayer?.remove(a.anchor.cfi)
         }
         annotations=value
+        scheduleVisualRegions()
         if(view){await paintEpub();if(noteView)await paintNote()}else if(pdf)paintPdf()
     })
     annotationOperation=operation;return operation
+}
+let annotationActivation=0,annotationTarget=null,annotationGeometryTimer=null
+function annotationBounds(box,doc=document){
+    if(!box?.width||!box.height)return null
+    const frame=doc.defaultView?.frameElement,frameBox=frame?.getBoundingClientRect()
+    if(doc!==document&&!frameBox)return null
+    const sx=frameBox&&frame.clientWidth?frameBox.width/frame.clientWidth:1
+    const sy=frameBox&&frame.clientHeight?frameBox.height/frame.clientHeight:1
+    const x=(frameBox?.left??0)+box.left*sx,y=(frameBox?.top??0)+box.top*sy
+    const clippedX=Math.max(x,frameBox?.left??0,0),clippedY=Math.max(y,frameBox?.top??0,0)
+    const width=Math.min(x+box.width*sx,frameBox?.right??Infinity,content.clientWidth)-clippedX
+    const height=Math.min(y+box.height*sy,frameBox?.bottom??Infinity,content.clientHeight)-clippedY
+    return width>0&&height>0?{x:clippedX,y:clippedY,width,height}:null
+}
+function stopAnnotationGeometry(activation){
+    if(activation!=null&&annotationTarget?.activation!==activation)return
+    clearTimeout(annotationGeometryTimer)
+    annotationGeometryTimer=null
+    annotationTarget=null
+}
+function activateAnnotation(id,measure,report=true){
+    if(!annotations.some(a=>a.id===id))return
+    const rect=measure()
+    if(!rect)return
+    stopAnnotationGeometry()
+    const activation=++annotationActivation
+    annotationTarget={id,activation,measure,rect:JSON.stringify(rect)}
+    const result={id,activation,rect}
+    if(report)emit('annotation',result)
+    return result
+}
+function activateTextAnnotation(cfi,range,doc,event){
+    if(!event.isTrusted)return
+    const annotation=annotations.find(a=>a.annotationKind==='highlight'&&a.anchor?.cfi===cfi)
+    if(!annotation||!range)return
+    const boxes=[...range.getClientRects()]
+    const hit=boxes.findIndex(r=>event.clientX>=r.left&&event.clientX<=r.right&&event.clientY>=r.top&&event.clientY<=r.bottom)
+    activateAnnotation(annotation.id,()=>{
+        if(!range.startContainer.isConnected)return null
+        const boxes=[...range.getClientRects()]
+        return annotationBounds(boxes[hit],doc)??boxes.map(box=>annotationBounds(box,doc)).find(Boolean)??null
+    })
+}
+function followAnnotationGeometry(activation){
+    const target=annotationTarget
+    if(!target||target.activation!==activation)return
+    clearTimeout(annotationGeometryTimer)
+    const update=()=>{
+        if(annotationTarget!==target)return
+        const rect=annotations.some(a=>a.id===target.id)?target.measure():null
+        const encoded=JSON.stringify(rect)
+        if(encoded!==target.rect){
+            target.rect=encoded
+            emit('annotationGeometry',{id:target.id,activation,rect})
+        }
+        if(rect)annotationGeometryTimer=setTimeout(update,80)
+        else stopAnnotationGeometry(activation)
+    }
+    update()
 }
 function userNavigation(){typographyWork.navigate();pinnedTypographyLocation=null;programmaticSelections=new WeakMap()}
 const focusDocuments=new WeakSet()
@@ -241,6 +301,8 @@ async function enrichEpubOutline(book,owner){
     },revision,owner)
 }
 function reportLocation(data) {
+    if(visualRegionMode&&!currentVisualSelectionTarget(visualRegionMode))cancelVisualRegion()
+    scheduleVisualRegions()
     const {text,...position}=data
     location = position
     emit('location', position)
@@ -425,13 +487,12 @@ function setupComicPage(doc,index){
             regionSelection.start=[x,y];regionSelection.rect=[Math.min(x,.999),Math.min(y,.999),.001,.001];regionSelection.pointer=event.pointerId;img.setPointerCapture(event.pointerId);paintRegions();return
         }
         // Drag panning belongs to the normal reader, outside selection mode.
-        const region=event.target.closest('[data-region-id]'),target=region??img
+        const target=img
         let x=event.screenX,y=event.screenY,moved=false
-        delete target.dataset.regionDragged
         try{target.setPointerCapture(event.pointerId)}catch{} // A cancelled/replaced pointer may already be gone.
         const move=e=>{if(!moved&&Math.hypot(x-e.screenX,y-e.screenY)<3)return;moved=true;view.renderer.scrollBy({left:x-e.screenX,top:y-e.screenY});x=e.screenX;y=e.screenY}
-        const up=()=>{target.removeEventListener('pointermove',move);target.removeEventListener('pointerup',up);target.removeEventListener('pointercancel',up);if(moved&&region){target.dataset.regionDragged='true';setTimeout(()=>delete target.dataset.regionDragged,0)}}
-        target.addEventListener('pointermove',move);target.addEventListener('pointerup',up);target.addEventListener('pointercancel',up);if(!region)event.preventDefault()
+        const up=()=>{target.removeEventListener('pointermove',move);target.removeEventListener('pointerup',up);target.removeEventListener('pointercancel',up)}
+        target.addEventListener('pointermove',move);target.addEventListener('pointerup',up);target.addEventListener('pointercancel',up);event.preventDefault()
     })
     img.addEventListener('pointermove',event=>{
         const state=regionSelection;if(!state||state.index!==index||state.pointer!==event.pointerId)return
@@ -439,18 +500,387 @@ function setupComicPage(doc,index){
         state.rect=[Math.min(sx,x),Math.min(sy,y),Math.abs(sx-x),Math.abs(sy-y)];paintRegions()
     })
     img.addEventListener('pointerup',event=>{if(regionSelection?.pointer===event.pointerId){regionSelection.pointer=null;try{normalizedRegion(regionSelection.rect);confirmRegion()}catch{}}})
+    img.addEventListener('pointercancel',event=>{if(regionSelection?.pointer===event.pointerId)cancelRegion()})
     doc.addEventListener('dragstart',e=>e.preventDefault())
     paintRegions()
 }
-function beginRegion(){
-    if(!isComic())return
+let visualRegionMode=null, regionAvailability=null
+let visualRegionLayer=null
+const regionViewport=()=>box(0,0,content.clientWidth,content.clientHeight)
+function frameBox(doc,local){
+    const frame=doc.defaultView?.frameElement
+    if(!frame)return null
+    const outer=frame.getBoundingClientRect()
+    if(!outer.width||!outer.height||!frame.clientWidth||!frame.clientHeight)return null
+    const x=outer.width/frame.clientWidth,y=outer.height/frame.clientHeight
+    return box(outer.left+local.left*x,outer.top+local.top*y,local.width*x,local.height*y)
+}
+function intrinsicSize(doc,frame){
+    const svg=doc.documentElement.localName==='svg'?doc.documentElement:null
+    const viewBox=svg?.viewBox?.baseVal
+    if(viewBox?.width>0&&viewBox.height>0)return [viewBox.width,viewBox.height]
+    const meta=doc.querySelector('meta[name="viewport"]')?.content??''
+    const viewport=view.book.rendition?.viewport
+    const fromMeta=key=>Number(meta.match(new RegExp(`(?:^|[,]\\s*)${key}\\s*=\\s*(\\d+(?:\\.\\d+)?)`))?.[1])
+    const fromDefault=key=>typeof viewport==='string'?Number(viewport.match(new RegExp(`${key}\\s*=\\s*(\\d+)`))?.[1]):Number(viewport?.[key])
+    const image=doc.querySelector('img')
+    return [fromMeta('width')||fromDefault('width')||image?.naturalWidth||frame.clientWidth,
+        fromMeta('height')||fromDefault('height')||image?.naturalHeight||frame.clientHeight]
+}
+function paragraphArtwork(doc,element){
+    const outer=element.getBoundingClientRect()
+    if(!(outer.width&&outer.height))return null
+    const style=doc.defaultView.getComputedStyle(element)
+    const scaleX=element.offsetWidth?outer.width/element.offsetWidth:1
+    const scaleY=element.offsetHeight?outer.height/element.offsetHeight:1
+    const size=(key,scale)=>(parseFloat(style[key])||0)*scale
+    const left=size('paddingLeft',scaleX)+size('borderLeftWidth',scaleX)
+    const right=size('paddingRight',scaleX)+size('borderRightWidth',scaleX)
+    const top=size('paddingTop',scaleY)+size('borderTopWidth',scaleY)
+    const bottom=size('paddingBottom',scaleY)+size('borderBottomWidth',scaleY)
+    const contentBox=box(outer.left+left,outer.top+top,outer.width-left-right,outer.height-top-bottom)
+    const artwork=element.localName==='img'?fittedArtwork(contentBox,element.naturalWidth,
+        element.naturalHeight,style.objectFit,style.objectPosition):contentBox
+    const visible=intersection(contentBox,artwork)
+    return visible?{bounds:frameBox(doc,artwork),visible:frameBox(doc,visible)}:null
+}
+function regionSpineIdentity(index){
+    const section=view.book.sections[index]
+    return activeFormat==='fb2'?section?.identity:section?.id
+}
+function visualRegionTargets(){
+    const targets=[]
+    if(pdf){
+        for(const [page,p] of pages.entries()){
+            if(!p.viewport||!p.element.querySelector('canvas'))continue
+            const r=p.element.getBoundingClientRect?.()
+            if(!r?.width||!r.height)continue
+            const bounds=box(r.left,r.top,r.width,r.height)
+            if(!intersection(bounds,regionViewport()))continue
+            targets.push({kind:'pdf-region',page,bounds,visible:bounds,p,
+                key:`pdf:${page}`})
+        }
+    }else if(view&&!isComic()){
+        for(const {doc,index} of getContents(view)){
+            const frame=doc.defaultView?.frameElement
+            const r=frame?.getBoundingClientRect()
+            if(!r?.width||!r.height)continue
+            const pageBox=box(r.left,r.top,r.width,r.height)
+            if(!intersection(pageBox,regionViewport()))continue
+            const spineItem=regionSpineIdentity(index)
+            if(!spineItem)continue
+            if(fixedLayout){
+                targets.push({kind:'fixed-region',index,spineItem,doc,
+                    size:intrinsicSize(doc,frame),bounds:pageBox,visible:pageBox,key:`fixed:${index}`})
+                continue
+            }
+            const root=doc.body
+            if(!root)continue
+            for(const element of root.querySelectorAll('img,svg')){
+                if(element.parentElement?.closest('svg')||element.localName==='img'&&!element.naturalWidth)continue
+                const art=paragraphArtwork(doc,element)
+                const visible=art?.visible&&intersection(art.visible,pageBox)
+                if(!visible||!intersection(visible,regionViewport()))continue
+                const path=structuralPath(root,element)
+                if(path?.length)targets.push({kind:'illustration-region',index,spineItem,doc,element,
+                    path,bounds:art.bounds,visible,key:`illustration:${index}:${path.join('.')}`})
+            }
+        }
+    }
+    return targets
+}
+function regionTarget(anchor,targets){
+    const matches=targets.filter(target=>target.kind===anchor.kind)
+    if(anchor.kind==='pdf-region'){
+        return matches.find(t=>t.page===anchor.page&&t.p.viewport.viewBox.every((n,i)=>Math.abs(n-anchor.pageBox[i])<1e-6))
+    }
+    return matches.find(target=>target.index===anchor.index&&target.spineItem===anchor.spineItem&&
+        (anchor.kind==='fixed-region'?target.size.every((n,i)=>Math.abs(n-anchor.intrinsicSize[i])<1e-6):
+            target.element.localName===anchor.elementKind&&structuralElement(target.doc.body,anchor.elementPath)===target.element&&
+            (anchor.format!=='fb2'||view.book.sections[target.index]?.identity===anchor.section)))
+}
+function visualRegionRect(annotation,targets=visualRegionTargets()){
+    const a=annotation.anchor,t=regionTarget(a,targets)
+    if(!t)return null
+    let region=a.region,rendered
+    if(a.kind==='pdf-region')rendered=renderedPdfRegion(t.p.viewport,region,t.bounds)
+    else {
+        if(a.kind==='fixed-region')region=region.map((n,i)=>n/t.size[i%2])
+        rendered=toAbsolute(region,t.bounds)
+    }
+    const visible=intersection(rendered,t.visible)
+    return visible&&intersection(visible,regionViewport())
+}
+function anchorForVisualRegion(target,rect){
+    const base={kind:target.kind,version:1,format:activeFormat}
+    if(target.kind==='pdf-region'){
+        return {...base,page:target.page,pageBox:[...target.p.viewport.viewBox],region:pdfRegion(target.p.viewport,rect)}
+    }
+    const range=target.element?target.doc.createRange():null
+    if(range){range.selectNodeContents(target.element);range.collapse(true)}
+    const location=textAnchor(view.getCFI(target.index,range),target.index)
+    return {...location,...base,spineItem:target.spineItem,
+        ...(target.size?{intrinsicSize:target.size,region:rect.map((n,i)=>n*target.size[i%2])}:
+            {elementPath:target.path,elementKind:target.element.localName,region:rect})}
+}
+const annotationIndicators=new Map()
+let indicatorRevision=0
+function indicationPosition(rect,bookmark){
+    if(!rect)return null
+    const target=bookmark?box(rect.right-24,rect.top+6,18,18):box(rect.right+3,rect.top,16,16)
+    return intersection(target,regionViewport())??intersection(box(rect.left-18,rect.top,16,16),regionViewport())
+}
+function markerMeasurement(annotation){
+    if(pdf){
+        const p=pages[annotation.anchor.page]
+        if(!p?.element?.querySelector('canvas'))return null
+        if(annotation.kind==='bookmark'||annotation.annotationKind==='bookmark'){
+            const r=p.element.getBoundingClientRect()
+            return box(r.left,r.top,r.width,r.height)
+        }
+        const mark=[...p.element.querySelectorAll('.annotation-mark[data-id]')].find(mark=>mark.dataset.id===annotation.id)
+        return mark?.getBoundingClientRect()
+    }
+    if(isComic()&&annotation.annotationKind==='bookmark'){
+        const part=getContents(view).find(part=>part.index===annotation.anchor.page)
+        if(!part||view.book.sections[part.index]?.pageId!==annotation.anchor.pageId)return null
+        return part.doc.defaultView?.frameElement?.getBoundingClientRect()
+    }
+    return null
+}
+function comicRegionBounds(annotation) {
+    const part=getContents(view).find(part=>part.index===annotation.anchor.page)
+    const mark=part&&[...part.doc.querySelectorAll('[data-region-id]')].find(node=>node.dataset.regionId===annotation.id)
+    return mark?annotationBounds(mark.getBoundingClientRect(),part.doc):null
+}
+function regionMeasurement(annotation,targets) {
+    if(annotation.anchor.kind==='comic')return comicRegionBounds(annotation)
+    const rect=visualRegionRect(annotation,targets)
+    return rect?annotationBounds(rect):null
+}
+async function paintAnnotationIndicators(){
+    const revision=++indicatorRevision
+    const publication=view,rendererPdf=pdf
+    const source=[...annotations.filter(a=>a.annotationKind!=='region'),...annotations.filter(a=>a.annotationKind==='region')]
+    const owned=new Set()
+    const occupied=[]
+    const targets=isComic()?undefined:visualRegionTargets()
+    for(const annotation of source){
+        const region=annotation.annotationKind==='region'
+        const regionRect=region?regionMeasurement(annotation,targets):null
+        let rect=region?(regionRect&&box(regionRect.x,regionRect.y,regionRect.width,regionRect.height)):markerMeasurement(annotation)
+        if(!rect&&!region&&publication&&!isComic()&&annotation.anchor.cfi){
+            const part=getContents(publication).find(part=>part.index===annotation.anchor.index)
+            if(!part)continue
+            let local
+            try{
+                const resolved=await publication.resolveNavigation(annotation.anchor.cfi)
+                local=resolved?.anchor?.(part.doc)?.getBoundingClientRect?.()
+            }catch{continue}
+            if(revision!==indicatorRevision||publication!==view||rendererPdf!==pdf)return
+            if(local?.height>0)rect=frameBox(part.doc,box(local.left,local.top,Math.max(1,local.width),local.height))
+        }
+        const bookmark=annotation.annotationKind==='bookmark'
+        const placed=region?regionIndicatorPosition(rect,regionViewport(),occupied):indicationPosition(rect,bookmark)
+        if(!placed)continue
+        occupied.push(placed)
+        owned.add(annotation.id)
+        let marker=annotationIndicators.get(annotation.id)
+        if(!marker){
+            marker=document.createElement('button')
+            marker.className='annotation-indicator'
+            marker.dataset.annotationId=annotation.id
+            marker.addEventListener('click',event=>{
+                if(!event.isTrusted)return
+                event.preventDefault();event.stopPropagation()
+                activateAnnotation(annotation.id,()=>{
+                    if(region){
+                        const current=annotations.find(a=>a.id===annotation.id)
+                        return current?regionMeasurement(current):null
+                    }
+                    const node=annotationIndicators.get(annotation.id)
+                    return node?annotationBounds(node.getBoundingClientRect()):null
+                })
+            })
+            document.body.append(marker)
+            annotationIndicators.set(annotation.id,marker)
+        }
+        marker.classList.toggle('annotation-bookmark',bookmark)
+        marker.disabled=region&&(visualRegionMode!=null||regionSelection!=null)
+        marker.classList.toggle('has-annotation-note',annotation.hasNote===true)
+        marker.textContent=bookmark?'◆':annotation.hasNote?'✎':region?'□':'·'
+        const kind=bookmark?(strings.bookmark??'Bookmark'):region?(strings.region??'Region'):(strings.highlight??'Highlight')
+        marker.setAttribute('aria-label',annotation.hasNote?`${kind}. ${strings.note??'Note'}`:kind)
+        marker.style.setProperty('--annotation-color',colors[annotation.color]??colors.yellow)
+        placeRegion(marker,placed)
+    }
+    for(const [id,marker] of annotationIndicators)if(!owned.has(id)){
+        marker.remove()
+        annotationIndicators.delete(id)
+    }
+}
+let regionPaintPending=false
+function scheduleVisualRegions(){
+    if(regionPaintPending)return
+    regionPaintPending=true
+    requestAnimationFrame(()=>{
+        regionPaintPending=false
+        paintVisualRegions()
+        paintAnnotationIndicators().catch(()=>{})
+    })
+}
+function placeRegion(element,rect){
+    Object.assign(element.style,{left:`${rect.left}px`,top:`${rect.top}px`,
+        width:`${rect.width}px`,height:`${rect.height}px`})
+}
+function paintVisualRegions(){
+    const targets=visualRegionTargets()
+    const available=isComic()||targets.length>0
+    if(available!==regionAvailability){
+        regionAvailability=available
+        emit('regionAvailability',{available})
+    }
+    let layer=visualRegionLayer
+    const source=annotations.filter(a=>a.annotationKind==='region'&&a.anchor.kind!=='comic')
+    if(!source.length){
+        layer?.remove()
+        visualRegionLayer=null
+        return
+    }
+    if(!layer){
+        layer=document.createElement('div')
+        layer.id='busybooks-region-layer'
+        visualRegionLayer=layer
+        document.body.append(layer)
+    }
+    const current=new Map([...layer.children].map(node=>[node.dataset.id,node]))
+    for(const a of source){
+        const rect=visualRegionRect(a,targets)
+        if(!rect)continue
+        let mark=current.get(a.id)
+        if(!mark){
+            mark=document.createElement('div')
+            mark.className='visual-region-mark'
+            mark.dataset.id=a.id
+            mark.setAttribute('aria-hidden','true')
+            layer.append(mark)
+        }
+        current.delete(a.id)
+        mark.style.borderColor=colors[a.color]??colors.yellow
+        placeRegion(mark,rect)
+    }
+    for(const mark of current.values())mark.remove()
+}
+function beginVisualRegion(request){
+    cancelVisualRegion()
+    const target=visualRegionTargets()[0]
+    if(!target)return
+    const visible=intersection(target.visible,regionViewport())
+    const viewport=toRelative(visible,target.bounds)
+    const mark=document.createElement('div'),overlay=document.createElement('div')
+    mark.className='visual-region-selection'
+    overlay.className='visual-region-picker'
+    overlay.tabIndex=0
+    overlay.setAttribute('aria-label',strings.regionInstructions??'Select a region')
+    overlay.append(mark)
+    const hint=document.createElement('div')
+    hint.id='region-hint'
+    hint.setAttribute('role','status')
+    hint.textContent=strings.regionInstructions??'Select a region. Arrows move; Shift+Arrows resize; Enter confirms; Escape cancels.'
+    document.body.append(overlay,hint)
+    const state=visualRegionMode={target,request,mark,overlay,hint,visible:viewport,
+        rect:[viewport[0]+viewport[2]*.25,viewport[1]+viewport[3]*.25,viewport[2]*.5,viewport[3]*.5]}
+    scheduleVisualRegions()
+    const point=(event,limit)=>[Math.max(limit.left,Math.min(limit.right,event.clientX)),
+        Math.max(limit.top,Math.min(limit.bottom,event.clientY))]
+    overlay.addEventListener('pointerdown',event=>{
+        if(event.button!==0)return
+        const owned=visualRegionTargets().find(t=>event.clientX>=t.visible.left&&event.clientX<=t.visible.right&&
+            event.clientY>=t.visible.top&&event.clientY<=t.visible.bottom)
+        const limit=owned&&intersection(owned.visible,regionViewport())
+        if(!limit)return
+        state.target=owned;state.start=point(event,limit);state.limit=limit;state.pointer=event.pointerId
+        state.rect=toRelative(box(state.start[0],state.start[1],0,0),owned.bounds)
+        state.mark.hidden=true
+        overlay.setPointerCapture(event.pointerId)
+        event.preventDefault()
+    })
+    overlay.addEventListener('pointermove',event=>{
+        if(state.pointer!==event.pointerId)return
+        const [x,y]=point(event,state.limit),[sx,sy]=state.start
+        state.rect=toRelative(box(Math.min(x,sx),Math.min(y,sy),Math.abs(x-sx),Math.abs(y-sy)),state.target.bounds)
+        refreshVisualSelection()
+    })
+    overlay.addEventListener('pointercancel',cancelVisualRegion)
+    overlay.addEventListener('pointerup',event=>{
+        if(state.pointer!==event.pointerId)return
+        state.pointer=null
+        confirmVisualRegion()
+    })
+    overlay.addEventListener('keydown',visualRegionKey)
+    overlay.focus({preventScroll:true})
+    refreshVisualSelection()
+}
+function refreshVisualSelection(){
+    const state=visualRegionMode
+    if(!state)return
+    const rect=intersection(toAbsolute(state.rect,state.target.bounds),state.target.visible)
+    state.mark.hidden=!rect
+    if(rect)placeRegion(state.mark,rect)
+}
+function cancelVisualRegion(){
+    const state=visualRegionMode
+    if(!state)return
+    visualRegionMode=null
+    state.overlay.remove()
+    state.hint.remove()
+    scheduleVisualRegions()
+}
+function currentVisualSelectionTarget({target}){
+    return visualRegionTargets().find(candidate=>candidate.key===target.key&&
+        candidate.doc===target.doc&&candidate.p===target.p&&
+        ['left','top','width','height'].every(key=>Math.abs(candidate.bounds[key]-target.bounds[key])<.5))
+}
+function confirmVisualRegion(){
+    const state=visualRegionMode
+    if(!state)return
+    const rect=intersection(toAbsolute(state.rect,state.target.bounds),state.target.visible)
+    if(!rect||rect.width<2||rect.height<2)return
+    const current=currentVisualSelectionTarget(state)
+    if(!current){cancelVisualRegion();return}
+    const anchor=anchorForVisualRegion(current,toRelative(rect,current.bounds))
+    cancelVisualRegion()
+    emit('regionSelected',{anchor,request:state.request,text:'',reference:current.kind==='pdf-region'?pdfReference(current.page):`${strings.page} ${current.index+1}`})
+}
+function visualRegionKey(event){
+    const state=visualRegionMode
+    if(!state)return false
+    const key=event.key
+    if(!['Escape','Enter','ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(key))return false
+    event.preventDefault();event.stopPropagation()
+    if(key==='Escape'){cancelVisualRegion();return true}
+    if(key==='Enter'){confirmVisualRegion();return true}
+    const axis=['ArrowLeft','ArrowRight'].includes(key)?0:1
+    const increment=(event.ctrlKey?.001:.01)*(['ArrowLeft','ArrowUp'].includes(key)?-1:1)
+    const visible=intersection(state.target.visible,regionViewport())
+    if(!visible){cancelVisualRegion();return true}
+    const bounds=toRelative(visible,state.target.bounds)
+    const rect=state.rect,min=bounds[axis],max=min+bounds[axis+2]
+    if(event.shiftKey)rect[axis+2]=Math.max(.001,Math.min(max-rect[axis],rect[axis+2]+increment))
+    else rect[axis]=Math.max(min,Math.min(max-rect[axis+2],rect[axis]+increment))
+    refreshVisualSelection()
+    return true
+}
+
+function beginRegion(request){
+    if(!isComic()){beginVisualRegion(request);return}
     cancelRegion()
     const index=location.anchor?.page??0
-    regionSelection={index,rect:[.25,.25,.5,.5]}
+    regionSelection={index,request,rect:[.25,.25,.5,.5]}
     const hint=document.createElement('div');hint.id='region-hint';hint.setAttribute('role','status');hint.textContent=strings.regionInstructions??'Select a region. Arrows move; Shift+Arrows resize; Enter confirms; Escape cancels.'
     document.body.append(hint);paintRegions();if(fixedLayout)fixedLayout.focus();else view.renderer.focusView()
 }
-function cancelRegion(){if(!regionSelection)return;regionSelection=null;document.querySelector('#region-hint')?.remove();paintRegions()}
+function cancelRegion(){cancelVisualRegion();if(!regionSelection)return;regionSelection=null;document.querySelector('#region-hint')?.remove();paintRegions()}
 function regionPopoverRect(mark,doc){
     const range=doc.createRange();range.selectNode(mark)
     const rect=selectionRect(range,doc)
@@ -462,7 +892,7 @@ function confirmRegion(){
     const state=regionSelection;if(!state)return
     const region=normalizedRegion(state.rect).slice(),part=getContents(view).find(x=>x.index===state.index),mark=part?.doc.querySelector('[data-region-selection]')
     const rect=regionPopoverRect(mark??part.doc.querySelector('img'),part.doc),anchor=comicAnchor(view.book,state.index,{region})
-    cancelRegion();selection=null;emit('regionSelected',{anchor,text:'',reference:`${strings.page} ${state.index+1}`,rect})
+    cancelRegion();selection=null;emit('regionSelected',{anchor,request:state.request,text:'',reference:`${strings.page} ${state.index+1}`,rect})
 }
 function regionKey(event){
     if(!['Escape','Enter','ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key))return false
@@ -484,12 +914,14 @@ function paintRegions(){
         const items=annotations.filter(a=>a.annotationKind==='region'&&a.anchor?.page===index&&a.anchor.pageId===view.book.sections[index]?.pageId)
         if(regionSelection?.index===index)items.push({id:null,anchor:{region:regionSelection.rect},color:'blue'})
         for(const annotation of items){
-            const [x,y,w,h]=annotation.anchor.region,mark=doc.createElement(annotation.id?'button':'div')
-            if(annotation.id){mark.dataset.regionId=annotation.id;mark.setAttribute('aria-label',strings.regionNote??'Region note')}else mark.dataset.regionSelection='true'
-            Object.assign(mark.style,{position:'absolute',boxSizing:'border-box',left:`${img.offsetLeft+x*img.clientWidth}px`,top:`${img.offsetTop+y*img.clientHeight}px`,width:`${w*img.clientWidth}px`,height:`${h*img.clientHeight}px`,border:`3px solid ${colors[annotation.color]??colors.yellow}`,background:'transparent',padding:'0',pointerEvents:annotation.id&&!regionSelection?'auto':'none'})
-            mark.addEventListener('click',event=>{event.preventDefault();event.stopPropagation();if(mark.dataset.regionDragged&&event.detail!==0)return;emit('annotation',{id:annotation.id,rect:regionPopoverRect(mark,doc)})});doc.body.append(mark)
+            const [x,y,w,h]=annotation.anchor.region,mark=doc.createElement('div')
+            mark.setAttribute('aria-hidden','true')
+            if(annotation.id)mark.dataset.regionId=annotation.id;else mark.dataset.regionSelection='true'
+            Object.assign(mark.style,{position:'absolute',boxSizing:'border-box',left:`${img.offsetLeft+x*img.clientWidth}px`,top:`${img.offsetTop+y*img.clientHeight}px`,width:`${w*img.clientWidth}px`,height:`${h*img.clientHeight}px`,border:`3px solid ${colors[annotation.color]??colors.yellow}`,background:'transparent',padding:'0',pointerEvents:'none'})
+            doc.body.append(mark)
         }
     }
+    scheduleVisualRegions()
 }
 async function mountFoliate(book,config){
     book.transformTarget?.addEventListener('data', e=>{
@@ -536,7 +968,7 @@ async function mountFoliate(book,config){
         doc.addEventListener('click',e=>{
             if(!doc.getSelection()?.isCollapsed)return
             const part=getContents(view).find(x=>x.doc===doc),[cfi,range]=part?.overlayer?.hitTest({x:e.clientX,y:e.clientY})??[]
-            if(cfi&&cfi!=='busybooks-speaking')emit('annotation',{cfi,rect:selectionRect(range,doc)})
+            if(cfi&&cfi!=='busybooks-speaking')activateTextAnnotation(cfi,range,doc,e)
         })
         doc.body?.setAttribute('tabindex','0');doc.addEventListener('keydown',keys)
         doc.addEventListener('dblclick',e=>{
@@ -623,7 +1055,7 @@ async function showFootnote(href,sourceIndex,selectedCFI,sourceLink=null){
     document.addEventListener('selectionchange',changed)
     dialog.addEventListener('scroll',()=>overlayer.redraw(),{passive:true})
     const observer=new ResizeObserver(()=>overlayer.redraw());observer.observe(article)
-    dialog.addEventListener('click',e=>{if(!document.getSelection()?.isCollapsed)return;const[cfi,range]=overlayer.hitTest({x:e.clientX,y:e.clientY});if(cfi&&cfi!=='busybooks-speaking')emit('annotation',{cfi,rect:selectionRect(range)})})
+    dialog.addEventListener('click',e=>{if(!document.getSelection()?.isCollapsed)return;const[cfi,range]=overlayer.hitTest({x:e.clientX,y:e.clientY});if(cfi&&cfi!=='busybooks-speaking')activateTextAnnotation(cfi,range,document,e)})
     for(const img of article.querySelectorAll('img[src]')){
         const path=section.resolveHref(img.getAttribute('src'));img.removeAttribute('srcset')
         if(view.book.isExternal(path)){img.removeAttribute('src');continue}
@@ -672,7 +1104,7 @@ async function followFootnoteLink(href,sourceIndex,sourceLink,publication,epoch,
 async function paintNote(){
     const state=noteView;if(!state)return
     for(const cfi of state.drawn)state.overlayer.remove(cfi);state.drawn.clear()
-    for(const a of [...annotations,...(spokenAnchor?.cfi?[{anchor:spokenAnchor,color:'speech'}]:[])]){if(!a.anchor?.cfi||a.annotationKind==='bookmark'||a.anchor.index!=null&&a.anchor.index!==state.index)continue
+    for(const a of [...annotations.filter(item=>item.annotationKind==='highlight'),...(spokenAnchor?.cfi?[{anchor:spokenAnchor,color:'speech'}]:[])]){if(!a.anchor?.cfi||a.anchor.index!=null&&a.anchor.index!==state.index)continue
         const resolved=await view.resolveNavigation(a.anchor.cfi);if(noteView!==state)return
         if(resolved.index!==state.index)continue
         const range=state.toCopy(resolved.anchor(state.doc));if(range){const key=a.color==='speech'?'busybooks-speaking':a.anchor.cfi;state.overlayer.add(key,range,a.color==='speech'?Overlayer.underline:Overlayer.highlight,{color:a.color==='speech'?cssColor(chrome.accent):colors[a.color]??colors.yellow});state.drawn.add(key)}
@@ -721,12 +1153,17 @@ async function gotoEpub(anchor){
 async function paintEpub(){
     if(!view)return
     if(isComic()){paintRegions();return}
-    for(const a of annotations)if(a.anchor?.cfi&&a.annotationKind!=='bookmark'){
-        if(fixedLayout){
-            const resolved=await view.resolveNavigation(a.anchor.cfi)
-            const part=getContents(view).find(part=>part.index===resolved?.index)
-            if(part?.overlayer){part.overlayer.remove(a.anchor.cfi);part.overlayer.add(a.anchor.cfi,resolved.anchor(part.doc),Overlayer.highlight,{color:colors[a.color]??colors.yellow})}
-        }else await view.addAnnotation({value:a.anchor.cfi,color:a.color})
+    for(const a of annotations)if(a.anchor?.cfi&&a.annotationKind==='highlight'){
+        try{
+            if(fixedLayout){
+                const resolved=await view.resolveNavigation(a.anchor.cfi)
+                const part=getContents(view).find(part=>part.index===resolved?.index)
+                if(part?.overlayer){part.overlayer.remove(a.anchor.cfi);part.overlayer.add(a.anchor.cfi,resolved.anchor(part.doc),Overlayer.highlight,{color:colors[a.color]??colors.yellow})}
+            }else await view.addAnnotation({value:a.anchor.cfi,color:a.color})
+        }catch{
+            // An old CFI may refer to nodes absent from this edition or frame.
+            // The document must open so the sidebar can recover its note.
+        }
     }
     await paintSpeaking()
 }
@@ -873,10 +1310,17 @@ async function openPdf(config){
     },{passive:true})
     document.addEventListener('selectionchange',pdfSelection)
     document.addEventListener('click',e=>{
-        if(!document.getSelection()?.isCollapsed)return
-        for(const p of pages)for(const mark of p.element.querySelectorAll('.annotation-mark[data-id]')){
-            const r=mark.getBoundingClientRect();if(e.clientX>=r.left&&e.clientX<=r.right&&e.clientY>=r.top&&e.clientY<=r.bottom)
-                emit('annotation',{id:mark.dataset.id,rect:{x:r.x,y:r.y,width:r.width,height:r.height}})
+        if(!e.isTrusted||!document.getSelection()?.isCollapsed)return
+        for(const [index,p] of pages.entries())for(const mark of p.element.querySelectorAll('.annotation-mark[data-id]')){
+            const r=mark.getBoundingClientRect()
+            if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)continue
+            const {id,box}=mark.dataset
+            activateAnnotation(id,()=>{
+                const marks=pages[index]?.element.querySelectorAll('.annotation-mark[data-id]')??[]
+                const hit=[...marks].find(item=>item.dataset.id===id&&item.dataset.box===box)
+                return hit?annotationBounds(hit.getBoundingClientRect()):null
+            })
+            return
         }
     })
     requestAnimationFrame(()=>setTimeout(()=>enrichPdf(details,config.generateCover!==false),0))
@@ -1229,9 +1673,10 @@ function pdfSelection(){
     rememberPdfSelection()
 }
 function paintPdf(){
+    scheduleVisualRegions()
     for(const p of pages)p.element.querySelectorAll('.annotation-mark').forEach(x=>x.remove())
     for(const a of [...annotations,...(spokenAnchor?[{id:'busybooks-speaking',anchor:spokenAnchor,color:'speech'}]:[])])for(const s of a.anchor?.segments??[]){const p=pages[s.page];if(!p?.viewport||!p.element.querySelector('canvas'))continue
-        for(const box of s.boxes){const [x1,y1,x2,y2]=p.viewport.convertToViewportRectangle(box),mark=document.createElement('div');mark.className='annotation-mark';mark.dataset.id=a.id;mark.style.background=a.color==='speech'?'transparent':colors[a.color]??colors.yellow;if(a.color==='speech'){mark.style.borderBottom=`3px solid ${cssColor(chrome.accent)}`;mark.style.opacity='1';delete mark.dataset.id}
+        for(const [index,box] of s.boxes.entries()){const [x1,y1,x2,y2]=p.viewport.convertToViewportRectangle(box),mark=document.createElement('div');mark.className='annotation-mark';mark.dataset.id=a.id;mark.dataset.box=String(index);mark.style.background=a.color==='speech'?'transparent':colors[a.color]??colors.yellow;if(a.color==='speech'){mark.style.borderBottom=`3px solid ${cssColor(chrome.accent)}`;mark.style.opacity='1';delete mark.dataset.id}
             Object.assign(mark.style,{left:`${Math.min(x1,x2)}px`,top:`${Math.min(y1,y2)}px`,width:`${Math.abs(x2-x1)}px`,height:`${Math.abs(y2-y1)}px`});p.element.append(mark)}
     }
 }
@@ -1305,6 +1750,7 @@ async function search(query,queryId,token,offset=0,limit=200){
     }catch(error){flush();result('searchError',{message:String(error),total,offset,limit,incomplete:true})}
 }
 function keys(e){
+    if(visualRegionMode&&visualRegionKey(e))return
     if(regionSelection&&regionKey(e))return
     if(isComic()&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&['Home','End'].includes(e.key)){e.preventDefault();dispatch({action:'goto',anchor:{page:e.key==='Home'?0:view.book.sections.length-1}});return}
     if(['PageDown','PageUp','ArrowRight','ArrowLeft','ArrowUp','ArrowDown','Home','End'].includes(e.key))userNavigation()
@@ -1324,6 +1770,7 @@ function keys(e){
         selected.modify?.('extend',direction,['PageUp','PageDown'].includes(e.key)?'paragraph':inline?'character':'line')
         e.preventDefault();return
     }
+    if(e.key===' '&&e.target?.matches?.('.annotation-indicator'))return
     if(!modified&&['ArrowRight','ArrowLeft','PageDown','PageUp',' '].includes(e.key)){
         e.preventDefault();emit('key',{key:e.key,control:false,alt:false,shift:e.shiftKey,meta:false})
     } else if(modified||/^F(?:[1-9]|1[0-9]|2[0-4])$/.test(e.key)||e.key==='Escape'||e.key==='Tab'){
@@ -1336,7 +1783,8 @@ function keys(e){
                 const r=el.getBoundingClientRect(),left=(origin?.left??0)+r.left*sx,top=(origin?.top??0)+r.top*sy
                 return r.width>0&&r.height>0&&left+r.width*sx>0&&top+r.height*sy>0&&left<content.clientWidth&&top<content.clientHeight
             })
-            const target=tabTarget(items,doc.activeElement,e.shiftKey)
+            const target=tabTarget(items,doc.activeElement,e.shiftKey)??(
+                frame&&!e.shiftKey?[...annotationIndicators.values()].find(marker=>!marker.disabled):null)
             if(target)target.focus({preventScroll:true});else emit('focusChrome',{backwards:e.shiftKey});return
         }
         if(e.ctrlKey&&!e.shiftKey&&!e.altKey&&!e.metaKey&&['c','a'].includes(e.key.toLowerCase()))return
@@ -1370,9 +1818,16 @@ function emitPassage(request,ignoreSelection=false){
 function queueNavigation(operation){
     const work=navigationTail.catch(()=>{}).then(operation);navigationTail=work;return work
 }
+const navigationActions=['goto','back','forward','next','previous','advanceSpeech']
+let annotationNavigationRevision=0
 async function dispatch(c){
     if(c.session!=null&&c.session!==session)return
     try{c=receiveCommand(c);if(!c)return}catch(error){emit('bridgeError',{direction:'command',message:String(error)});return}
+    if(c.action==='activateAnnotation'&&c.request!=null){
+        const revision=++annotationNavigationRevision
+        return queueNavigation(()=>openAnnotation(c,revision))
+    }
+    if(navigationActions.includes(c.action))++annotationNavigationRevision
     // Accepted navigation supersedes selection immediately, before a previous
     // geometry operation can finish and restore its obsolete source range.
     if(pdf&&['open','goto','back','forward','next','previous','advanceSpeech'].includes(c.action)){
@@ -1402,13 +1857,77 @@ async function dispatch(c){
     }
     return dispatchCommand(c)
 }
+async function measureAnnotation(annotation){
+    if(annotation.annotationKind==='region')return ()=>regionMeasurement(annotation)
+    if(annotation.annotationKind==='bookmark'){
+        await paintAnnotationIndicators()
+        return ()=>{
+            const marker=annotationIndicators.get(annotation.id)
+            return marker?annotationBounds(marker.getBoundingClientRect()):null
+        }
+    }
+    if(pdf)return ()=>{
+        for(const segment of annotation.anchor.segments??[{page:annotation.anchor.page}]){
+            const page=pages[segment.page]
+            const marks=page?.element.querySelectorAll('.annotation-mark[data-id]')??[]
+            for(const mark of marks){
+                if(mark.dataset.id!==annotation.id)continue
+                const rect=annotationBounds(mark.getBoundingClientRect())
+                if(rect)return rect
+            }
+        }
+        return null
+    }
+    if(!view||!annotation.anchor.cfi)return null
+    const resolved=await view.resolveNavigation(annotation.anchor.cfi)
+    const part=resolved&&getContents(view).find(part=>part.index===resolved.index)
+    const range=part&&resolved.anchor?.(part.doc)
+    return range?.getClientRects?()=>[...range.getClientRects()].map(rect=>annotationBounds(rect,part.doc)).find(Boolean):null
+}
+async function openAnnotation(command,revision){
+    const {id,request}=command
+    const reply=(outcome,geometry)=>emit('annotationResult',{id,request,outcome,...geometry})
+    const owns=()=>revision===annotationNavigationRevision
+    if(!owns())return reply('superseded')
+    const annotation=annotations.find(a=>a.id===id)
+    if(!annotation)return reply('deleted')
+    if(pdf&&pdfLayoutPaused)return reply('geometryUnavailable')
+    if(pdf)clearPdfSelection()
+    if(!await dispatchCommand({action:'goto',anchor:annotation.anchor,forAnnotation:true})){
+        return reply(owns()?'unresolved':'superseded')
+    }
+    // Section mounting and PDF text/canvas painting can complete after goto.
+    // Briefly allow those existing render jobs to produce visible geometry.
+    for(let attempt=0;attempt<12;attempt++){
+        if(!owns())return reply('superseded')
+        if(!annotations.some(a=>a.id===id))return reply('deleted')
+        try{
+            const measure=await measureAnnotation(annotation)
+            if(!owns())return reply('superseded')
+            const geometry=measure&&activateAnnotation(id,measure,false)
+            if(geometry)return reply('activated',geometry)
+        }catch(error){return reply('unresolved')}
+        await new Promise(resolve=>setTimeout(resolve,50))
+    }
+    return reply(owns()?'geometryUnavailable':'superseded')
+}
 async function dispatchCommand(c){
     if(c.session!=null&&c.session!==session)return
     try{
     if(['goto','back','forward','next','previous','advanceSpeech'].includes(c.action)){cancelRegion();userNavigation();noteGeneration++;for(const dialog of document.querySelectorAll('dialog[open]'))dialog.close()}
     switch(c.action){
-    case 'open':await annotationOperation;cacheFailureReported=false;activeFormat=c.format;annotations=c.annotations??annotations;typography=noTypography;theme(c.chrome??{});strings=c.labels??{};content.className='loading';content.textContent=strings.loadingBook??'';content.setAttribute('aria-busy','true');content.setAttribute('aria-label',c.title??'');prefs=c.appearance??{};if(c.format==='pdf'){if(await openPdf(c)===false)return}else if(['epub','fb2','cbz','cbr'].includes(c.format))await openFoliate(c);else throw Error('Unsupported publication format');content.removeAttribute('aria-busy');emit('opened',{typography});break
-    case 'beginRegion':beginRegion();break
+    case 'activateAnnotation':{
+        const annotation=annotations.find(a=>a.id===c.id)
+        if(annotation){
+            const measure=await measureAnnotation(annotation)
+            if(measure)activateAnnotation(c.id,measure)
+        }
+        break
+    }
+    case 'watchAnnotation':followAnnotationGeometry(c.activation);break
+    case 'unwatchAnnotation':stopAnnotationGeometry(c.activation);break
+    case 'open':stopAnnotationGeometry();cancelVisualRegion();regionAvailability=null;await annotationOperation;cacheFailureReported=false;activeFormat=c.format;annotations=c.annotations??annotations;typography=noTypography;theme(c.chrome??{});strings=c.labels??{};content.className='loading';content.textContent=strings.loadingBook??'';content.setAttribute('aria-busy','true');content.setAttribute('aria-label',c.title??'');prefs=c.appearance??{};if(c.format==='pdf'){if(await openPdf(c)===false)return}else if(['epub','fb2','cbz','cbr'].includes(c.format))await openFoliate(c);else throw Error('Unsupported publication format');content.removeAttribute('aria-busy');emit('opened',{typography});break
+    case 'beginRegion':beginRegion(c.request);break
     case 'chrome':theme(c.value);break
     case 'cancelAppearance':{
         const operation=cancelAppearance();appearanceOperation=operation.then(()=>true,()=>false)
@@ -1428,7 +1947,45 @@ async function dispatchCommand(c){
     case 'speaking':if(c.anchor==null){for(const cancel of pdfResumeWaiters)cancel(false);pdfResumeWaiters.clear()}spokenAnchor=c.anchor;await paintSpeaking();break
     case 'next':if(fixedLayout){const shown=fixedLayout.visibleContents().map(part=>part.index);await gotoEpub(isComic()?{page:Math.min(view.book.sections.length-1,Math.max(fixedLayout.activeIndex,...shown)+1)}:{index:Math.min(view.book.sections.length-1,Math.max(fixedLayout.activeIndex,...shown)+1)})}else if(view)await view.next();else await gotoPdf({page:Math.min(pdf.numPages-1,(location.anchor?.page??0)+(prefs.spread?2:1))});break
     case 'previous':if(fixedLayout){const shown=fixedLayout.visibleContents().map(part=>part.index),index=Math.max(0,Math.min(fixedLayout.activeIndex,...shown)-1);await gotoEpub(isComic()?{page:index}:{index})}else if(view)await view.prev();else await gotoPdf({page:Math.max(0,(location.anchor?.page??0)-(prefs.spread?2:1))});break
-    case 'goto':{const owner=session;remember();if(view){await gotoEpub(c.anchor);if(fixedLayout)remember();}else {const usable=await gotoPdf(c.anchor);if(usable===false)throw Error(strings.navigationInterrupted);remember()}if(c.request!=null&&owner===session)emit('navigationResult',{request:c.request});break}
+    case 'goto':{
+        const owner=session,source=c.anchor
+        remember()
+        if(view){
+            const visual=source.kind==='illustration-region'||source.kind==='fixed-region'
+            if(visual&&regionSpineIdentity(source.index)!==source.spineItem)throw Error(strings.navigationInterrupted)
+            await gotoEpub(visual&&source.format==='fb2'?{...source,kind:'fb2'}:source)
+            if(visual){
+                const target=regionTarget(source,visualRegionTargets())
+                if(!target){
+                    const part=getContents(view).find(part=>part.index===source.index)
+                    if(part&&source.kind==='illustration-region'&&
+                        structuralElement(part.doc.body,source.elementPath)?.localName!==source.elementKind){
+                        throw Error(strings.navigationInterrupted)
+                    }
+                    if(part&&source.kind==='fixed-region'&&!intrinsicSize(part.doc,part.doc.defaultView.frameElement)
+                        .every((value,index)=>Math.abs(value-source.intrinsicSize[index])<1e-6)){
+                        throw Error(strings.navigationInterrupted)
+                    }
+                    if(!c.forAnnotation)throw Error(strings.navigationInterrupted)
+                }
+                scheduleVisualRegions()
+            }
+            if(fixedLayout)remember()
+        }else{
+            let target=source
+            if(source.kind==='pdf-region'){
+                const page=await pdf.getPage(source.page+1)
+                if(!page.view.every((n,i)=>Math.abs(n-source.pageBox[i])<1e-6))throw Error(strings.navigationInterrupted)
+                const [x,y,w,h]=source.region
+                target={page:source.page,point:[x+w/2,y+h/2]}
+            }
+            const usable=await gotoPdf(target)
+            if(usable===false)throw Error(strings.navigationInterrupted)
+            remember()
+        }
+        if(c.request!=null&&owner===session)emit('navigationResult',{request:c.request})
+        return true
+    }
     case 'back':if(fixedLayout){if(historyIndex>0){const target=historyIndex-1;await gotoEpub(history[target]);historyIndex=target;reportNavigation()}}else if(view)view.history.back();else if(historyIndex>0){historyIndex--;await gotoPdf(history[historyIndex])}break
     case 'forward':if(fixedLayout){if(historyIndex<history.length-1){const target=historyIndex+1;await gotoEpub(history[target]);historyIndex=target;reportNavigation()}}else if(view)view.history.forward();else if(historyIndex<history.length-1){historyIndex++;await gotoPdf(history[historyIndex])}break
     case 'search':await requestSearch(c.query,c.queryId,c.offset,c.limit);break
@@ -1441,7 +1998,7 @@ async function dispatchCommand(c){
     case 'thumbnailWindow':setThumbnailWindow(c.pages,c.request);break
     case 'thumbnail':if((pdf||isComic())&&validPage(c.page,pdf?.numPages??view.book.sections.length))queueThumbnail(c.page,c.request);break
     case 'flush':await appearanceOperation;await annotationOperation;if(isComic())captureComicLocation();else if(pdf)capturePdfLocation();emit('location',location);emit('flushed',{request:c.request});break
-    }}catch(e){if(isComic()&&view?.book?.releaseExcept)view.book.releaseExcept(new Set(getContents(view).map(x=>x.index)));if(c.action==='appearance'){if(c.request!=null)emit('appearanceResult',{request:c.request,message:String(e)});else emit('navigationError',{message:String(e)});return}if(c.action==='goto'&&c.request!=null)emit('navigationResult',{request:c.request,message:String(e)});if(e.cacheFailureReported||c.action==='open'&&cacheFailureReported)return;emit(['goto','back','forward','next','previous','advanceSpeech'].includes(c.action)?'navigationError':'error',{message:String(e),cacheFailure:c.action==='open'&&c.format!=='pdf'})}
+    }}catch(e){if(c.forAnnotation)return false;if(isComic()&&view?.book?.releaseExcept)view.book.releaseExcept(new Set(getContents(view).map(x=>x.index)));if(c.action==='appearance'){if(c.request!=null)emit('appearanceResult',{request:c.request,message:String(e)});else emit('navigationError',{message:String(e)});return}if(c.action==='goto'&&c.request!=null)emit('navigationResult',{request:c.request,message:String(e)});if(e.cacheFailureReported||c.action==='open'&&cacheFailureReported)return;emit(['goto','back','forward','next','previous','advanceSpeech'].includes(c.action)?'navigationError':'error',{message:String(e),cacheFailure:c.action==='open'&&c.format!=='pdf'})}
 }
 const thumbnails=[],thumbnailPending=new Map(),thumbnailTasks=new Map();let thumbnailRunning=0,thumbnailEpoch=0,thumbnailRequest=0
 function setThumbnailWindow(indices,request){

@@ -1,5 +1,7 @@
 import 'dart:typed_data';
+
 import 'package:image/image.dart' as image;
+
 import 'jpeg_markers.dart';
 
 // JPEG startDecode allocates coefficient planes. Inspect its frame header

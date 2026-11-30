@@ -16,6 +16,7 @@ class AppSettings {
     : data = normalizeAppPreferences(value ?? {});
   final Map<String, dynamic> data;
   static const defaults = busyBooksSettingsDefaults;
+  bool get workspaceSidebarOpen => data['sidebar'] == true;
   ThemeMode get themeMode => switch (data['theme']) {
     'light' => ThemeMode.light,
     'dark' => ThemeMode.dark,
@@ -64,9 +65,8 @@ class JsonFileLocalSettingsStore implements LocalSettingsStore {
   Future<void> save(Map<String, dynamic> json) async {
     await File(path).parent.create(recursive: true);
     if (_damaged && await File(path).exists()) {
-      await File(
-        path,
-      ).copy('$path.damaged-${DateTime.now().microsecondsSinceEpoch}');
+      await File(path)
+          .copy('$path.damaged-${DateTime.now().microsecondsSinceEpoch}');
       _damaged = false;
     }
     await const AtomicFileWriter().writeBytes(

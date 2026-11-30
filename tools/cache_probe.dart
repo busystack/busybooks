@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+
 import 'package:archive/archive_io.dart';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
@@ -112,9 +113,8 @@ Future<Map<String, Object>> runCacheProbe() async {
         'Distinct logical paths must have safe distinct physical names',
       );
       check(
-        await File(
-              p.join(root.path, 'cache', 'epub', id, filename),
-            ).readAsString() ==
+        await File(p.join(root.path, 'cache', 'epub', id, filename))
+                .readAsString() ==
             contents[name],
         'Resource changed',
       );
@@ -171,17 +171,15 @@ Future<Map<String, Object>> runCacheProbe() async {
       'Plain text was accepted as XHTML',
     );
     check(
-      !await File(
-        p.join(root.path, 'cache', 'epub', '$invalidId.json'),
-      ).exists(),
+      !await File(p.join(root.path, 'cache', 'epub', '$invalidId.json'))
+          .exists(),
       'Invalid XHTML cache was published',
     );
     return {
       'status': 'passed',
       'resources': names.length,
       'checks': checks,
-      'scope':
-          'Valid XHTML and OPF, case-sensitive names, encoded paths, warm reuse, corrupt/missing cache regeneration, cancellation and changed-source/invalid-XML rejection',
+      'scope': 'Valid XHTML and OPF, case-sensitive names, encoded paths, warm reuse, corrupt/missing cache regeneration, cancellation and changed-source/invalid-XML rejection',
     };
   } finally {
     await root.delete(recursive: true);

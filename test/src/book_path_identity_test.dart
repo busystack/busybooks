@@ -1,5 +1,6 @@
 import 'dart:ffi';
 import 'dart:io';
+
 import 'package:busybooks/src/core/atomic_file_writer.dart';
 import 'package:busybooks/src/library/data/book_move.dart';
 import 'package:busybooks/src/library/data/book_paths.dart';
@@ -50,9 +51,8 @@ String windowsPath(String path, String function) {
 
 Future<void> exerciseAliases(String real, String alias, String profile) async {
   ReadingDataStore? store;
-  final original = await File(
-    'test/fixtures/reflowable.epub',
-  ).copy(p.join(real, 'Original Book.epub'));
+  final original = await File('test/fixtures/reflowable.epub')
+      .copy(p.join(real, 'Original Book.epub'));
   final selectedName = Platform.isWindows
       ? 'ORIGINAL BOOK.EPUB'
       : 'Original Book.epub';
@@ -191,20 +191,17 @@ Future<void> exerciseAliases(String real, String alias, String profile) async {
       );
     }
     final target = p.join(alias, 'Moved.epub');
-    final moved =
-        await store.call('moveBook', {
-              'id': id,
-              'source': p.join(alias, 'Relocated.epub'),
-              'destination': target,
-            })
-            as Map;
+    final moved = await store.call('moveBook', {
+      'id': id,
+      'source': p.join(alias, 'Relocated.epub'),
+      'destination': target,
+    }) as Map;
     expect(moved['status'], 'moved');
     expect(await relocated.exists(), isFalse);
     expect(await contentHash(target), id);
     // A distinct physical copy with the same contents is not a selected location.
-    final unrelated = await File(
-      target,
-    ).copy(p.join(real, 'Unregistered.epub'));
+    final unrelated = await File(target)
+        .copy(p.join(real, 'Unregistered.epub'));
     await expectLater(
       store.call('moveBook', {
         'id': id,
@@ -251,43 +248,34 @@ Future<void> exerciseAliases(String real, String alias, String profile) async {
 }
 
 void main() {
-  test(
-    'directory aliases preserve original identity, state, move selection and publication protection',
-    () async {
-      final root = await Directory.systemTemp.createTemp(
-        'busybooks-path-alias-',
-      );
-      final real = await Directory(
-        p.join(root.path, 'Original Directory'),
-      ).create();
-      final alias = p.join(root.path, 'Directory Alias');
-      try {
-        await directoryAlias(alias, real.path);
-        await exerciseAliases(real.path, alias, p.join(root.path, 'profile'));
-      } finally {
-        if (await FileSystemEntity.type(alias, followLinks: false) !=
-            FileSystemEntityType.notFound) {
-          await Link(alias).delete();
-        }
-        await root.delete(recursive: true);
+  test('directory aliases preserve original identity, state, move selection and publication protection', () async {
+    final root = await Directory.systemTemp.createTemp('busybooks-path-alias-');
+    final real = await Directory(p.join(root.path, 'Original Directory'))
+        .create();
+    final alias = p.join(root.path, 'Directory Alias');
+    try {
+      await directoryAlias(alias, real.path);
+      await exerciseAliases(real.path, alias, p.join(root.path, 'profile'));
+    } finally {
+      if (await FileSystemEntity.type(alias, followLinks: false) !=
+          FileSystemEntityType.notFound) {
+        await Link(alias).delete();
       }
-    },
-  );
+      await root.delete(recursive: true);
+    }
+  });
   test('Linux resolves a symbolic link before parent traversal', () async {
     final root = await Directory.systemTemp.createTemp(
       'busybooks-parent-traversal-',
     );
     ReadingDataStore? store;
     try {
-      final nested = await Directory(
-        p.join(root.path, 'Target', 'Nested'),
-      ).create(recursive: true);
-      final original = await File(
-        'test/fixtures/reflowable.epub',
-      ).copy(p.join(nested.parent.path, 'Book.epub'));
-      await File(
-        p.join(root.path, 'Book.epub'),
-      ).writeAsString('Different physical object');
+      final nested = await Directory(p.join(root.path, 'Target', 'Nested'))
+          .create(recursive: true);
+      final original = await File('test/fixtures/reflowable.epub')
+          .copy(p.join(nested.parent.path, 'Book.epub'));
+      await File(p.join(root.path, 'Book.epub'))
+          .writeAsString('Different physical object');
       final link = p.join(root.path, 'Link');
       await Link(link).create(nested.path);
       store = await ReadingDataStore.open(p.join(root.path, 'profile'));
@@ -310,95 +298,64 @@ void main() {
       await root.delete(recursive: true);
     }
   }, skip: !Platform.isLinux);
-  test(
-    'Windows short and long paths share saved locations without string equality',
-    () async {
-      final root = await Directory.systemTemp.createTemp(
-        'busybooks-windows-path-',
+  test('Windows short and long paths share saved locations without string equality', () async {
+    final root = await Directory.systemTemp.createTemp(
+      'busybooks-windows-path-',
+    );
+    try {
+      final short = windowsPath(root.path, 'GetShortPathNameW');
+      final long = windowsPath(root.path, 'GetLongPathNameW');
+      expect(
+        short,
+        isNot(long),
+        reason:
+            'The Windows CI temp volume must provide the reported 8.3 alias',
       );
-      try {
-        final short = windowsPath(root.path, 'GetShortPathNameW');
-        final long = windowsPath(root.path, 'GetLongPathNameW');
-        expect(
-          short,
-          isNot(long),
-          reason:
-              'The Windows CI temp volume must provide the reported 8.3 alias',
-        );
-        await exerciseAliases(long, short, p.join(long, 'profile'));
-      } finally {
-        await root.delete(recursive: true);
-      }
-    },
-    skip: !Platform.isWindows,
-  );
-  test(
-    'missing ancestors and pending move paths remain protected through aliases',
-    () async {
-      final root = await Directory.systemTemp.createTemp(
-        'busybooks-missing-alias-',
+      await exerciseAliases(long, short, p.join(long, 'profile'));
+    } finally {
+      await root.delete(recursive: true);
+    }
+  }, skip: !Platform.isWindows);
+  test('missing ancestors and pending move paths remain protected through aliases', () async {
+    final root = await Directory.systemTemp.createTemp(
+      'busybooks-missing-alias-',
+    );
+    final real = await Directory(p.join(root.path, 'Originals')).create();
+    final alias = p.join(root.path, 'Alias');
+    ReadingDataStore? store;
+    try {
+      await directoryAlias(alias, real.path);
+      final source = await File('test/fixtures/text.pdf')
+          .copy(p.join(real.path, 'Book.pdf'));
+      store = await ReadingDataStore.open(p.join(root.path, 'profile'));
+      final id =
+          (await store.call('openPath', {'path': source.path}) as Map)['id'];
+      final missing = p.join(
+        real.path,
+        'Missing Parent',
+        'Subdirectory',
+        'Moved.pdf',
       );
-      final real = await Directory(p.join(root.path, 'Originals')).create();
-      final alias = p.join(root.path, 'Alias');
-      ReadingDataStore? store;
-      try {
-        await directoryAlias(alias, real.path);
-        final source = await File(
-          'test/fixtures/text.pdf',
-        ).copy(p.join(real.path, 'Book.pdf'));
-        store = await ReadingDataStore.open(p.join(root.path, 'profile'));
-        final id =
-            (await store.call('openPath', {'path': source.path}) as Map)['id'];
-        final missing = p.join(
-          real.path,
-          'Missing Parent',
-          'Subdirectory',
-          'Moved.pdf',
-        );
-        await expectLater(
-          store.call('moveBook', {
-            'id': id,
-            'source': source.path,
-            'destination': missing,
-          }),
-          throwsA(isA<StateError>()),
-        );
-        final journal =
-            ((await store.call('snapshot') as Map)['moves'] as List).single
-                as Map;
-        await Directory(p.dirname(missing)).create(recursive: true);
-        for (final name in [
-          p.basename(missing),
-          p.basename(journal['stagePath'] as String),
-        ]) {
-          final target = p.join(alias, 'Missing Parent', 'Subdirectory', name);
-          await expectLater(
-            store.call('backup', {
-              'path': target,
-              'preferences': {},
-              'overwrite': true,
-            }),
-            throwsA(
-              isA<StateError>().having(
-                (e) => e.toString(),
-                'reason',
-                contains('pending Move Book location'),
-              ),
-            ),
-          );
-          expect(await File(target).exists(), isFalse);
-        }
-        final historical = Directory(p.join(real.path, 'Historical', 'Nested'));
-        await historical.create(recursive: true);
-        final saved = await source.copy(p.join(historical.path, 'Known.pdf'));
-        await store.call('openPath', {'path': saved.path});
-        await Directory(
-          p.join(real.path, 'Historical'),
-        ).delete(recursive: true);
-        final missingSaved = p.join(alias, 'Historical', 'Nested', 'Known.pdf');
+      await expectLater(
+        store.call('moveBook', {
+          'id': id,
+          'source': source.path,
+          'destination': missing,
+        }),
+        throwsA(isA<StateError>()),
+      );
+      final journal =
+          ((await store.call('snapshot') as Map)['moves'] as List).single
+              as Map;
+      await Directory(p.dirname(missing)).create(recursive: true);
+      for (final name in [
+        p.basename(missing),
+        p.basename(journal['stagePath'] as String),
+      ]) {
+        final target = p.join(alias, 'Missing Parent', 'Subdirectory', name);
         await expectLater(
           store.call('backup', {
-            'path': missingSaved,
+            'path': target,
             'preferences': {},
             'overwrite': true,
           }),
@@ -406,32 +363,53 @@ void main() {
             isA<StateError>().having(
               (e) => e.toString(),
               'reason',
-              contains('saved original book location'),
+              contains('pending Move Book location'),
             ),
           ),
         );
-        expect(await historical.exists(), isFalse);
-        await source.delete();
-        await real.delete(recursive: true);
-        // The symlink is deliberately dangling: fail closed rather than writing.
-        await expectLater(
-          store.call('backup', {
-            'path': p.join(alias, 'Book.pdf'),
-            'preferences': {},
-            'overwrite': true,
-          }),
-          throwsA(isA<StateError>()),
-        );
-      } finally {
-        await store?.close();
-        if (await FileSystemEntity.type(alias, followLinks: false) !=
-            FileSystemEntityType.notFound) {
-          await Link(alias).delete();
-        }
-        await root.delete(recursive: true);
+        expect(await File(target).exists(), isFalse);
       }
-    },
-  );
+      final historical = Directory(p.join(real.path, 'Historical', 'Nested'));
+      await historical.create(recursive: true);
+      final saved = await source.copy(p.join(historical.path, 'Known.pdf'));
+      await store.call('openPath', {'path': saved.path});
+      await Directory(p.join(real.path, 'Historical')).delete(recursive: true);
+      final missingSaved = p.join(alias, 'Historical', 'Nested', 'Known.pdf');
+      await expectLater(
+        store.call('backup', {
+          'path': missingSaved,
+          'preferences': {},
+          'overwrite': true,
+        }),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.toString(),
+            'reason',
+            contains('saved original book location'),
+          ),
+        ),
+      );
+      expect(await historical.exists(), isFalse);
+      await source.delete();
+      await real.delete(recursive: true);
+      // The symlink is deliberately dangling: fail closed rather than writing.
+      await expectLater(
+        store.call('backup', {
+          'path': p.join(alias, 'Book.pdf'),
+          'preferences': {},
+          'overwrite': true,
+        }),
+        throwsA(isA<StateError>()),
+      );
+    } finally {
+      await store?.close();
+      if (await FileSystemEntity.type(alias, followLinks: false) !=
+          FileSystemEntityType.notFound) {
+        await Link(alias).delete();
+      }
+      await root.delete(recursive: true);
+    }
+  });
   for (final overwrite in [false, true]) {
     test(
       'publication revalidates a directory alias after staging (overwrite=$overwrite)',

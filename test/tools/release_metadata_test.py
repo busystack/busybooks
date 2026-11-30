@@ -127,7 +127,8 @@ class ReleaseMetadataTest(unittest.TestCase):
 class ToolchainMetadataTest(unittest.TestCase):
     def setUp(self):
         self.version = dict(frameworkVersion=release.FLUTTER, dartSdkVersion=release.DART,
-                            frameworkRevision=release.REVISION)
+                            frameworkRevision=release.REVISION, engineRevision=release.ENGINE_REVISION,
+                            engineContentHash=release.ENGINE_HASH)
 
     def test_cold_start_bootstrap_is_separate_from_machine_json(self):
         ready = False
@@ -139,12 +140,17 @@ class ToolchainMetadataTest(unittest.TestCase):
         def output(command, **kwargs):
             if command[0] == 'git':
                 return ''
+            if Path(command[0]).stem == 'dart':
+                self.assertEqual(Path(command[0]).parent, Path('/owned-sdk/bin/cache/dart-sdk/bin').resolve())
+                return f'Dart SDK version: {release.DART} (stable)'
             return json.dumps(self.version) if ready else 'Building flutter tool...\n'
 
         with mock.patch.object(release.shutil, 'which', return_value='/owned-sdk/bin/flutter'), \
              mock.patch.object(release.subprocess, 'run', side_effect=bootstrap), \
              mock.patch.object(release.subprocess, 'check_output', side_effect=output):
-            self.assertEqual(release.toolchain(), self.version)
+            result = release.toolchain()
+            self.assertEqual(Path(result['flutterExecutable']), Path('/owned-sdk/bin/flutter').resolve())
+            self.assertEqual(release.validate_toolchain(result), result)
 
     def test_invalid_machine_output_fails_with_diagnostics(self):
         with mock.patch.object(release.shutil, 'which', return_value='/owned-sdk/bin/flutter'), \
@@ -152,6 +158,15 @@ class ToolchainMetadataTest(unittest.TestCase):
              mock.patch.object(release.subprocess, 'check_output', return_value='unexpected bootstrap text'):
             with self.assertRaisesRegex(ValueError, 'unexpected bootstrap text'):
                 release.toolchain()
+
+    def test_receipt_requires_exact_framework_dart_and_engine(self):
+        self.assertEqual(release.validate_toolchain(self.version), self.version)
+        for key in self.version:
+            with self.subTest(key=key):
+                with self.assertRaisesRegex(ValueError, 'Expected official Flutter'):
+                    release.validate_toolchain(dict(self.version, **{key: 'wrong'}))
+                with self.assertRaisesRegex(ValueError, 'Expected official Flutter'):
+                    release.validate_toolchain({k: v for k, v in self.version.items() if k != key})
 
 
 if __name__ == '__main__':

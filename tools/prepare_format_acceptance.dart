@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+
 import 'package:path/path.dart' as p;
 import 'package:busybooks/src/library/data/library_store.dart';
 
@@ -76,13 +77,11 @@ Future<void> main(List<String> args) async {
       }
       await File(args[2]).writeAsString(jsonEncode(saved));
     }
-    final descriptor =
-        await store.call('prepare', {
-              'id': book['id'],
-              'path': book['path'],
-              'validationToken': book['validationToken'],
-            })
-            as Map;
+    final descriptor = await store.call('prepare', {
+      'id': book['id'],
+      'path': book['path'],
+      'validationToken': book['validationToken'],
+    }) as Map;
     stdout.writeln(
       jsonEncode({
         ...descriptor.cast<String, dynamic>(),

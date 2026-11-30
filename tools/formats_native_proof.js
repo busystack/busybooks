@@ -43,14 +43,23 @@ function postFormatProof(data){
             const mark=doc(target).querySelector('[data-region-id]'),image=doc(target).querySelector('img'),bounds=image.getBoundingClientRect(),paint=mark.getBoundingClientRect(),region=selected.anchor.region
             assert(Math.abs((paint.left-bounds.left)/bounds.width-region[0])<.002&&Math.abs(paint.width/bounds.width-region[2])<.002,'Region aligns with oriented image')
             if(zoom==='3'){
-                const frame=doc(target).defaultView.frameElement,before=frame.getBoundingClientRect().top,count=events.filter(e=>e.type==='annotation').length
-                for(const [type,x,y] of [['pointerdown',200,200],['pointermove',140,80],['pointerup',140,80]])mark.dispatchEvent(new (doc(target).defaultView.PointerEvent)(type,{bubbles:true,cancelable:true,pointerId:321,button:0,screenX:x,screenY:y}))
-                mark.dispatchEvent(new (doc(target).defaultView.MouseEvent)('click',{bubbles:true,cancelable:true,detail:1}))
-                await wait(80)
-                assert(frame.getBoundingClientRect().top<before-1,'Dragging a region pans the zoomed page')
+                const frame=doc(target).defaultView.frameElement,outer=frame.getBoundingClientRect()
+                const sx=outer.width/frame.clientWidth,sy=outer.height/frame.clientHeight
+                const x=Math.round((Math.max(0,outer.left+paint.left*sx)+Math.min(innerWidth,outer.left+paint.right*sx))/2)
+                const y=Math.round((Math.max(0,outer.top+paint.top*sy)+Math.min(innerHeight,outer.top+paint.bottom*sy))/2)
+                assert(doc(target).elementFromPoint((x-outer.left)/sx,(y-outer.top)/sy)===image,
+                    'The comic image remains the pointer target under a region')
+                const count=events.filter(e=>e.type==='annotation').length
+                post({type:'formatAnnotationInput',x,y,endX:x,endY:Math.max(3,y-80)})
+                await until(()=>frame.getBoundingClientRect().top<outer.top-1,'Native drag over a region pans the zoomed page')
                 assert(events.filter(e=>e.type==='annotation').length===count,'Panning does not open the region editor')
             }
-            mark.click();assert(events.some(e=>e.type==='annotation'&&e.id===annotation.id),'Saved region hit testing')
+            await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))
+            const indicator=await until(()=>document.querySelector(`.annotation-indicator[data-annotation-id="${annotation.id}"]:not(:disabled)`),
+                'Saved region has a separate activation indicator')
+            const hit=indicator.getBoundingClientRect(), offset=events.length
+            post({type:'formatAnnotationInput',x:Math.round(hit.left+hit.width/2),y:Math.round(hit.top+hit.height/2)})
+            await until(()=>events.slice(offset).some(e=>e.type==='annotation'&&e.id===annotation.id),'Native saved region activation')
             await dispatch({action:'beginRegion'});doc(target).dispatchEvent(new (doc(target).defaultView.KeyboardEvent)('keydown',{key:'Escape',bubbles:true,cancelable:true}));assert(!document.querySelector('#region-hint'),'Escape cancels selection')
         }
         checks.push('rtl-ltr-spreads-zoom','region-keyboard-create-restore-hit-test-cancel','pan-through-regions')

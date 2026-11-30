@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../app/app_router.dart';
@@ -10,7 +10,7 @@ import '../book_workspace/application/book_sidebar_controller.dart';
 import '../book_workspace/application/book_presentation.dart';
 import '../library/domain/book.dart';
 import '../library/data/library_store.dart';
-import '../notebook/application/notebook_controller.dart';
+import '../annotations/application/annotation_drafts.dart';
 import '../reading/application/reader_controller.dart';
 import '../reading/domain/publication_outline.dart';
 import '../workspace/workspace_controller.dart';
@@ -18,7 +18,7 @@ import '../workspace/workspace_model.dart';
 
 enum BookSearchCategory {
   bookText,
-  notebook,
+  annotations,
   bookmarks,
   chapters,
   books,
@@ -103,8 +103,9 @@ final class BookMetadataSearchResult extends BookSearchResult {
 }
 
 final class RecentBookSearchResult extends BookSearchResult {
-  const RecentBookSearchResult(this.resource);
+  const RecentBookSearchResult(this.resource, {required this.title});
   final RecentResource resource;
+  final String title;
   @override
   String get identity => '${resource.kind}:${resource.resourceId}';
 }
@@ -417,26 +418,31 @@ class BookSearchController extends Notifier<BookSearchState> {
         return;
       }
       if (state.category == BookSearchCategory.recent &&
-              previous?.recent != next.recent ||
-          state.category == BookSearchCategory.notebook ||
-          state.category == BookSearchCategory.bookmarks) {
-        if (previous?.annotations != next.annotations ||
-            state.category == BookSearchCategory.recent &&
-                previous?.recent != next.recent) {
-          _sourceChanged();
-        }
+          (previous?.recent != next.recent ||
+              previous?.readingData != next.readingData &&
+                  next.recent.any(
+                    (resource) =>
+                        previous?.recentTitle(resource) !=
+                        next.recentTitle(resource),
+                  ))) {
+        _sourceChanged();
+      }
+      if ((state.category == BookSearchCategory.annotations ||
+              state.category == BookSearchCategory.bookmarks) &&
+          previous?.annotations != next.annotations) {
+        _sourceChanged();
       }
     });
-    ref.listen(
-      notebookControllerProvider.select((s) => (s.drafts, s.sources)),
-      (_, _) {
-        if (state.active &&
-            (state.category == BookSearchCategory.notebook ||
-                state.category == BookSearchCategory.bookmarks)) {
-          _sourceChanged();
-        }
-      },
-    );
+    ref.listen(annotationDraftsProvider.select((s) => (s.drafts, s.sources)), (
+      _,
+      _,
+    ) {
+      if (state.active &&
+          (state.category == BookSearchCategory.annotations ||
+              state.category == BookSearchCategory.bookmarks)) {
+        _sourceChanged();
+      }
+    });
     final routeSource = ref.read(appRouterProvider).routeInformationProvider;
     void routeChanged() {
       final route = routeSource.value.uri.path;
@@ -467,7 +473,7 @@ class BookSearchController extends Notifier<BookSearchState> {
       if (_visibleBookId != null &&
           _visibleBookId == state.bookId &&
           state.originRoute != '/settings' &&
-          bookViewForRoute(route) != null) {
+          bookIdForRoute(route) != null) {
         final previousRoute = state.originRoute;
         state = state.copy(originRoute: route);
         if (state.category == BookSearchCategory.bookText &&
@@ -499,7 +505,7 @@ class BookSearchController extends Notifier<BookSearchState> {
     return [
       if (id != null && book?.textInteraction == true)
         BookSearchCategory.bookText,
-      BookSearchCategory.notebook,
+      BookSearchCategory.annotations,
       BookSearchCategory.bookmarks,
       if (id != null &&
           ref.read(bookSidebarProvider(id)).outline.ordered.isNotEmpty)
@@ -626,19 +632,10 @@ class BookSearchController extends Notifier<BookSearchState> {
     if (actions != null) setActions(actions);
     if (!state.active) _returnFocus = FocusManager.instance.primaryFocus;
     _remember();
-    final presentation = ref.read(bookPresentationProvider);
-    final view = bookViewForRoute(_route);
-    final notebook =
-        view == BookView.notebook ||
-        view == BookView.split &&
-            presentation.bookId == _visibleBookId &&
-            presentation.lastPane == BookPane.notebook;
-    final initial = notebook
-        ? BookSearchCategory.notebook
-        : view?.hasReader == true
+    final initial = bookIdForRoute(_route) != null
         ? (categories.contains(BookSearchCategory.bookText)
               ? BookSearchCategory.bookText
-              : BookSearchCategory.notebook)
+              : BookSearchCategory.annotations)
         : _route == '/settings'
         ? BookSearchCategory.actions
         : BookSearchCategory.books;
@@ -1055,7 +1052,7 @@ class BookSearchController extends Notifier<BookSearchState> {
   }
 
   Map<String, dynamic> _repositoryArguments() {
-    final notes = ref.read(notebookControllerProvider);
+    final notes = ref.read(annotationDraftsProvider);
     return {
       'category': state.category.name,
       'query': state.query,
@@ -1085,19 +1082,20 @@ class BookSearchController extends Notifier<BookSearchState> {
     if (!accepts(result, generation)) return false;
     if (result is AnnotationSearchResult ||
         result is BookMetadataSearchResult) {
-      final row = await ref
-          .read(readingDataStoreProvider)
-          .call('validateSearchResult', {
-            ..._repositoryArguments(),
-            'targetBookId': result is AnnotationSearchResult
-                ? result.annotation.bookId
-                : (result as BookMetadataSearchResult).book.id,
-            if (result is AnnotationSearchResult)
-              'annotationId': result.annotation.id,
-            'sourceDigest': result is AnnotationSearchResult
-                ? result.sourceDigest
-                : (result as BookMetadataSearchResult).sourceDigest,
-          });
+      final row = await ref.read(readingDataStoreProvider).call(
+        'validateSearchResult',
+        {
+          ..._repositoryArguments(),
+          'targetBookId': result is AnnotationSearchResult
+              ? result.annotation.bookId
+              : (result as BookMetadataSearchResult).book.id,
+          if (result is AnnotationSearchResult)
+            'annotationId': result.annotation.id,
+          'sourceDigest': result is AnnotationSearchResult
+              ? result.sourceDigest
+              : (result as BookMetadataSearchResult).sourceDigest,
+        },
+      );
       return row != null && accepts(result, generation);
     }
     if (result is RecentBookSearchResult) {
@@ -1143,10 +1141,7 @@ class BookSearchController extends Notifier<BookSearchState> {
     }
     // A renderer recovery is owned by the visible publication, independently
     // of query edits. Its readiness listener always submits the latest query.
-    // A suspended Notebook reader still requires the explicit Reading action.
-    if (bookIdForRoute(route) != id ||
-        bookViewForRoute(route)?.hasReader != true ||
-        reader.suspended) {
+    if (bookIdForRoute(route) != id || reader.suspended) {
       state = state.copy(
         loading: false,
         clearError: true,
@@ -1205,7 +1200,7 @@ class BookSearchController extends Notifier<BookSearchState> {
 
   bool _repositoryCategory(BookSearchCategory c) =>
       c == BookSearchCategory.books ||
-      c == BookSearchCategory.notebook ||
+      c == BookSearchCategory.annotations ||
       c == BookSearchCategory.bookmarks;
   void _sourceChanged() {
     if (_activation != null) {
@@ -1327,14 +1322,12 @@ class BookSearchController extends Notifier<BookSearchState> {
         final results = <BookSearchResult>[if (append) ...state.results];
         var added = 0, hasMore = true;
         do {
-          final page =
-              await store.call('searchRecords', {
-                    ..._repositoryArguments(),
-                    'requestToken': token,
-                    'limit': 100 - added,
-                    if (_cursor != null) 'cursor': _cursor,
-                  })
-                  as Map;
+          final page = await store.call('searchRecords', {
+            ..._repositoryArguments(),
+            'requestToken': token,
+            'limit': 100 - added,
+            if (_cursor != null) 'cursor': _cursor,
+          }) as Map;
           if (!_current(generation) || _requestToken != token) return;
           final pageResults = page['results'] as List;
           for (final value in pageResults) {
@@ -1402,9 +1395,11 @@ class BookSearchController extends Notifier<BookSearchState> {
       final results = <BookSearchResult>[if (append) ...state.results];
       var hasMore = false, added = 0;
       if (state.category == BookSearchCategory.recent) {
-        for (final resource in ref.read(workspaceControllerProvider).recent) {
-          if (expression.hasMatch('${resource.title}\n${resource.path}')) {
-            results.add(RecentBookSearchResult(resource));
+        final workspace = ref.read(workspaceControllerProvider);
+        for (final resource in workspace.recent) {
+          final title = workspace.recentTitle(resource);
+          if (expression.hasMatch('$title\n${resource.path}')) {
+            results.add(RecentBookSearchResult(resource, title: title));
           }
         }
       } else if (state.category == BookSearchCategory.chapters &&

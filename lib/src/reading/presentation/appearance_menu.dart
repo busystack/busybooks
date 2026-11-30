@@ -180,7 +180,7 @@ Future<void> showReadingAppearanceMenu(
         preferences: reader.appearance,
         capabilities: reader.typographyCapabilities,
         pdf: reader.book?.format == 'pdf',
-        comic: reader.regionNotes,
+        comic: reader.capabilities.comicPresentation,
         noText: reader.currentPageHasNoText,
       ),
       focusFirst: true,

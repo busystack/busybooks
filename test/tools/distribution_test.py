@@ -1,12 +1,14 @@
 """Validate native formats without depending on a host-specific compilation."""
 import io
 from pathlib import Path
+import shutil
 import struct
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools'))
-from verify_distribution import verify_native
+from verify_distribution import APP_ID, PORTABLE_DESKTOP, ROOT, verify_linux_launcher, verify_native
 
 
 def elf(machine=62, bits=2):
@@ -54,6 +56,44 @@ class DistributionNativeTest(unittest.TestCase):
                 for invalid in [pe(), elf(machine=183), elf(bits=1)]:
                     with self.assertRaises(ValueError):
                         verify_native(io.BytesIO(invalid), Path(name), 'linux')
+
+
+@unittest.skipUnless(sys.platform == 'linux', 'Desktop launcher checks use GdkPixbuf')
+class LinuxLauncherTest(unittest.TestCase):
+    def test_portable_launcher_resolves_packaged_svg(self):
+        with tempfile.TemporaryDirectory(prefix='busybooks-portable-launcher-') as directory:
+            root = Path(directory)
+            desktop = root / PORTABLE_DESKTOP
+            desktop.parent.mkdir(parents=True)
+            shutil.copyfile(ROOT / 'linux' / PORTABLE_DESKTOP.name, desktop)
+            icon = root / f'share/icons/hicolor/scalable/apps/{APP_ID}.svg'
+            icon.parent.mkdir(parents=True)
+            shutil.copyfile(ROOT / 'assets/branding/busybooks_logo.svg', icon)
+            self.assertEqual(verify_linux_launcher(root, desktop)['iconFile'], str(icon))
+
+    def test_generated_launcher_resolves_its_own_icon(self):
+        with tempfile.TemporaryDirectory(prefix='busybooks-snap-launcher-') as directory:
+            root = Path(directory)
+            desktop = root / 'meta/gui/busybooks.desktop'
+            desktop.parent.mkdir(parents=True)
+            icon = desktop.with_name('icon.png')
+            icon.write_bytes((ROOT / 'assets/branding/busybooks_logo.png').read_bytes())
+
+            def write(icon_key):
+                desktop.write_text('[Desktop Entry]\nName=BusyBooks\n'
+                                   f'StartupWMClass={APP_ID}\nExec=busybooks %F\n'
+                                   f'Icon={icon_key}\n')
+
+            write('${SNAP}/meta/gui/icon.png')
+            self.assertEqual(verify_linux_launcher(root, desktop, snap=True)['iconFile'],
+                             str(icon))
+            write('${SNAP}/meta/gui/missing.png')
+            with self.assertRaises(FileNotFoundError):
+                verify_linux_launcher(root, desktop, snap=True)
+            write('${SNAP}/meta/gui/icon.png')
+            icon.write_bytes(b'not the approved icon')
+            with self.assertRaisesRegex(ValueError, 'approved artwork'):
+                verify_linux_launcher(root, desktop, snap=True)
 
 
 if __name__ == '__main__':

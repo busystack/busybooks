@@ -4,26 +4,26 @@ import 'dart:io';
 
 import 'package:ffi/ffi.dart';
 
-typedef _RenameAt2Native =
-    Int32 Function(
-      Int32 oldDirectory,
-      Pointer<Utf8> oldPath,
-      Int32 newDirectory,
-      Pointer<Utf8> newPath,
-      Uint32 flags,
-    );
-typedef _RenameAt2Dart =
-    int Function(
-      int oldDirectory,
-      Pointer<Utf8> oldPath,
-      int newDirectory,
-      Pointer<Utf8> newPath,
-      int flags,
-    );
+typedef _RenameAt2Native = Int32 Function(
+  Int32 oldDirectory,
+  Pointer<Utf8> oldPath,
+  Int32 newDirectory,
+  Pointer<Utf8> newPath,
+  Uint32 flags,
+);
+typedef _RenameAt2Dart = int Function(
+  int oldDirectory,
+  Pointer<Utf8> oldPath,
+  int newDirectory,
+  Pointer<Utf8> newPath,
+  int flags,
+);
 typedef _ErrnoLocationNative = Pointer<Int32> Function();
 typedef _ErrnoLocationDart = Pointer<Int32> Function();
-typedef _LinkNative =
-    Int32 Function(Pointer<Utf8> oldPath, Pointer<Utf8> newPath);
+typedef _LinkNative = Int32 Function(
+  Pointer<Utf8> oldPath,
+  Pointer<Utf8> newPath,
+);
 typedef _LinkDart = int Function(Pointer<Utf8> oldPath, Pointer<Utf8> newPath);
 
 /// Small Linux-only wrapper around atomic `renameat2` file exchanges.

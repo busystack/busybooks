@@ -1,28 +1,28 @@
 import 'dart:ffi';
 import 'dart:io';
+
 import 'package:ffi/ffi.dart';
+
 import 'atomic_file_writer.dart';
 
 typedef _MoveNative = Int32 Function(Pointer<Utf16>, Pointer<Utf16>, Uint32);
 typedef _MoveDart = int Function(Pointer<Utf16>, Pointer<Utf16>, int);
-typedef _ReplaceNative =
-    Int32 Function(
-      Pointer<Utf16>,
-      Pointer<Utf16>,
-      Pointer<Utf16>,
-      Uint32,
-      Pointer<Void>,
-      Pointer<Void>,
-    );
-typedef _ReplaceDart =
-    int Function(
-      Pointer<Utf16>,
-      Pointer<Utf16>,
-      Pointer<Utf16>,
-      int,
-      Pointer<Void>,
-      Pointer<Void>,
-    );
+typedef _ReplaceNative = Int32 Function(
+  Pointer<Utf16>,
+  Pointer<Utf16>,
+  Pointer<Utf16>,
+  Uint32,
+  Pointer<Void>,
+  Pointer<Void>,
+);
+typedef _ReplaceDart = int Function(
+  Pointer<Utf16>,
+  Pointer<Utf16>,
+  Pointer<Utf16>,
+  int,
+  Pointer<Void>,
+  Pointer<Void>,
+);
 
 final class WindowsAtomicFileApi {
   WindowsAtomicFileApi._() : _kernel = DynamicLibrary.open('kernel32.dll');

@@ -11,7 +11,6 @@ abstract final class BusyBooksGlyphs {
   static const IconData pause = YaruIcons.media_pause;
   static const IconData stop = YaruIcons.media_stop;
   static const IconData annotations = YaruIcons.rule_and_pen;
-  static const IconData notebookView = YaruIcons.pen;
   static const IconData back = YaruIcons.go_previous;
   static const IconData forward = YaruIcons.go_next;
   static const IconData about = YaruIcons.information;
@@ -67,8 +66,13 @@ abstract final class BusyBooksGlyphs {
   static const IconData link = YaruIcons.insert_link;
   static const IconData markdownFile = YaruIcons.text_editor;
   static const IconData play = YaruIcons.media_play;
+  static const IconData bookActions = YaruIcons.book;
+  static const IconData collectionActions = YaruIcons.folder;
+  static const IconData mainMenu = YaruIcons.menu;
   static const IconData menuHorizontal = YaruIcons.view_more_horizontal;
   static const IconData menuVertical = YaruIcons.view_more;
+  static const IconData listView = YaruIcons.unordered_list;
+  static const IconData gridView = YaruIcons.app_grid;
   static const IconData newDocument = YaruIcons.document_new;
   static const IconData orderedList = YaruIcons.ordered_list;
   static const IconData outdent = YaruIcons.indent_less;
@@ -90,7 +94,6 @@ abstract final class BusyBooksGlyphs {
   static const IconData startTopic = YaruIcons.document;
   static const IconData strikethrough = YaruIcons.strikethrough;
   static const IconData sourceView = YaruIcons.code;
-  static const IconData splitView = YaruIcons.sidebar_right;
   static const IconData symbols = YaruIcons.symbols;
   static const IconData table = YaruIcons.office_spreadsheet;
   static const IconData tag = YaruIcons.tag;
@@ -308,9 +311,6 @@ abstract final class BusyBooksGlyphs {
     }
     if (icon == strikethrough) {
       return 'format-text-strikethrough-symbolic';
-    }
-    if (icon == splitView) {
-      return 'sidebar-show-right-symbolic';
     }
     if (icon == table) {
       return 'x-office-spreadsheet-symbolic';

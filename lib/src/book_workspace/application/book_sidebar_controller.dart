@@ -1,7 +1,9 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../annotations/application/annotation_drafts.dart';
 import '../../annotations/domain/annotation_filter.dart';
+import '../../annotations/domain/annotation_order.dart';
 import '../../app/app_settings.dart';
 import '../../reading/application/reader_controller.dart';
 import '../../reading/domain/publication_outline.dart';
@@ -11,7 +13,7 @@ import 'book_session_lifetime.dart';
 enum BookSidebarPanel {
   outline('outline'),
   thumbnails('thumbnails'),
-  marks('annotations'),
+  annotations('annotations'),
   books('books');
 
   const BookSidebarPanel(this.preference);
@@ -29,7 +31,9 @@ class BookSidebarState {
     this.scroll = const {},
     this.focusedOutline,
     this.selectedAnnotation,
+    this.annotationRecovery,
     this.filter = AnnotationTypeFilter.all,
+    this.sort = AnnotationSort.bookOrder,
     this.withNotes = false,
     this.reveal = 0,
     this.revealed = const {},
@@ -43,7 +47,9 @@ class BookSidebarState {
   final Set<String> expanded, knownBranches;
   final Map<String, double> scroll;
   final String? focusedOutline, selectedAnnotation;
+  final AnnotationOpenRequest? annotationRecovery;
   final AnnotationTypeFilter filter;
+  final AnnotationSort sort;
   final int reveal;
   final Map<String, int> revealed;
   final PublicationOutline outline;
@@ -58,7 +64,11 @@ class BookSidebarState {
     Map<String, double>? scroll,
     String? focusedOutline,
     String? selectedAnnotation,
+    AnnotationOpenRequest? annotationRecovery,
+    bool clearRecovery = false,
     AnnotationTypeFilter? filter,
+    AnnotationSort? sort,
+    bool clearAnnotation = false,
     bool? withNotes,
     int? reveal,
     Map<String, int>? revealed,
@@ -73,8 +83,14 @@ class BookSidebarState {
     knownBranches: knownBranches ?? this.knownBranches,
     scroll: scroll ?? this.scroll,
     focusedOutline: focusedOutline ?? this.focusedOutline,
-    selectedAnnotation: selectedAnnotation ?? this.selectedAnnotation,
+    selectedAnnotation: clearAnnotation
+        ? null
+        : selectedAnnotation ?? this.selectedAnnotation,
+    annotationRecovery: clearRecovery
+        ? null
+        : annotationRecovery ?? this.annotationRecovery,
     filter: filter ?? this.filter,
+    sort: sort ?? this.sort,
     withNotes: withNotes ?? this.withNotes,
     reveal: reveal ?? this.reveal,
     revealed: revealed ?? this.revealed,
@@ -92,9 +108,12 @@ class BookSidebarController extends Notifier<BookSidebarState> {
   BookSidebarState build() {
     retainActiveBookSession(ref, bookId);
     final settings = ref.read(appSettingsControllerProvider).data;
-    final panel = BookSidebarPanel.values
-        .where((p) => p.preference == settings['readerPanel'])
-        .firstOrNull;
+    final prefer = settings['readerPanel'];
+    final panel = prefer == 'marks'
+        ? BookSidebarPanel.annotations
+        : BookSidebarPanel.values
+              .where((p) => p.preference == prefer)
+              .firstOrNull;
     final book = ref.read(workspaceControllerProvider).bookById(bookId);
     final records = (book?.data['outline'] as List?)
         ?.map((r) => (r as Map).cast<String, dynamic>())
@@ -126,6 +145,14 @@ class BookSidebarController extends Notifier<BookSidebarState> {
         );
       }
     });
+    ref.listen(
+      workspaceControllerProvider.select((s) => s.annotations),
+      (_, _) => _reconcileAnnotation(),
+    );
+    ref.listen(
+      annotationDraftsProvider.select((s) => (s.drafts, s.sources)),
+      (_, _) => _reconcileAnnotation(),
+    );
     return BookSidebarState(
       panel: panel ?? BookSidebarPanel.outline,
       open: settings['readerSidebar'] == true,
@@ -148,7 +175,9 @@ class BookSidebarController extends Notifier<BookSidebarState> {
   Future<void> selectPanel(BookSidebarPanel panel) async {
     if (!available(panel)) return;
     final reader = ref.read(readerControllerProvider.notifier);
-    if (reader.stateBookId == bookId && !await reader.prepareChromeChange()) {
+    if (reader.stateBookId == bookId &&
+        reader.interactive &&
+        !await reader.prepareChromeChange()) {
       return;
     }
     if (!ref.mounted) return;
@@ -160,12 +189,13 @@ class BookSidebarController extends Notifier<BookSidebarState> {
   }
 
   Future<void> toggleOpen() => setOpen(!state.open);
-  Future<void> setOpen(bool open) async {
+
+  Future<void> setOpen(bool open, {bool Function()? isCurrent}) async {
     final reader = ref.read(readerControllerProvider.notifier);
     if (reader.stateBookId == bookId && !await reader.prepareChromeChange()) {
       return;
     }
-    if (!ref.mounted) return;
+    if (!ref.mounted || isCurrent?.call() == false) return;
     state = state.copy(open: open);
     if (!open) reader.requestThumbnailWindow(const []);
     await _persist();
@@ -228,10 +258,52 @@ class BookSidebarController extends Notifier<BookSidebarState> {
     }
   }
 
-  void filter({AnnotationTypeFilter? type, bool? withNotes}) =>
-      state = state.copy(filter: type, withNotes: withNotes);
+  void sortAnnotations(AnnotationSort sort) => state = state.copy(sort: sort);
+
+  void filter({AnnotationTypeFilter? type, bool? withNotes}) {
+    state = state.copy(filter: type, withNotes: withNotes);
+    _reconcileAnnotation();
+  }
+
+  void _reconcileAnnotation() {
+    final id = state.selectedAnnotation;
+    if (id == null) return;
+    final notes = ref.read(annotationDraftsProvider);
+    final annotation = notes.findAnnotation(
+      bookId,
+      id,
+      ref.read(workspaceControllerProvider).annotations,
+    );
+    if (annotation == null ||
+        !state.filter.includes(annotation) ||
+        state.withNotes && notes.effectiveNote(annotation).trim().isEmpty) {
+      state = state.copy(clearAnnotation: true);
+    }
+  }
+
   void selectAnnotation(String id) =>
       state = state.copy(selectedAnnotation: id);
+
+  void recoverAnnotation(AnnotationOpenRequest request) {
+    final annotation = request.annotation;
+    if (!state.open || state.panel != BookSidebarPanel.annotations) return;
+    final notes = ref.read(annotationDraftsProvider);
+    state = state.copy(
+      selectedAnnotation: annotation.id,
+      filter: state.filter.includes(annotation)
+          ? state.filter
+          : AnnotationTypeFilter.all,
+      withNotes:
+          state.withNotes && notes.effectiveNote(annotation).trim().isNotEmpty,
+      annotationRecovery: request,
+    );
+  }
+
+  void finishAnnotationRecovery(AnnotationOpenRequest request) {
+    if (identical(state.annotationRecovery, request)) {
+      state = state.copy(clearRecovery: true);
+    }
+  }
 }
 
 final bookSidebarProvider = NotifierProvider.autoDispose

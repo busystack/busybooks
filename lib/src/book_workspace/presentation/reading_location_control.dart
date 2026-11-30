@@ -1,5 +1,6 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/linux/linux_header_style.dart';
 import '../../app/localization.dart';
@@ -7,13 +8,21 @@ import '../../reading/application/reader_controller.dart';
 import '../../reading/domain/publication_outline.dart';
 import '../../reading/presentation/publication_location.dart';
 
-class ReadingLocationControl extends ConsumerWidget {
-  const ReadingLocationControl({super.key});
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final state = ref.watch(readerControllerProvider),
-        reader = ref.read(readerControllerProvider.notifier),
-        l = context.l10n;
+class ReadingLocationControl extends StatelessWidget {
+  const ReadingLocationControl._({
+    required this.title,
+    required this.reference,
+  });
+
+  static const double _maxWidth = 132;
+  final String title, reference;
+
+  factory ReadingLocationControl.forReader(
+    BuildContext context,
+    ReaderState state,
+    ReaderController reader,
+  ) {
+    final l = context.l10n;
     final page = (state.location['anchor'] as Map?)?['page'] as int?;
     final pdf = reader.book?.pageBased == true;
     final pageReference = pdf && page != null
@@ -41,21 +50,39 @@ class ReadingLocationControl extends ConsumerWidget {
             state.location['chapter']?.toString() ?? '',
             progress,
           ].where((v) => v.isNotEmpty).join(' · ');
-    return Semantics(
-      label: reference,
-      excludeSemantics: true,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 132),
-        child: Text(
-          title,
-          key: const ValueKey('reader-location'),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-            color: busyBooksLinuxHeaderForeground(context),
-          ),
-        ),
-      ),
-    );
+    return ReadingLocationControl._(title: title, reference: reference);
   }
+
+  TextStyle? _style(BuildContext context) =>
+      Theme.of(context).textTheme.bodyMedium
+          ?.copyWith(color: busyBooksLinuxHeaderForeground(context));
+
+  double widthFor(BuildContext context) {
+    final painter = TextPainter(
+      text: TextSpan(text: title, style: _style(context)),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      locale: Localizations.localeOf(context),
+      maxLines: 1,
+    )..layout(maxWidth: _maxWidth);
+    final width = math.min(_maxWidth, painter.width.ceilToDouble());
+    painter.dispose();
+    return width;
+  }
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    label: reference,
+    excludeSemantics: true,
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: _maxWidth),
+      child: Text(
+        title,
+        key: const ValueKey('reader-location'),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: _style(context),
+      ),
+    ),
+  );
 }

@@ -32,8 +32,12 @@ foreach ($file in $report.releaseFiles) {
         throw "Qualified build changed: $($file.path)"
     }
 }
-$metadata = python tools/release_metadata.py --toolchain | ConvertFrom-Json
+$metadata = python tools/release_metadata.py --toolchain-receipt (Join-Path $QualificationDirectory 'flutter-version.json') |
+    ConvertFrom-Json
 if ($LASTEXITCODE) { throw 'Release metadata/toolchain validation failed' }
+foreach ($key in 'frameworkVersion', 'dartSdkVersion', 'frameworkRevision', 'engineRevision', 'engineContentHash') {
+    if ($metadata.toolchain.$key -ne $report.toolchain.$key) { throw "Qualified toolchain receipt differs: $key" }
+}
 $staging = Join-Path $PWD 'build/distributions/windows'
 if (Test-Path $staging) { Remove-Item -Recurse -Force $staging }
 New-Item -ItemType Directory -Force $staging | Out-Null

@@ -13,13 +13,16 @@ import 'package:busybooks/src/app/system_accent.dart';
 import 'package:busybooks/src/book_workspace/presentation/book_workspace_screen.dart';
 import 'package:busybooks/src/library/data/library_store.dart';
 import 'package:busybooks/src/library/domain/book.dart';
-import 'package:busybooks/src/book_workspace/application/book_presentation.dart';
+import 'package:busybooks/src/platform/native_menu_service.dart';
 import 'package:busybooks/src/reading/application/reader_controller.dart';
 import 'package:busybooks/src/workspace/presentation/welcome_screen.dart';
 import 'package:busybooks/src/workspace/workspace_controller.dart';
 import 'package:busybooks/src/workspace/workspace_model.dart';
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
@@ -44,6 +47,40 @@ class _WelcomeState extends WorkspaceController {
       }),
     ],
   );
+}
+
+class _PendingRecent extends WorkspaceController {
+  static const title = 'B, renamed in Properties';
+  static final path = '/library/${'long directory/' * 8}B.pdf';
+  final releaseRemoval = Completer<void>();
+  final forgotten = <String>[];
+
+  @override
+  WorkspaceState build() => WorkspaceState(
+    recent: [
+      for (final id in ['A', 'B', 'C'])
+        RecentResource({
+          'resourceId': id,
+          'resourceKind': 'book',
+          'title': id,
+          'path': id == 'B' ? path : '/library/$id.pdf',
+        }),
+    ],
+    readingData: {
+      'B': Book({'id': 'B', 'title': title, 'path': path}),
+    },
+  );
+
+  @override
+  Future<void> forgetRecent(RecentResource resource) async {
+    forgotten.add(resource.resourceId);
+    if (resource.resourceId == 'A') await releaseRemoval.future;
+    state = state.copy(
+      recent: state.recent
+          .where((r) => r.resourceId != resource.resourceId)
+          .toList(),
+    );
+  }
 }
 
 class _NavigationState extends WorkspaceController {
@@ -238,9 +275,8 @@ Future<void> _profileHome(WidgetTester tester, bool historical) async {
         snapshot.values.every((value) => (value as List).isEmpty),
         isTrue,
       );
-      final original = await File(
-        'test/fixtures/reflowable.epub',
-      ).copy(p.join(owned.path, 'original.epub'));
+      final original = await File('test/fixtures/reflowable.epub')
+          .copy(p.join(owned.path, 'original.epub'));
       id = (await controller().openPath(original.path)).books.single.id;
       await controller().updateBook(id, {'anchor': anchor, 'progress': .37});
       await controller().saveAnnotation(
@@ -292,20 +328,39 @@ Future<void> _profileHome(WidgetTester tester, bool historical) async {
       final missing = await controller().loadBook(id);
       expectSync(missing.available, isFalse);
     });
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(readerChannel, (_) async => null);
+    addTearDown(() => messenger.setMockMethodCallHandler(readerChannel, null));
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
         child: MaterialApp(
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
-          home: BookWorkspaceScreen(view: BookView.notebook, id: id),
+          home: BookWorkspaceScreen(showAnnotations: true, id: id),
         ),
       ),
     );
-    await _workspaceAction(tester, () => controller().flush());
+    await _workspaceAction(tester, () async {
+      await controller().flush();
+      final unavailable = Completer<void>();
+      final reader = container.listen(
+        readerControllerProvider.select((state) => state.error),
+        (_, error) {
+          if (error != null && !unavailable.isCompleted) unavailable.complete();
+        },
+        fireImmediately: true,
+      );
+      try {
+        await unavailable.future.timeout(const Duration(seconds: 20));
+      } finally {
+        reader.close();
+      }
+    });
     await tester.pumpAndSettle();
     expect(find.textContaining('original book is unavailable'), findsOneWidget);
-    expect(find.text(note), findsOneWidget);
+    expect(find.text(note), findsNothing);
     await home();
     await _workspaceAction(tester, () async {
       final backup = p.join(owned.path, 'reading-data.busybooks');
@@ -356,6 +411,132 @@ Future<void> _profileHome(WidgetTester tester, bool historical) async {
 }
 
 void main() {
+  for (final input in ['right click', 'keyboard', 'overflow']) {
+    testWidgets(
+      'Recent menu from $input keeps its resource across a delayed removal',
+      (tester) async {
+        tester.view.physicalSize = const Size(1150, 850);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+        addTearDown(() => debugDefaultTargetPlatformOverride = null);
+        final model = _PendingRecent();
+        final answer = Completer<int>();
+        const channel = MethodChannel(nativeMenuChannelName);
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        var menus = 0;
+        final entries = <List<Map>>[];
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          if (call.method != 'show') return null;
+          final rows = ((call.arguments as Map)['entries'] as List).cast<Map>();
+          entries.add(rows);
+          final remove = rows.indexWhere(
+            (row) => row['label'] == 'Remove from Recent',
+          );
+          expect(remove, greaterThanOrEqualTo(0));
+          return menus++ == 0 ? remove : answer.future;
+        });
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              workspaceControllerProvider.overrideWith(() => model),
+              startupAppSettingsProvider.overrideWithValue(
+                StartupAppSettings(AppSettings(), _SettingsStore()),
+              ),
+            ],
+            child: MaterialApp(
+              theme: buildBusyBooksTheme(
+                brightness: Brightness.light,
+                accentColor: busyBooksDefaultAccentColor,
+              ),
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              home: const WelcomeScreen(),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final second = find.byKey(const ValueKey(('book', 'B')));
+        expect(find.text(_PendingRecent.title), findsOneWidget);
+        expect(
+          find.bySemanticsLabel(
+            '${_PendingRecent.title} · Book · ${_PendingRecent.path}',
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.byTooltip('More Actions · ${_PendingRecent.title}'),
+          findsOneWidget,
+        );
+        final surface = find
+            .descendant(of: second, matching: find.byType(Material))
+            .first;
+        expect(tester.getRect(surface).left, BusyBooksInsets.sidebarList.left);
+        expect(
+          tester.getRect(surface).right,
+          BusyBooksSizes.sidebarWidth - BusyBooksInsets.sidebarList.right,
+        );
+        expect(
+          tester.getSize(surface).height,
+          BusyBooksSizes.sidebarComfortableRecordHeight,
+        );
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await tester.pumpAndSettle();
+        expect(
+          tester.getSize(surface).height,
+          greaterThan(BusyBooksSizes.sidebarComfortableRecordHeight),
+        );
+        await tester.tap(find.byTooltip('More Actions · A'));
+        await tester.pumpAndSettle();
+        expect(model.forgotten, ['A']);
+        final previousY = tester.getTopLeft(second).dy;
+        switch (input) {
+          case 'right click':
+            await tester.tap(
+              second,
+              buttons: kSecondaryMouseButton,
+              kind: PointerDeviceKind.mouse,
+            );
+          case 'keyboard':
+            tester
+                .widget<InkWell>(
+                  find
+                      .descendant(of: second, matching: find.byType(InkWell))
+                      .first,
+                )
+                .focusNode!
+                .requestFocus();
+            await tester.pump();
+            await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+            await tester.sendKeyEvent(LogicalKeyboardKey.f10);
+            await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+          case 'overflow':
+            await tester.tap(
+              find.byTooltip('More Actions · ${_PendingRecent.title}'),
+            );
+        }
+        await tester.pumpAndSettle();
+        expect(menus, 2);
+        model.releaseRemoval.complete();
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey(('book', 'A'))), findsNothing);
+        expect(tester.getTopLeft(second).dy, lessThan(previousY));
+        answer.complete(
+          entries.last.indexWhere(
+            (row) => row['label'] == 'Remove from Recent',
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(model.forgotten, ['A', 'B']);
+        expect(find.byKey(const ValueKey(('book', 'C'))), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
   for (final historical in [false, true]) {
     testWidgets(
       'Home and current reading data are independent of historical files (present: $historical)',
@@ -373,6 +554,9 @@ void main() {
       ProviderScope(
         overrides: [
           workspaceControllerProvider.overrideWith(_RecoveryState.new),
+          startupAppSettingsProvider.overrideWithValue(
+            StartupAppSettings(AppSettings(), _SettingsStore()),
+          ),
         ],
         child: MaterialApp(
           localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -407,9 +591,8 @@ void main() {
       ReadingDataStore? store;
       const anchor = {'cfi': 'epubcfi(/6/2!/4/2/1:6)', 'index': 0};
       try {
-        final original = await File(
-          'test/fixtures/reflowable.epub',
-        ).copy(p.join(owned.path, 'original.epub'));
+        final original = await File('test/fixtures/reflowable.epub')
+            .copy(p.join(owned.path, 'original.epub'));
         final id = sha256.convert(await original.readAsBytes()).toString();
         final current = sqlite3.open(p.join(profile, 'reading-data.sqlite'));
         try {
@@ -511,6 +694,9 @@ void main() {
         ProviderScope(
           overrides: [
             workspaceControllerProvider.overrideWith(_WelcomeState.new),
+            startupAppSettingsProvider.overrideWithValue(
+              StartupAppSettings(AppSettings(), _SettingsStore()),
+            ),
           ],
           child: MaterialApp(
             theme: buildBusyBooksTheme(

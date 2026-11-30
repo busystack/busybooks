@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+
 import 'package:busybooks/src/library/data/library_store.dart';
 import 'package:path/path.dart' as p;
 
@@ -34,19 +35,15 @@ Future<void> main(List<String> arguments) async {
         for (final profile in ['stored', 'compressed', 'solid'])
           'formats/comic-rar$generation-$profile.cbr',
     ]) {
-      final workspace =
-          await store.call('openPath', {
-                'path': p.absolute('test', 'fixtures', name),
-              })
-              as Map;
+      final workspace = await store.call('openPath', {
+        'path': p.absolute('test', 'fixtures', name),
+      }) as Map;
       final book = (workspace['books'] as List).single as Map;
-      final descriptor =
-          await store.call('prepare', {
-                'id': book['id'],
-                'path': book['path'],
-                'validationToken': book['validationToken'],
-              })
-              as Map;
+      final descriptor = await store.call('prepare', {
+        'id': book['id'],
+        'path': book['path'],
+        'validationToken': book['validationToken'],
+      }) as Map;
       descriptors.add({
         ...descriptor.cast<String, dynamic>(),
         'format': book['format'],

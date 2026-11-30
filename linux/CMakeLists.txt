@@ -53,6 +53,7 @@ add_subdirectory(${FLUTTER_MANAGED_DIR})
 # System-level dependencies.
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(GTK REQUIRED IMPORTED_TARGET gtk+-3.0)
+pkg_check_modules(XCB REQUIRED IMPORTED_TARGET xcb)
 pkg_check_modules(PANGOFONT REQUIRED IMPORTED_TARGET pangocairo>=1.48 pangoft2>=1.48 fontconfig>=2.13)
 pkg_check_modules(HANDY REQUIRED IMPORTED_TARGET libhandy-1)
 pkg_check_modules(WEBKIT REQUIRED IMPORTED_TARGET webkit2gtk-4.1)
@@ -157,6 +158,8 @@ install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../assets/branding/busybooks_logo.svg
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../LICENSE" "${CMAKE_CURRENT_SOURCE_DIR}/../NOTICE" DESTINATION "${CMAKE_INSTALL_PREFIX}/share/licenses/busybooks" COMPONENT Runtime)
 
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../README.md" DESTINATION "${CMAKE_INSTALL_PREFIX}/share/doc/busybooks" COMPONENT Runtime)
+install(PROGRAMS "${CMAKE_CURRENT_SOURCE_DIR}/../tools/install_linux_desktop.py"
+  DESTINATION "${CMAKE_INSTALL_PREFIX}/tools" COMPONENT Runtime)
 
 install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../docs/" DESTINATION "${CMAKE_INSTALL_PREFIX}/share/doc/busybooks/docs" COMPONENT Runtime)
 

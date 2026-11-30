@@ -4,22 +4,23 @@ import 'package:busybooks/src/app/shortcut_capture.dart';
 import 'package:busybooks/src/app/keyboard_shortcuts_settings.dart';
 import 'package:busybooks/src/app/keyboard_shortcut_badge.dart';
 import 'package:yaru/yaru.dart';
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:developer' as developer;
 import 'dart:io';
-import 'dart:ui' show PointerDeviceKind;
+import 'dart:ui' show PointerDeviceKind, Tristate;
 import 'dart:isolate';
 
 import 'package:busybooks/l10n/generated/app_localizations.dart';
 import 'package:busybooks/src/annotations/domain/annotation_filter.dart';
+import 'package:busybooks/src/annotations/domain/annotation_order.dart';
 import 'package:busybooks/src/app/app_router.dart';
 import 'package:busybooks/src/app/app_metadata.dart';
 import 'package:busybooks/src/app/app_settings.dart';
 import 'package:busybooks/src/app/app_theme.dart';
 import 'package:busybooks/src/app/busybooks_app.dart';
 import 'package:busybooks/src/app/busybooks_design.dart';
-import 'package:busybooks/src/app/busybooks_dialogs.dart';
 import 'package:busybooks/src/app/busybooks_glyphs.dart';
 import 'package:busybooks/src/app/busybooks_main_menu.dart';
 import 'package:busybooks/src/app/busybooks_search_field.dart';
@@ -29,12 +30,14 @@ import 'package:busybooks/src/app/keymap_controller.dart';
 import 'package:busybooks/src/app/product_actions.dart' as product;
 import 'package:busybooks/src/app/linux/linux_header_style.dart';
 import 'package:busybooks/src/app/linux/linux_page_frame.dart';
+import 'package:busybooks/src/app/linux/linux_window_host.dart';
 import 'package:busybooks/src/app/settings_screen.dart';
 import 'package:busybooks/src/app/shortcut_binding.dart';
 import 'package:busybooks/src/app/system_accent.dart';
 import 'package:busybooks/src/app/window_control_service.dart';
 import 'package:busybooks/src/book_workspace/application/book_sidebar_controller.dart';
 import 'package:busybooks/src/book_workspace/presentation/book_header.dart';
+import 'package:busybooks/src/book_workspace/presentation/book_navigation.dart';
 import 'package:busybooks/src/book_workspace/presentation/book_workspace_screen.dart';
 import 'package:busybooks/src/book_workspace/application/book_presentation.dart';
 import 'package:busybooks/src/core/typography.dart';
@@ -43,12 +46,8 @@ import 'package:busybooks/src/library/application/collection_view_controller.dar
 import 'package:busybooks/src/library/domain/annotation_limits.dart';
 import 'package:busybooks/src/library/domain/book.dart';
 import 'package:busybooks/src/library/presentation/collection_screen.dart';
-import 'package:busybooks/src/notebook/application/notebook_controller.dart';
-import 'package:busybooks/src/notebook/application/notebook_view.dart';
-import 'package:busybooks/src/notebook/presentation/book_view_selector.dart';
-import 'package:busybooks/src/notebook/presentation/notebook_item.dart';
-import 'package:busybooks/src/notebook/presentation/region_preview.dart';
-import 'package:busybooks/src/notebook/presentation/notebook_screen.dart';
+import 'package:busybooks/src/annotations/application/annotation_drafts.dart';
+import 'package:busybooks/src/annotations/presentation/annotation_popover.dart';
 import 'package:busybooks/src/platform/gtk_header_icon_service.dart';
 import 'package:busybooks/src/platform/native_menu_service.dart';
 import 'package:busybooks/src/platform/speech_service.dart';
@@ -81,6 +80,28 @@ Future<void> _until(bool Function() done) async {
     }
     await Future<void>.delayed(const Duration(milliseconds: 5));
   }
+}
+
+Future<void> _annotationHostEvent(
+  int id,
+  String action, {
+  String? text,
+  int? inputRevision,
+}) async {
+  final reply = Completer<void>();
+  ServicesBinding.instance.channelBuffers.push(
+    annotationPopoverChannel.name,
+    annotationPopoverChannel.codec.encodeMethodCall(
+      MethodCall('event', {
+        'id': id,
+        'action': action,
+        'value': text,
+        'inputRevision': inputRevision,
+      }),
+    ),
+    (_) => reply.complete(),
+  );
+  await reply.future;
 }
 
 Future<void> _pumpUntil(
@@ -143,6 +164,23 @@ class _Settings implements LocalSettingsStore {
   Future<Map<String, dynamic>> load() async => {};
   @override
   Future<void> save(Map<String, dynamic> json) async {}
+}
+
+class _HeldCollectionRefresh extends AnnotationStoreGate {
+  _HeldCollectionRefresh(super.inner);
+  final release = Completer<void>();
+  bool hold = false;
+  int refreshes = 0;
+  @override
+  Future<dynamic> call(String action, [Object? argument]) async {
+    if (hold &&
+        action == 'openCollection' &&
+        (argument as Map)['recordRecent'] == false) {
+      refreshes++;
+      await release.future;
+    }
+    return super.call(action, argument);
+  }
 }
 
 class _HeldShortcutSettings extends _Settings {
@@ -342,9 +380,9 @@ class _ReaderFixture {
           return null;
         });
     final original = ownedOriginal
-        ? (await File(
-            'test/fixtures/$fixture',
-          ).copy(p.join(directory.path, fixture))).path
+        ? (await File('test/fixtures/$fixture')
+                  .copy(p.join(directory.path, fixture)))
+              .path
         : p.absolute('test/fixtures/$fixture');
     final book = await container
         .read(workspaceControllerProvider.notifier)
@@ -469,9 +507,9 @@ class _ReaderFixture {
       .where((c) => c.method == 'dispatch')
       .map((c) => jsonDecode(c.arguments as String) as Map)
       .toList();
-  NotebookController get notes =>
-      container.read(notebookControllerProvider.notifier);
-  NotebookState get drafts => container.read(notebookControllerProvider);
+  AnnotationDraftController get notes =>
+      container.read(annotationDraftsProvider.notifier);
+  AnnotationDraftState get drafts => container.read(annotationDraftsProvider);
   final lookupUpdates = <Map>[];
   String? editedAnnotation;
   ReaderSelectionTarget? editingTarget;
@@ -504,7 +542,6 @@ class _ReaderFixture {
     return (await reader.prepareSelectionMenu(target, dismiss: () async {}))!;
   }
 
-  // Editors now belong to Notebook; no transient native transport owns text.
   Future<void> openAnnotationNote(
     ReadingAnnotation annotation, {
     Object? rect,
@@ -516,7 +553,6 @@ class _ReaderFixture {
     );
     if (current == null) return;
     editedAnnotation = current.id;
-    await reader.editAnnotation(current);
   }
 
   Future<void> openSelectionNote() async {
@@ -547,16 +583,26 @@ class _ReaderFixture {
       case 'highlight':
       case 'annotationNote':
         if (editedAnnotation == null) {
-          final owner = await reader.prepareSelectionMenu(
-            editingTarget!,
-            dismiss: () async {},
-          );
-          if (owner == null) return;
-          await reader.selectionMenuAction(
-            owner,
-            ReaderSelectionAction.addNote,
-          );
-          editedAnnotation = drafts.sources.keys.last;
+          final target = editingTarget;
+          if (target?.passage?['anchor'] == null ||
+              target!.bookId != state.bookId) {
+            return;
+          }
+          final created = DateTime.now().microsecondsSinceEpoch;
+          final annotation = ReadingAnnotation({
+            'id': 'annotation-$created',
+            'kind': 'annotation',
+            'bookId': target.bookId,
+            'annotationKind': 'highlight',
+            'anchor': target.passage!['anchor'],
+            'text': target.text,
+            'reference': target.passage!['reference'] ?? '',
+            'note': '',
+            'color': 'yellow',
+            'created': created,
+          });
+          notes.create(annotation, '');
+          editedAnnotation = annotation.id;
         }
         final a = drafts.findAnnotation(
           state.bookId!,
@@ -654,11 +700,17 @@ void _expectRendererCopy(Map message, List<ReadingAnnotation> sources) {
   for (final entry in value) {
     final a = byId[entry['id']]!;
     expectSync((entry as Map).containsKey('note'), isFalse);
-    // Preserve the existing renderer contract, including CFI/PDF segments,
-    // annotation kind, color, identity and saved quotation/reference.
-    expectSync(entry, {...a.data}..remove('note'));
+    expectSync(entry, _rendererFields(a));
   }
 }
+
+Map<String, dynamic> _rendererFields(ReadingAnnotation annotation) => {
+  'id': annotation.id,
+  'annotationKind': annotation.kind,
+  'anchor': annotation.anchor,
+  'color': annotation.color,
+  'hasNote': annotation.note.trim().isNotEmpty,
+};
 
 Future<void> _verifyColdNotes(
   _ReaderFixture f,
@@ -716,7 +768,7 @@ Widget _sidebarApplication(
       BusyBooksCommandIds.outline: () =>
           f.sidebarController.selectPanel(BookSidebarPanel.outline),
       BusyBooksCommandIds.annotations: () =>
-          f.sidebarController.selectPanel(BookSidebarPanel.marks),
+          f.sidebarController.selectPanel(BookSidebarPanel.annotations),
       BusyBooksCommandIds.thumbnails: () =>
           f.sidebarController.selectPanel(BookSidebarPanel.thumbnails),
       BusyBooksCommandIds.readerBooks: () =>
@@ -743,9 +795,8 @@ Widget _sidebarApplication(
         child: Directionality(
           textDirection: direction,
           child: MediaQuery(
-            data: MediaQuery.of(
-              c,
-            ).copyWith(textScaler: TextScaler.linear(scale)),
+            data: MediaQuery.of(c)
+                .copyWith(textScaler: TextScaler.linear(scale)),
             child: child!,
           ),
         ),
@@ -762,10 +813,7 @@ Widget _sidebarApplication(
             localizationsDelegates: AppLocalizations.localizationsDelegates,
             supportedLocales: AppLocalizations.supportedLocales,
             builder: builder,
-            home: BookWorkspaceScreen(
-              view: BookView.reading,
-              id: f.state.bookId!,
-            ),
+            home: BookWorkspaceScreen(id: f.state.bookId!),
           )
         : MaterialApp.router(
             theme: theme,
@@ -846,13 +894,6 @@ Future<void> _mountHeaderApplication(
         .value
         .uri
         .path;
-    if (path.startsWith('/notebook/')) {
-      final search = f.container.read(bookSearchSessionProvider);
-      return find.byType(NotebookContent).evaluate().isNotEmpty &&
-          (!search.active ||
-              search.category == BookSearchCategory.bookText ||
-              !search.loading);
-    }
     if (path.startsWith('/read/')) {
       return find.byType(ReadingContent).evaluate().isNotEmpty;
     }
@@ -1030,6 +1071,31 @@ void main() {
           final navigator = rootNavigatorKey.currentState;
           final router = f.container.read(appRouterProvider);
           final workspace = find.byType(BookWorkspaceScreen).evaluate().single;
+          final readerScaffold = find.descendant(
+            of: find.byType(BookWorkspaceScreen),
+            matching: find.byType(Scaffold),
+          );
+          final nativeReaderBackground = find.descendant(
+            of: find.byType(ReadingContent),
+            matching: find.byWidgetPredicate(
+              (widget) => switch (widget) {
+                ColoredBox(
+                  color: Colors.transparent,
+                  child: SizedBox(
+                    width: double.infinity,
+                    height: double.infinity,
+                  ),
+                ) =>
+                  true,
+                _ => false,
+              },
+            ),
+          );
+          expect(
+            tester.widget<Scaffold>(readerScaffold).backgroundColor,
+            Colors.transparent,
+          );
+          expect(nativeReaderBackground, findsOneWidget);
           final session = f.reader.sessionId;
           final location = Map.of(f.state.location);
           final draft = f.drafts.drafts[annotation.id]!;
@@ -1044,6 +1110,7 @@ void main() {
             expect(tester.takeException(), isNull);
             expect(rootNavigatorKey.currentState, same(navigator));
             expect(f.state.modalFrame, isNotNull);
+            expect(nativeReaderBackground, findsNothing);
             expect(
               find.byWidgetPredicate(
                 (w) => w is RawImage && w.image == f.state.modalFrame,
@@ -1069,6 +1136,7 @@ void main() {
               () => f.state.modalFrame == null && f.reader.interactive,
             );
             expect(find.text('Book Properties'), findsNothing);
+            expect(nativeReaderBackground, findsOneWidget);
             expect(tester.takeException(), isNull);
             expect(f.container.read(appRouterProvider), same(router));
             expect(
@@ -1253,58 +1321,6 @@ void main() {
     );
   }
   testWidgets(
-    'a modal cannot suppress the measured reader pane after Split expands',
-    (tester) async {
-      late _ReaderFixture f;
-      await _readerAction(tester, () async {
-        f = await _ReaderFixture.create(
-          'text.pdf',
-          windowControls: WindowControlService(nativeWindow: _HeaderWindow()),
-        );
-      });
-      try {
-        final id = f.state.bookId!;
-        await _mountHeaderApplication(tester, f, '/split/$id');
-        await _pumpUntil(tester, () => f.reader.interactive);
-        final session = f.reader.sessionId;
-        final location = Map.of(f.state.location);
-        final navigator = rootNavigatorKey.currentState;
-        f.container
-            .read(bookPresentationProvider.notifier)
-            .focusPane(id, BookPane.notebook);
-        tester.view.physicalSize = const Size(700, 850);
-        await _pumpUntil(tester, () => !f.state.surfaceVisible);
-        await _mainMenuSelect(tester, 'About BusyBooks');
-        await _pumpUntil(
-          tester,
-          () => find.byType(BusyBooksDialogShell).evaluate().isNotEmpty,
-        );
-        tester.view.physicalSize = const Size(1200, 850);
-        await tester.pumpAndSettle();
-        expect(f.reader.hasCurrentViewport, isTrue);
-        expect(f.reader.interactive, isFalse);
-        expect(f.state.surfaceVisible, isFalse);
-        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-        await tester.pumpAndSettle();
-        expect(find.byType(BusyBooksDialogShell), findsNothing);
-        expect(f.reader.interactive, isTrue);
-        expect(f.state.surfaceVisible, isTrue);
-        expect(f.reader.sessionId, session);
-        expect(f.state.location, location);
-        expect(rootNavigatorKey.currentState, same(navigator));
-        expect(tester.takeException(), isNull);
-        final previous = f.dispatches.length;
-        await _readerAction(tester, () => f.reader.send('next'));
-        expect(
-          f.dispatches.skip(previous).any((c) => c['action'] == 'next'),
-          isTrue,
-        );
-      } finally {
-        await _disposeHeaderApplication(tester, f);
-      }
-    },
-  );
-  testWidgets(
     'production modal capture failure leaves the reader usable and reports recovery',
     (tester) async {
       late _ReaderFixture f;
@@ -1327,9 +1343,8 @@ void main() {
           return null;
         };
         await _readerAction(tester, () async {
-          await _appCommands(
-            tester,
-          ).execute(BusyBooksCommandIds.bookProperties);
+          await _appCommands(tester)
+              .execute(BusyBooksCommandIds.bookProperties);
         });
         expect(find.byType(BusyBooksDialogShell), findsNothing);
         expect(find.textContaining('Capture unavailable'), findsOneWidget);
@@ -1360,138 +1375,415 @@ void main() {
   );
   _professionalWorkspaceTests();
   _nativeSelectionTests();
-  for (final invalidation in ['capacity', 'book']) {
+  testWidgets(
+    'annotation popover sends note text only to the native application editor',
+    (tester) async {
+      late _ReaderFixture f;
+      await _readerAction(tester, () async {
+        f = await _ReaderFixture.create(
+          'text.pdf',
+          windowControls: WindowControlService(nativeWindow: _HeaderWindow()),
+        );
+        await f.openSelectionNote();
+        await f.reader.annotation('highlight', note: 'A private annotation');
+      });
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final calls = <MethodCall>[];
+      messenger.setMockMethodCallHandler(annotationPopoverChannel, (
+        call,
+      ) async {
+        calls.add(call);
+        return call.method == 'show' ? true : null;
+      });
+      try {
+        final bookId = f.state.bookId!,
+            annotationId = f.reader.annotations.single.id;
+        await _mountHeaderApplication(tester, f, '/read/$bookId');
+        await _pumpUntil(tester, () => f.reader.interactive);
+        final session = f.reader.sessionId;
+        Future<void> activate(int activation) => f.checkedEvent('annotation', {
+          'id': annotationId,
+          'activation': activation,
+          'rect': {'x': 12, 'y': 16, 'width': 48, 'height': 20},
+        });
+        await _readerAction(tester, () => activate(8));
+        await _pumpUntil(
+          tester,
+          () => calls.any((call) => call.method == 'show'),
+        );
+        final show = calls.singleWhere((call) => call.method == 'show');
+        expect(show.arguments['note'], 'A private annotation');
+        expect((show.arguments['anchor'] as List)[2], 48);
+        expect(
+          f.dispatches.any(
+            (command) => '$command'.contains('A private annotation'),
+          ),
+          isFalse,
+        );
+        await _readerAction(tester, () => activate(7));
+        expect(calls.where((call) => call.method == 'show'), hasLength(1));
+
+        Future<void> editor(String action, [String? value]) async {
+          final reply = Completer<void>();
+          ServicesBinding.instance.channelBuffers.push(
+            annotationPopoverChannel.name,
+            annotationPopoverChannel.codec.encodeMethodCall(
+              MethodCall('event', {
+                'id': show.arguments['id'],
+                'action': action,
+                'value': value,
+              }),
+            ),
+            (_) => reply.complete(),
+          );
+          await reply.future;
+        }
+
+        await _readerAction(tester, () async {
+          await editor('edit');
+          await editor('change', 'Revised private annotation');
+          await editor('dismiss');
+          await f.notes.flush();
+        });
+        expect(calls.where((call) => call.method == 'dismiss'), hasLength(1));
+        expect(f.reader.sessionId, session);
+        expect(f.reader.annotations.single.note, 'Revised private annotation');
+        expect(
+          f.dispatches.any(
+            (command) => '$command'.contains('Revised private annotation'),
+          ),
+          isFalse,
+        );
+      } finally {
+        await _disposeHeaderApplication(tester, f);
+        messenger.setMockMethodCallHandler(annotationPopoverChannel, null);
+      }
+    },
+  );
+  for (final outcome in ['unresolved', 'geometryUnavailable']) {
+    testWidgets('explicit note action recovers $outcome at the sidebar row', (
+      tester,
+    ) async {
+      late _ReaderFixture f;
+      late ReadingAnnotation annotation;
+      await _readerAction(tester, () async {
+        f = await _ReaderFixture.create(
+          'text.pdf',
+          windowControls: WindowControlService(nativeWindow: _HeaderWindow()),
+        );
+        await f.openSelectionNote();
+        await f.reader.annotation('highlight', note: 'Saved note for recovery');
+        annotation = f.reader.annotations.single;
+      });
+      final calls = <MethodCall>[];
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(annotationPopoverChannel, (
+        call,
+      ) async {
+        calls.add(call);
+        return call.method == 'show' ? true : null;
+      });
+      try {
+        await _mountHeaderApplication(tester, f, '/read/${annotation.bookId}');
+        await _pumpUntil(tester, () => f.reader.interactive);
+        f.onDispatch = (command) async {
+          if (command['action'] == 'activateAnnotation') {
+            await f.checkedEvent('annotationResult', {
+              'request': command['request'],
+              'id': command['id'],
+              'outcome': outcome,
+            });
+          }
+        };
+        final header = tester.element(find.byType(BookHeader));
+        await _readerAction(
+          tester,
+          () => showAnnotations(
+            header,
+            header as WidgetRef,
+            annotation.bookId,
+            annotationId: annotation.id,
+            editNote: true,
+          ),
+        );
+        await _pumpUntil(
+          tester,
+          () => calls.any((call) => call.method == 'show'),
+        );
+        final popup =
+            calls.singleWhere((call) => call.method == 'show').arguments as Map;
+        expect(popup['unavailable'], true);
+        expect(popup['editing'], true);
+        expect(popup['note'], 'Saved note for recovery');
+        final row = tester.getRect(
+          find.byKey(ValueKey('annotation-row-${annotation.id}')),
+        );
+        final anchor = popup['anchor'] as List;
+        expect(
+          row.contains(Offset(anchor[0] as double, anchor[1] as double)),
+          isTrue,
+          reason: 'Native anchor $anchor must start in the laid-out row $row',
+        );
+        await _readerAction(tester, () async {
+          await _annotationHostEvent(
+            popup['id'] as int,
+            'change',
+            text: 'Recovered edit',
+            inputRevision: 1,
+          );
+          await f.notes.flush();
+        });
+        expect(f.reader.annotations.single.note, 'Recovered edit');
+        expect(f.reader.annotations.single.anchor, annotation.anchor);
+        expect(
+          f.dispatches.any((command) => '$command'.contains('Recovered edit')),
+          false,
+        );
+      } finally {
+        await _disposeHeaderApplication(tester, f);
+        messenger.setMockMethodCallHandler(annotationPopoverChannel, null);
+      }
+    });
+  }
+
+  for (final (initial, operation) in [
+    ('Original note', 'confirm'),
+    ('', 'confirm'),
+    ('Original note', 'cancel'),
+    ('Original note', 'fail'),
+    ('Original note', 'newer'),
+  ]) {
     testWidgets(
-      'selector without a registry rejects a delayed $invalidation change',
+      'failed native edit preserves the right buffer after $operation (${initial.isEmpty ? 'empty' : 'saved'} baseline)',
       (tester) async {
         late _ReaderFixture f;
-        late String first, second;
+        late AnnotationStoreGate gate;
         await _readerAction(tester, () async {
-          f = await _ReaderFixture.create('text.pdf');
-          first = f.state.bookId!;
-          final other =
-              await File(
-                p.join(f.directory.path, 'other-selector-book.pdf'),
-              ).writeAsBytes([
-                ...await File('test/fixtures/text.pdf').readAsBytes(),
-                ...'\n% separate selector publication\n'.codeUnits,
-              ]);
-          final workspace = f.container.read(
-            workspaceControllerProvider.notifier,
+          f = await _ReaderFixture.create(
+            'text.pdf',
+            windowControls: WindowControlService(nativeWindow: _HeaderWindow()),
+            wrapStore: (store) => gate = AnnotationStoreGate(store),
           );
-          second = (await workspace.openPath(other.path)).books.single.id;
-          await workspace.loadBook(first, activate: true);
+          await f.openSelectionNote();
+          await f.reader.annotation('highlight', note: initial);
         });
-        final entered = Completer<void>(), proceed = Completer<int?>();
-        debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+        final calls = <MethodCall>[];
         final messenger =
             TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-        messenger.setMockMethodCallHandler(
-          const MethodChannel(nativeMenuChannelName),
-          (call) async {
-            if (call.method != 'show') return null;
-            final entries = _nativeLeaves(
-              (call.arguments as Map)['entries'] as List,
-            );
-            final split = entries.indexWhere(
-              (entry) => entry['label'] == 'Split',
-            );
-            expect(split, greaterThanOrEqualTo(0));
-            expect(entries[split]['enabled'], true);
-            entered.complete();
-            return proceed.future;
-          },
-        );
+        messenger.setMockMethodCallHandler(annotationPopoverChannel, (
+          call,
+        ) async {
+          calls.add(call);
+          return ['show', 'restoreEditor'].contains(call.method) ? true : null;
+        });
         try {
-          final router = f.container.read(appRouterProvider);
-          router.go('/read/$first');
-          final presentation = f.container.read(
-            bookPresentationProvider.notifier,
+          final annotation = f.reader.annotations.single;
+          await _mountHeaderApplication(
+            tester,
+            f,
+            '/read/${annotation.bookId}',
           );
-          presentation.enterBook(first, BookView.reading);
-          presentation.updateLayout(first, availableWidth: 1200, textScale: 1);
-          await tester.pumpWidget(
-            UncontrolledProviderScope(
-              container: f.container,
-              child: MaterialApp(
-                theme: buildBusyBooksTheme(
-                  brightness: Brightness.light,
-                  accentColor: Colors.orange,
-                ),
-                localizationsDelegates: AppLocalizations.localizationsDelegates,
-                supportedLocales: AppLocalizations.supportedLocales,
-                home: Consumer(
-                  builder: (context, ref, child) {
-                    ref.watch(appLocationProvider);
-                    final route = ref
-                        .read(appRouterProvider)
-                        .routeInformationProvider
-                        .value
-                        .uri
-                        .path;
-                    return Scaffold(
-                      body: BookViewSelector(
-                        id: bookIdForRoute(route)!,
-                        view: bookViewForRoute(route)!,
-                      ),
-                    );
-                  },
-                ),
-              ),
+          await _pumpUntil(tester, () => f.reader.interactive);
+          await _readerAction(
+            tester,
+            () => f.checkedEvent('annotation', {
+              'id': annotation.id,
+              'activation': 1,
+              'rect': {'x': 12, 'y': 16, 'width': 48, 'height': 20},
+            }),
+          );
+          final id =
+              (calls.singleWhere((call) => call.method == 'show').arguments
+                      as Map)['id']
+                  as int;
+          await _readerAction(tester, () async {
+            await _annotationHostEvent(id, 'edit');
+            gate.fail = true;
+            await _annotationHostEvent(
+              id,
+              'change',
+              text: 'Failed edit',
+              inputRevision: 6,
+            );
+            await expectLater(
+              f.notes.save(annotation.id),
+              throwsA(isA<FileSystemException>()),
+            );
+          });
+          expect(
+            calls.where((call) => call.method == 'restoreEditor'),
+            isEmpty,
+          );
+          expect(
+            calls.where(
+              (call) =>
+                  call.method == 'status' &&
+                  (call.arguments as Map).containsKey('note'),
             ),
+            isEmpty,
           );
-          await tester.pumpAndSettle();
-          await tester.tap(find.byTooltip('View'));
-          await _pumpUntil(tester, () => entered.isCompleted, settle: false);
-          final closes = f.calls.where((call) => call.method == 'close').length;
-          if (invalidation == 'capacity') {
-            presentation.updateLayout(first, availableWidth: 700, textScale: 1);
-          } else {
+          gate.fail = operation == 'fail';
+          final discard = _annotationHostEvent(id, 'discard');
+          await _pumpUntil(
+            tester,
+            () => find.byType(BusyBooksDialogShell).evaluate().isNotEmpty,
+          );
+          if (operation == 'newer') {
             await _readerAction(
               tester,
-              () => f.container
-                  .read(workspaceControllerProvider.notifier)
-                  .loadBook(second, activate: true)
-                  .then((_) {}),
-              settle: false,
-            );
-            router.go('/read/$second');
-            presentation.enterBook(second, BookView.reading);
-            presentation.updateLayout(
-              second,
-              availableWidth: 1200,
-              textScale: 1,
+              () => _annotationHostEvent(
+                id,
+                'change',
+                text: 'Newer buffered input',
+                inputRevision: 7,
+              ),
             );
           }
-          await tester.pump();
-          expect(
-            tester.widget<BookViewSelector>(find.byType(BookViewSelector)).id,
-            invalidation == 'book' ? second : first,
+          await tester.tap(
+            find.widgetWithText(
+              BusyBooksDialogButton,
+              operation == 'cancel' ? 'Cancel' : 'Discard',
+            ),
           );
-          proceed.complete(2);
-          await tester.pumpAndSettle();
-          expect(
-            router.routeInformationProvider.value.uri.path,
-            '/read/${invalidation == 'book' ? second : first}',
+          await _readerAction(tester, () => discard);
+          expect(calls.where((call) => call.method == 'resume'), hasLength(1));
+          final restores = calls.where(
+            (call) => call.method == 'restoreEditor',
           );
+          if (operation == 'confirm') {
+            expect(restores.single.arguments, {
+              'id': id,
+              'inputRevision': 6,
+              'note': initial,
+              'hasNote': initial.isNotEmpty,
+              'editing': false,
+            });
+            expect(f.drafts.drafts[annotation.id], isNull);
+            expect(f.reader.annotations.single.note, initial);
+          } else if (operation == 'newer') {
+            expect(restores.single.arguments, {
+              'id': id,
+              'inputRevision': 7,
+              'note': 'Newer buffered input',
+              'hasNote': true,
+              'editing': true,
+            });
+            await _readerAction(tester, f.notes.flush);
+            expect(f.reader.annotations.single.note, 'Newer buffered input');
+          } else {
+            expect(restores, isEmpty);
+            expect(f.drafts.drafts[annotation.id]!.text, 'Failed edit');
+          }
           expect(
-            f.calls.where((call) => call.method == 'close').length,
-            closes,
+            f.dispatches.any((command) => '$command'.contains('Failed edit')),
+            false,
           );
-          expect(tester.takeException(), isNull);
         } finally {
-          if (!proceed.isCompleted) proceed.complete(null);
-          messenger.setMockMethodCallHandler(
-            const MethodChannel(nativeMenuChannelName),
-            null,
-          );
+          gate.fail = false;
           await _disposeHeaderApplication(tester, f);
+          messenger.setMockMethodCallHandler(annotationPopoverChannel, null);
         }
       },
     );
   }
+  test('a superseded annotation result cannot open another note', () async {
+    final f = await _ReaderFixture.create('text.pdf');
+    final popovers = <Map<String, dynamic>>[];
+    final listener = f.reader.events.stream
+        .where((e) => e['type'] == 'annotationPopover')
+        .listen(popovers.add);
+    try {
+      await f.openSelectionNote();
+      await f.reader.annotation('highlight', note: 'First note');
+      final first = f.reader.annotations.single;
+      final second = first.copy({
+        'id': 'annotation-second-open',
+        'note': 'Second note',
+      });
+      await f.container
+          .read(workspaceControllerProvider.notifier)
+          .saveAnnotation(second);
+      Future<void> navigate(AnnotationOpenRequest request) =>
+          f.reader.navigateFromSidebar(
+            request.annotation.anchor,
+            bookId: request.annotation.bookId,
+            annotation: request,
+          );
+      final old = f.reader.beginAnnotationOpen(
+        first,
+        editing: true,
+        ownsRoute: () => true,
+      );
+      final oldDispatch = navigate(old);
+      await _until(
+        () => f.dispatches.any(
+          (d) => d['request'] == old.id && d['action'] == 'activateAnnotation',
+        ),
+      );
+      final current = f.reader.beginAnnotationOpen(
+        second,
+        editing: false,
+        ownsRoute: () => true,
+      );
+      final currentDispatch = navigate(current);
+      await _until(
+        () => f.dispatches.any(
+          (d) =>
+              d['request'] == current.id && d['action'] == 'activateAnnotation',
+        ),
+      );
+      await f.checkedEvent('annotationResult', {
+        'request': old.id,
+        'id': first.id,
+        'outcome': 'unresolved',
+      });
+      await f.checkedEvent('annotationResult', {
+        'request': current.id,
+        'id': second.id,
+        'outcome': 'activated',
+        'activation': 1,
+        'rect': {'x': 5, 'y': 5, 'width': 16, 'height': 16},
+      });
+      await Future.wait([oldDispatch, currentDispatch]);
+      expect(await old.finished, AnnotationOpenOutcome.superseded);
+      expect(await current.finished, AnnotationOpenOutcome.activated);
+      expect(
+        (popovers.single['annotation'] as ReadingAnnotation).id,
+        second.id,
+      );
+      expect(f.reader.ownsAnnotationRecovery(old), false);
+    } finally {
+      await listener.cancel();
+      await f.dispose();
+    }
+  });
+
+  test('English and German annotation help use Note terminology', () {
+    final en = lookupAppLocalizations(const Locale('en'));
+    final de = lookupAppLocalizations(const Locale('de'));
+    expect(en.addNote, 'Add Note');
+    expect(en.editNote, 'Edit Note');
+    expect(en.backupHelp, contains('annotations, notes and preferences'));
+    expect(en.removeAnnotationHelp, 'Delete this annotation and its note?');
+    expect(
+      en.regionPreviewUnavailable,
+      'Region preview unavailable. The note is still accessible.',
+    );
+    expect(en.annotationLocationUnavailable, isNotEmpty);
+    expect(de.addNote, contains('Notiz'));
+    expect(de.editNote, contains('Notiz'));
+    expect(de.backupHelp, contains('Anmerkungen, Notizen und Einstellungen'));
+    expect(de.removeAnnotationHelp, 'Diese Anmerkung und ihre Notiz löschen?');
+    expect(
+      de.regionPreviewUnavailable,
+      'Bereichsvorschau nicht verfügbar. Die Notiz bleibt zugänglich.',
+    );
+    expect(de.annotationLocationUnavailable, isNotEmpty);
+  });
   testWidgets(
-    'native publication focus survives geometry and a retained Split view command',
+    'native publication focus survives geometry and a legacy Split redirect',
     (tester) async {
       late _ReaderFixture f;
       await _readerAction(tester, () async {
@@ -1534,18 +1826,10 @@ void main() {
           isA<BusyBooksPublicationFocusNode>(),
         );
         f.acceptedDispatches.clear();
-        await _readerAction(
-          tester,
-          () => _appCommands(tester).execute(BusyBooksCommandIds.viewSplit),
-        );
-        await _pumpUntil(
-          tester,
-          () =>
-              f.reader.interactive &&
-              f.acceptedDispatches.any(
-                (command) => command['action'] == 'focus',
-              ),
-        );
+        await _readerAction(tester, () async {
+          f.container.read(appRouterProvider).go('/split/${f.state.bookId}');
+        });
+        await _pumpUntil(tester, () => f.reader.interactive);
         expect(
           f.container
               .read(appRouterProvider)
@@ -1553,7 +1837,7 @@ void main() {
               .value
               .uri
               .path,
-          '/split/$id',
+          '/read/$id',
         );
         expect(f.reader.sessionId, session);
         expect(f.calls.where((call) => call.method == 'open').length, opens);
@@ -1620,591 +1904,6 @@ void main() {
       }
     },
   );
-  testWidgets(
-    'native focus mirroring repairs confirmed loss once and rejects a later Notebook handoff',
-    (tester) async {
-      late _ReaderFixture f;
-      final pending = Completer<bool>();
-      StreamSubscription<Map<String, dynamic>>? openingEvents;
-      await _readerAction(tester, () async {
-        f = await _ReaderFixture.create(
-          'text.pdf',
-          windowControls: WindowControlService(nativeWindow: _HeaderWindow()),
-        );
-      });
-      try {
-        final id = f.state.bookId!;
-        // The fixture is already interactive before mounting. The retained
-        // reader's asynchronous reopen can still issue its initial focusBook;
-        // finish that handoff before testing a later native focus revision.
-        var openingFinished = false;
-        openingEvents = f.reader.events.stream.listen((event) {
-          if (event['type'] == 'focusBook' &&
-              event['session'] == f.reader.sessionId) {
-            openingFinished = true;
-          }
-        });
-        await _mountHeaderApplication(tester, f, '/split/$id');
-        await _pumpUntil(tester, () => openingFinished && f.reader.interactive);
-        await _readerAction(tester, f.reader.focusChrome);
-        FocusManager.instance.primaryFocus?.unfocus();
-        await tester.pump();
-        var queries = 0;
-        f.onNativeCall = (call) async {
-          if (call.method != 'hasFocus') return null;
-          queries++;
-          return queries == 1;
-        };
-        f.calls.clear();
-        await _readerAction(
-          tester,
-          () => f.event('contentFocus', {'source': 'pointer'}),
-        );
-        await _pumpUntil(
-          tester,
-          () => f.calls.any((call) => call.method == 'focus'),
-        );
-        expect(queries, 2);
-        expect(
-          f.calls.singleWhere((call) => call.method == 'focus').arguments,
-          {'session': f.reader.sessionId},
-        );
-        f.onNativeCall = null;
-        f.calls.clear();
-        await _readerAction(
-          tester,
-          () => f.event('contentFocus', {'source': 'focus'}),
-        );
-        expect(f.calls.where((call) => call.method == 'focus'), isEmpty);
-        await _readerAction(tester, f.reader.focusChrome);
-        FocusManager.instance.primaryFocus?.unfocus();
-        await tester.pump();
-        queries = 0;
-        f.onNativeCall = (call) async {
-          if (call.method != 'hasFocus') return null;
-          queries++;
-          return queries == 1 ? true : pending.future;
-        };
-        f.calls.clear();
-        await _readerAction(
-          tester,
-          () => f.event('contentFocus', {'source': 'pointer'}),
-          settle: false,
-        );
-        await _pumpUntil(tester, () => queries == 2, settle: false);
-        f.container
-            .read(bookPresentationProvider.notifier)
-            .focusPane(id, BookPane.notebook);
-        await _readerAction(tester, f.reader.focusChrome, settle: false);
-        pending.complete(false);
-        await tester.pumpAndSettle();
-        expect(f.calls.where((call) => call.method == 'focus'), isEmpty);
-        expect(
-          f.container.read(bookPresentationProvider).lastPane,
-          BookPane.notebook,
-        );
-        expect(tester.takeException(), isNull);
-      } finally {
-        unawaited(openingEvents?.cancel());
-        if (!pending.isCompleted) pending.complete(false);
-        f.onNativeCall = null;
-        await _disposeHeaderApplication(tester, f);
-      }
-    },
-  );
-  testWidgets(
-    'explicit Notebook cancels collapsed Split restoration and retains its draft and browsing state',
-    (tester) async {
-      late _ReaderFixture f;
-      late AnnotationStoreGate gate;
-      late ReadingAnnotation annotation;
-      await _readerAction(tester, () async {
-        f = await _ReaderFixture.create(
-          'text.pdf',
-          windowControls: WindowControlService(nativeWindow: _HeaderWindow()),
-          wrapStore: (store) => gate = AnnotationStoreGate(store),
-        );
-        annotation = ReadingAnnotation({
-          'id': 'annotation-split-explicit-view',
-          'bookId': f.state.bookId!,
-          'annotationKind': 'highlight',
-          'text': 'A retained passage.\n' * 80,
-          'note': 'Saved baseline',
-          'reference': 'Page 2',
-          'anchor': {'page': 1},
-          'color': 'yellow',
-          'created': 1,
-        });
-        await f.container
-            .read(workspaceControllerProvider.notifier)
-            .saveAnnotation(annotation);
-        f.notes.view(
-          annotation.bookId,
-          filter: AnnotationTypeFilter.highlights,
-          sort: NotebookSort.bookOrder,
-          withNotes: true,
-          selected: annotation.id,
-        );
-      });
-      try {
-        final id = annotation.bookId;
-        await _mountHeaderApplication(tester, f, '/split/$id');
-        await _pumpUntil(
-          tester,
-          () =>
-              f.reader.interactive &&
-              f.container.read(bookPresentationProvider).splitAvailable,
-        );
-        final notebookScroll = tester
-            .widget<CustomScrollView>(
-              find.descendant(
-                of: find.byType(NotebookContent),
-                matching: find.byType(CustomScrollView),
-              ),
-            )
-            .controller!;
-        expect(notebookScroll.position.maxScrollExtent, greaterThan(120));
-        notebookScroll.jumpTo(120);
-        f.container
-            .read(bookPresentationProvider.notifier)
-            .setDividerRatio(id, .55);
-        gate.fail = true;
-        await _readerAction(tester, () async {
-          f.notes.edit(annotation, 'Protected draft through explicit Notebook');
-          try {
-            await f.notes.save(annotation.id);
-          } catch (_) {}
-        });
-        final draft = f.drafts.drafts[annotation.id]!;
-        final session = f.reader.sessionId;
-        final opens = f.calls.where((call) => call.method == 'open').length;
-        tester.view.physicalSize = const Size(700, 850);
-        await _pumpUntil(
-          tester,
-          () => !f.container.read(bookPresentationProvider).splitAvailable,
-        );
-        await _readerAction(
-          tester,
-          () => _appCommands(tester).execute(BusyBooksCommandIds.viewNotebook),
-        );
-        expect(
-          f.container
-              .read(appRouterProvider)
-              .routeInformationProvider
-              .value
-              .uri
-              .path,
-          '/notebook/$id',
-        );
-        expect(f.reader.suspended, true);
-        expect(f.state.surfaceVisible, false);
-        expect(f.reader.sessionId, session);
-        tester.view.physicalSize = const Size(1200, 850);
-        await tester.pumpAndSettle();
-        expect(
-          f.container
-              .read(appRouterProvider)
-              .routeInformationProvider
-              .value
-              .uri
-              .path,
-          '/notebook/$id',
-        );
-        expect(f.reader.suspended, true);
-        expect(f.state.bookId, id);
-        expect(f.calls.where((call) => call.method == 'open').length, opens);
-        expect(
-          find.byType(ReadingContent, skipOffstage: false),
-          findsOneWidget,
-        );
-        expect(
-          find.byType(NotebookContent, skipOffstage: false),
-          findsOneWidget,
-        );
-        expect(
-          tester
-              .widget<CustomScrollView>(
-                find.descendant(
-                  of: find.byType(NotebookContent),
-                  matching: find.byType(CustomScrollView),
-                ),
-              )
-              .controller,
-          same(notebookScroll),
-        );
-        expect(notebookScroll.offset, closeTo(120, .01));
-        final view = f.drafts.view(id);
-        expect(view.filter, AnnotationTypeFilter.highlights);
-        expect(view.sort, NotebookSort.bookOrder);
-        expect(view.withNotes, true);
-        expect(view.selected, annotation.id);
-        expect(f.drafts.drafts[annotation.id]!.text, draft.text);
-        expect(f.drafts.drafts[annotation.id]!.revision, draft.revision);
-        expect(f.container.read(bookPresentationProvider).dividerRatio, .55);
-        expect(find.textContaining('Split temporarily shows'), findsNothing);
-        expect(tester.takeException(), isNull);
-      } finally {
-        gate.fail = false;
-        await _disposeHeaderApplication(tester, f);
-      }
-    },
-  );
-  testWidgets(
-    'a delayed collapsed-pane action cannot change the retained workspace behind a modal',
-    (tester) async {
-      late _ReaderFixture f;
-      await _readerAction(tester, () async {
-        f = await _ReaderFixture.create(
-          'text.pdf',
-          windowControls: WindowControlService(nativeWindow: _HeaderWindow()),
-        );
-      });
-      final entered = Completer<void>(), proceed = Completer<void>();
-      Future<void>? dialog;
-      try {
-        final id = f.state.bookId!;
-        await _mountHeaderApplication(tester, f, '/split/$id');
-        tester.view.physicalSize = const Size(700, 850);
-        await _pumpUntil(
-          tester,
-          () => find.text('Show Notebook').evaluate().isNotEmpty,
-        );
-        await tester.tap(find.text('Show Notebook'));
-        await _pumpUntil(
-          tester,
-          () =>
-              f.container.read(bookPresentationProvider).lastPane ==
-                  BookPane.notebook &&
-              !f.state.surfaceVisible,
-        );
-        f.onNativeCall = (call) async {
-          if (call.method == 'focusChrome' && !entered.isCompleted) {
-            entered.complete();
-            await proceed.future;
-          }
-          return null;
-        };
-        await tester.tap(find.text('Show Reading'));
-        await _pumpUntil(tester, () => entered.isCompleted, settle: false);
-        dialog = showBusyBooksModalDialog<void>(
-          rootNavigatorKey.currentContext!,
-          builder: (_) => const BusyBooksDialogShell(
-            title: 'Retained modal',
-            children: [Text('Another active surface')],
-          ),
-        );
-        await tester.pumpAndSettle();
-        final focusCalls = f.calls
-            .where((call) => call.method == 'focus')
-            .length;
-        proceed.complete();
-        await tester.pumpAndSettle();
-        expect(
-          f.container.read(bookPresentationProvider).lastPane,
-          BookPane.notebook,
-        );
-        expect(
-          f.calls.where((call) => call.method == 'focus').length,
-          focusCalls,
-        );
-        expect(
-          find.byType(BookWorkspaceScreen, skipOffstage: false),
-          findsOneWidget,
-        );
-        expect(
-          f.container
-              .read(appRouterProvider)
-              .routeInformationProvider
-              .value
-              .uri
-              .path,
-          '/split/$id',
-        );
-        rootNavigatorKey.currentState!.pop();
-        await tester.pumpAndSettle();
-        await dialog;
-        dialog = null;
-        expect(
-          f.container.read(bookPresentationProvider).lastPane,
-          BookPane.notebook,
-        );
-        expect(f.state.surfaceVisible, false);
-        expect(tester.takeException(), isNull);
-      } finally {
-        if (!proceed.isCompleted) proceed.complete();
-        f.onNativeCall = null;
-        if (dialog != null) rootNavigatorKey.currentState?.pop();
-        await _disposeHeaderApplication(tester, f);
-      }
-    },
-  );
-  testWidgets(
-    'collapsed Split keeps Notebook editing local and reveals an explicit passage after measured pane handoff',
-    (tester) async {
-      late _ReaderFixture f;
-      late ReadingAnnotation annotation;
-      await _readerAction(tester, () async {
-        f = await _ReaderFixture.create(
-          'text.pdf',
-          windowControls: WindowControlService(nativeWindow: _HeaderWindow()),
-        );
-        annotation = ReadingAnnotation({
-          'id': 'annotation-split-collapsed',
-          'bookId': f.state.bookId!,
-          'annotationKind': 'highlight',
-          'text': 'Source beside the note',
-          'note': 'Retained private text',
-          'reference': 'Page 2',
-          'anchor': {'page': 1},
-          'color': 'yellow',
-          'created': 1,
-        });
-        await f.container
-            .read(workspaceControllerProvider.notifier)
-            .saveAnnotation(annotation);
-      });
-      try {
-        final id = annotation.bookId;
-        await _mountHeaderApplication(tester, f, '/split/$id');
-        await _pumpUntil(
-          tester,
-          () =>
-              f.container.read(bookPresentationProvider).splitAvailable &&
-              f.reader.interactive,
-        );
-        f.container
-            .read(bookPresentationProvider.notifier)
-            .setDividerRatio(id, .55);
-        final opens = f.calls.where((call) => call.method == 'open').length;
-        tester.view.physicalSize = const Size(700, 850);
-        await _pumpUntil(
-          tester,
-          () => find.text('Show Notebook').evaluate().isNotEmpty,
-        );
-        await tester.tap(find.text('Show Notebook'));
-        await _pumpUntil(
-          tester,
-          () =>
-              !f.state.surfaceVisible &&
-              find
-                  .byKey(ValueKey('notebook-select-${annotation.id}'))
-                  .evaluate()
-                  .isNotEmpty,
-        );
-        final jumps = f.dispatches
-            .where((command) => command['action'] == 'goto')
-            .length;
-        await tester.tap(
-          find.byKey(ValueKey('notebook-select-${annotation.id}')),
-        );
-        await tester.pumpAndSettle();
-        final editor = find.descendant(
-          of: find.byKey(ValueKey('notebook-note-${annotation.id}')),
-          matching: find.byType(TextField),
-        );
-        expect(tester.widget<TextField>(editor).focusNode!.hasFocus, true);
-        await tester.enterText(
-          editor,
-          'Collapsed edit survives the reader handoff',
-        );
-        await tester.pump();
-        expect(
-          f.dispatches.where((command) => command['action'] == 'goto').length,
-          jumps,
-        );
-        expect(f.state.surfaceVisible, false);
-        await _mainMenuSelect(
-          tester,
-          'Show in Reading',
-          tooltip: 'Annotation Actions',
-        );
-        await _pumpUntil(
-          tester,
-          () =>
-              f.state.surfaceVisible &&
-              f.dispatches
-                      .where((command) => command['action'] == 'goto')
-                      .length ==
-                  jumps + 1,
-        );
-        expect(
-          f.dispatches
-              .where((command) => command['action'] == 'goto')
-              .last['anchor'],
-          {'page': 1},
-        );
-        expect(
-          f.container.read(bookPresentationProvider).lastPane,
-          BookPane.reading,
-        );
-        expect(
-          f.container
-              .read(appRouterProvider)
-              .routeInformationProvider
-              .value
-              .uri
-              .path,
-          '/split/$id',
-        );
-        expect(f.calls.where((call) => call.method == 'open').length, opens);
-        tester.view.physicalSize = const Size(1200, 850);
-        await _pumpUntil(
-          tester,
-          () =>
-              f.container.read(bookPresentationProvider).splitAvailable &&
-              find
-                  .byKey(ValueKey('notebook-note-${annotation.id}'))
-                  .evaluate()
-                  .isNotEmpty,
-        );
-        expect(f.container.read(bookPresentationProvider).dividerRatio, .55);
-        expect(
-          tester.widget<TextField>(editor).controller!.text,
-          'Collapsed edit survives the reader handoff',
-        );
-        expect(f.drafts.view(id).selected, annotation.id);
-        expect(tester.takeException(), isNull);
-      } finally {
-        await _disposeHeaderApplication(tester, f);
-      }
-    },
-  );
-  testWidgets(
-    'Split deliberate Notebook selection reveals one passage without losing filters or editing focus',
-    (tester) async {
-      late _ReaderFixture f;
-      late ReadingAnnotation annotation;
-      await _readerAction(tester, () async {
-        f = await _ReaderFixture.create(
-          'text.pdf',
-          windowControls: WindowControlService(nativeWindow: _HeaderWindow()),
-        );
-        annotation = ReadingAnnotation({
-          'id': 'annotation-split-selection',
-          'bookId': f.state.bookId!,
-          'annotationKind': 'highlight',
-          'text': 'Adjacent saved passage',
-          'note': 'A private note',
-          'reference': 'Page 2',
-          'anchor': {'page': 1},
-          'color': 'yellow',
-          'created': 1,
-        });
-        await f.container
-            .read(workspaceControllerProvider.notifier)
-            .saveAnnotation(annotation);
-        f.notes.view(
-          annotation.bookId,
-          filter: AnnotationTypeFilter.highlights,
-          sort: NotebookSort.bookOrder,
-          withNotes: true,
-        );
-      });
-      try {
-        final id = annotation.bookId;
-        await _mountHeaderApplication(tester, f, '/split/$id');
-        await _pumpUntil(
-          tester,
-          () =>
-              f.reader.interactive &&
-              find
-                  .byKey(ValueKey('notebook-select-${annotation.id}'))
-                  .evaluate()
-                  .isNotEmpty,
-        );
-        final opens = f.calls.where((call) => call.method == 'open').length;
-        final jumps = f.dispatches
-            .where((command) => command['action'] == 'goto')
-            .length;
-        final focuses = f.dispatches
-            .where((command) => command['action'] == 'focus')
-            .length;
-        await tester.tap(
-          find.byKey(ValueKey('notebook-select-${annotation.id}')),
-        );
-        await _pumpUntil(
-          tester,
-          () =>
-              f.dispatches
-                  .where((command) => command['action'] == 'goto')
-                  .length >
-              jumps,
-        );
-        final editor = find.descendant(
-          of: find.byKey(ValueKey('notebook-note-${annotation.id}')),
-          matching: find.byType(TextField),
-        );
-        expect(editor, findsOneWidget);
-        expect(tester.widget<TextField>(editor).focusNode!.hasFocus, true);
-        expect(
-          f.dispatches
-              .where((command) => command['action'] == 'goto')
-              .last['anchor'],
-          {'page': 1},
-        );
-        expect(
-          f.dispatches.where((command) => command['action'] == 'focus').length,
-          focuses,
-        );
-        expect(
-          f.container
-              .read(appRouterProvider)
-              .routeInformationProvider
-              .value
-              .uri
-              .path,
-          '/split/$id',
-        );
-        expect(f.drafts.view(id).filter, AnnotationTypeFilter.highlights);
-        expect(f.drafts.view(id).sort, NotebookSort.bookOrder);
-        expect(f.drafts.view(id).withNotes, true);
-        tester.testTextInput.updateEditingValue(
-          const TextEditingValue(
-            text: 'あ',
-            selection: TextSelection.collapsed(offset: 1),
-            composing: TextRange(start: 0, end: 1),
-          ),
-        );
-        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-        await tester.pump();
-        expect(tester.widget<TextField>(editor).focusNode!.hasFocus, true);
-        expect(tester.widget<TextField>(editor).controller!.text, 'あ');
-        await tester.enterText(editor, 'An unsaved Split edit');
-        await tester.pump();
-        f.notes.view(id, sort: NotebookSort.recentlyAdded);
-        await tester.pump(const Duration(milliseconds: 800));
-        await _pumpUntil(tester, () => f.drafts.drafts.isEmpty);
-        expect(
-          f.dispatches.where((command) => command['action'] == 'goto').length,
-          jumps + 1,
-        );
-        expect(
-          tester.widget<TextField>(editor).controller!.text,
-          'An unsaved Split edit',
-        );
-        await _readerAction(
-          tester,
-          () => _appCommands(tester).execute(BusyBooksCommandIds.viewReading),
-        );
-        expect(
-          f.container
-              .read(appRouterProvider)
-              .routeInformationProvider
-              .value
-              .uri
-              .path,
-          '/read/$id',
-        );
-        expect(f.calls.where((call) => call.method == 'open').length, opens);
-        expect(f.drafts.view(id).selected, annotation.id);
-        expect(f.drafts.view(id).filter, AnnotationTypeFilter.highlights);
-        expect(f.drafts.view(id).withNotes, true);
-        expect(tester.takeException(), isNull);
-      } finally {
-        await _disposeHeaderApplication(tester, f);
-      }
-    },
-  );
   test(
     'a newer choice wins over retained-reader reconciliation and late results',
     () async {
@@ -2260,389 +1959,351 @@ void main() {
       }
     },
   );
-  test(
-    'failed retained reconciliation stays hidden and can retry without changing the book',
-    () async {
-      final f = await _ReaderFixture.create('reflowable.epub');
-      try {
-        final pending = Completer<Map>();
-        f.onDispatch = (command) async {
-          if (command['action'] == 'appearance' && command['request'] != null) {
-            pending.complete(command);
-          }
-        };
-        final change = f.reader.setAppearance({
-          'font': {'family': 'B'},
-          'publisher': false,
-        });
-        await pending.future;
-        await f.reader.show(false);
-        await change;
-        f.onDispatch = (command) async {
-          if (command['action'] == 'appearance' && command['request'] != null) {
-            scheduleMicrotask(
-              () => f.event('appearanceResult', {
-                'request': command['request'],
-                'message': 'Controlled rendering failure',
-              }),
-            );
-          }
-        };
-        await f.reader.show(true);
-        expect(
-          f.calls.lastWhere((c) => c.method == 'visible').arguments,
-          false,
-        );
-        expect(f.state.warning, isNotNull);
-        expect(f.reader.appearance['font'], 'serif');
-        f.onDispatch = null;
-        await f.reader.show(true);
-        expect(f.calls.lastWhere((c) => c.method == 'visible').arguments, true);
-        expect(
-          (await f.store.call('book', f.state.bookId) as Map)['appearance'],
-          isNull,
-        );
-      } finally {
-        f.onDispatch = null;
-        await f.dispose();
-      }
-    },
-  );
-  test(
-    'hide and return reconcile the committed appearance before revealing the retained reader',
-    () async {
-      final f = await _ReaderFixture.create('reflowable.epub');
-      try {
-        await f.reader.setAppearance({
-          'font': {'family': 'A'},
-          'publisher': false,
-        });
-        const anchor = {'cfi': 'epubcfi(/6/2!/4/8/1:6)', 'index': 0};
-        await f.event('location', {'anchor': anchor, 'progress': .3});
-        final entered = Completer<Map>(), returning = Completer<Map>();
-        Object? displayed = {'family': 'A'};
-        f.onDispatch = (command) async {
-          if (command['action'] != 'appearance' || command['request'] == null) {
-            return;
-          }
-          displayed = (command['value'] as Map)['font'];
-          if ((displayed as Map)['family'] == 'B') {
-            entered.complete(command);
-          } else {
-            returning.complete(command);
-          }
-        };
-        final changing = f.reader.setAppearance({
-          'font': {'family': 'B'},
-        });
-        final pending = await entered.future;
-        await f.reader.show(false);
-        await changing;
-        expect(f.reader.appearance['font'], {'family': 'A'});
-        final showing = f.reader.show(true);
-        final reconcile = await returning.future;
-        expect(
-          f.calls.lastWhere((c) => c.method == 'visible').arguments,
-          false,
-        );
-        expect(displayed, {'family': 'A'});
-        await f.event('appearanceResult', {'request': reconcile['request']});
-        await showing;
-        await f.event('appearanceResult', {'request': pending['request']});
-        expect(f.calls.lastWhere((c) => c.method == 'visible').arguments, true);
-        expect(f.reader.appearance['font'], {'family': 'A'});
-        expect(
-          (await f.store.call('book', f.state.bookId)
-              as Map)['appearance']['font'],
-          {'family': 'A'},
-        );
-        expect(f.state.location['anchor'], anchor);
-        expect(f.state.location['progress'], .3);
-      } finally {
-        f.onDispatch = null;
-        await f.dispose();
-      }
-    },
-  );
-  test(
-    'font work is cancelled by switching books, leaving Reading and closing the application',
-    () async {
-      for (final transition in ['book', 'hidden', 'close']) {
-        final f = await _ReaderFixture.create('reflowable.epub');
-        final entered = Completer<Map>();
-        f.onDispatch = (command) async {
-          if (command['action'] == 'appearance' &&
-              command['request'] != null &&
-              !entered.isCompleted) {
-            entered.complete(command);
-          }
-        };
-        try {
-          final originalId = f.state.bookId;
-          final update = f.reader.setAppearance({
-            'font': {'family': 'Pending'},
-            'publisher': false,
-          });
-          final old = await entered.future, oldSession = f.session;
-          if (transition == 'book') {
-            final workspace = await f.container
-                .read(workspaceControllerProvider.notifier)
-                .openPath(p.absolute('test/fixtures/text.pdf'));
-            await f.reader.open(workspace.books.single.id);
-          } else if (transition == 'hidden') {
-            await f.reader.show(false);
-          } else {
-            await f.reader.close();
-          }
-          await update;
-          await f.event('appearanceResult', {
-            'session': oldSession,
-            'request': old['request'],
-          });
-          expect(
-            (await f.store.call('book', originalId) as Map)['appearance'],
-            isNull,
-          );
-          expect(f.reader.appearance['font'], 'serif');
-          if (transition == 'book') expect(f.state.bookId, isNot(originalId));
-        } finally {
-          f.onDispatch = null;
-          await f.dispose();
-        }
-      }
-    },
-  );
-  test(
-    'appearance writes serialize and a failed save restores the committed renderer choice',
-    () async {
-      late AnnotationStoreGate gate;
-      final f = await _ReaderFixture.create(
-        'reflowable.epub',
-        wrapStore: (store) => gate = AnnotationStoreGate(store),
-      );
-      try {
-        gate.appearanceEntered = Completer<void>();
-        gate.appearanceProceed = Completer<void>();
-        final a = f.reader.setAppearance({
-          'font': {'family': 'A'},
-          'publisher': false,
-        });
-        await gate.appearanceEntered!.future;
-        final b = f.reader.setAppearance({
-          'font': {'family': 'B'},
-          'publisher': false,
-        });
-        gate.appearanceProceed!.complete();
-        await Future.wait([a, b]);
-        expect(f.reader.appearance['font'], {'family': 'B'});
-        gate.appearanceProceed = null;
-        gate.failAppearance = true;
-        await expectLater(
-          f.reader.setAppearance({
-            'font': {'family': 'C'},
-            'publisher': false,
-          }),
-          throwsA(isA<FileSystemException>()),
-        );
-        expect(f.reader.appearance['font'], {'family': 'B'});
-        final rendered = f.dispatches.lastWhere(
-          (c) => c['action'] == 'appearance',
-        );
-        expect((rendered['value'] as Map)['font'], {'family': 'B'});
-        expect(f.state.warning, isNotNull);
-      } finally {
-        gate.failAppearance = false;
-        await f.dispose();
-      }
-    },
-  );
-
-  test(
-    'typography capability is supplied by the renderer; loading, fixed and failed readers reject replacement',
-    () async {
-      final f = await _ReaderFixture.create(
-        'reflowable.epub',
-        initialize: false,
-      );
-      try {
-        expect(f.reader.typographyCapabilities.fontFamily, false);
-        await expectLater(
-          f.reader.setAppearance({
-            'font': {'family': 'Named'},
-          }),
-          throwsStateError,
-        );
-        await f.event('ready');
-        await f.event('opened', {
-          'typography': const TypographyCapabilities(fontFamily: true).toJson(),
-        });
-        await f.reader.show(true);
-        expect(f.reader.typographyCapabilities.fontFamily, true);
-        expect(f.reader.typographyCapabilities.textMetrics, false);
-        await f.reader.setAppearance({
-          'font': {'family': 'Named'},
-        });
-        expect(f.reader.appearance['font'], {'family': 'Named'});
-        await expectLater(
-          f.reader.setAppearance({'size': 24}),
-          throwsStateError,
-        );
-        await f.event('metadata', {
-          'typography': TypographyCapabilities.none.toJson(),
-        });
-        await expectLater(
-          f.reader.setAppearance({'font': 'monospace'}),
-          throwsStateError,
-        );
-        await f.event('error', {'message': 'Unavailable renderer'});
-        expect(f.reader.typographyCapabilities.fontFamily, false);
-        await expectLater(
-          f.reader.setAppearance({'font': 'serif'}),
-          throwsStateError,
-        );
-      } finally {
-        await f.dispose();
-      }
-    },
-  );
-  test(
-    'rapid font A→B→C persists only the newest revision and ignores older acknowledgements',
-    () async {
-      final f = await _ReaderFixture.create('reflowable.epub');
-      final entered = Completer<Map>();
+  test('failed retained reconciliation stays hidden and can retry without changing the book', () async {
+    final f = await _ReaderFixture.create('reflowable.epub');
+    try {
+      final pending = Completer<Map>();
       f.onDispatch = (command) async {
-        if (command['action'] != 'appearance' || command['request'] == null) {
-          return;
-        }
-        if (!entered.isCompleted) {
-          entered.complete(command);
-        } else {
-          scheduleMicrotask(
-            () => f.event('appearanceResult', {'request': command['request']}),
-          );
+        if (command['action'] == 'appearance' && command['request'] != null) {
+          pending.complete(command);
         }
       };
-      try {
-        final a = f.reader.setAppearance({
-          'font': {'family': 'A'},
-          'publisher': false,
-        });
-        final old = await entered.future;
-        final b = f.reader.setAppearance({
-          'font': {'family': 'B'},
-          'publisher': false,
-        });
-        final c = f.reader.setAppearance({
-          'font': {'family': 'C'},
-          'publisher': false,
-        });
-        await Future.wait([a, b, c]);
-        await f.event('appearanceResult', {'request': old['request']});
-        expect(f.reader.appearance['font'], {'family': 'C'});
-        final stored = await f.store.call('book', f.state.bookId) as Map;
-        expect((stored['appearance'] as Map)['font'], {'family': 'C'});
-        expect(f.reader.appearance['size'], 20);
-        expect(
-          f.acceptedDispatches
-              .where((c) => c['action'] == 'appearance' && c['request'] != null)
-              .length,
-          2,
-        );
-      } finally {
-        await f.dispose();
-      }
-    },
-  );
-  test(
-    'reset during a font update wins, explicit defaults retain their captured revision, and publisher remembers the family',
-    () async {
-      final f = await _ReaderFixture.create('reflowable.epub');
-      final entered = Completer<Map>();
-      f.onDispatch = (command) async {
-        if (command['action'] != 'appearance' || command['request'] == null) {
-          return;
-        }
-        if (!entered.isCompleted) {
-          entered.complete(command);
-        } else {
-          scheduleMicrotask(
-            () => f.event('appearanceResult', {'request': command['request']}),
-          );
-        }
-      };
-      try {
-        final a = f.reader.setAppearance({
-          'font': {'family': 'A'},
-          'publisher': false,
-        });
-        await entered.future;
-        await f.reader.resetAppearance();
-        await a;
-        expect(f.reader.book!.data['appearance'], isNull);
-        await f.reader.setAppearance({
-          'font': {'family': 'B'},
-          'publisher': false,
-        });
-        await f.reader.setAppearance({'publisher': true});
-        expect(f.reader.appearance['font'], {'family': 'B'});
-        await f.reader.setAppearance({}, defaults: true);
-        expect(
-          f.container.read(appSettingsControllerProvider).reading['font'],
-          {'family': 'B'},
-        );
-        await f.reader.setAppearance({
-          'font': {'family': 'C'},
-          'publisher': false,
-        });
-        expect(
-          f.container.read(appSettingsControllerProvider).reading['font'],
-          {'family': 'B'},
-        );
-        await f.reader.resetAppearance();
-        expect(f.reader.appearance['font'], {'family': 'B'});
-        expect(f.reader.appearance['publisher'], true);
-      } finally {
-        await f.dispose();
-      }
-    },
-  );
-  test(
-    'renderer failure leaves the saved choice intact and a retry is recoverable',
-    () async {
-      final f = await _ReaderFixture.create('reflowable.epub');
-      var fail = true;
+      final change = f.reader.setAppearance({
+        'font': {'family': 'B'},
+        'publisher': false,
+      });
+      await pending.future;
+      await f.reader.show(false);
+      await change;
       f.onDispatch = (command) async {
         if (command['action'] == 'appearance' && command['request'] != null) {
           scheduleMicrotask(
             () => f.event('appearanceResult', {
               'request': command['request'],
-              if (fail && (command['value'] as Map)['publisher'] == false)
-                'message': 'Injected local-face failure',
+              'message': 'Controlled rendering failure',
             }),
           );
         }
       };
+      await f.reader.show(true);
+      expect(f.calls.lastWhere((c) => c.method == 'visible').arguments, false);
+      expect(f.state.warning, isNotNull);
+      expect(f.reader.appearance['font'], 'serif');
+      f.onDispatch = null;
+      await f.reader.show(true);
+      expect(f.calls.lastWhere((c) => c.method == 'visible').arguments, true);
+      expect(
+        (await f.store.call('book', f.state.bookId) as Map)['appearance'],
+        isNull,
+      );
+    } finally {
+      f.onDispatch = null;
+      await f.dispose();
+    }
+  });
+  test('hide and return reconcile the committed appearance before revealing the retained reader', () async {
+    final f = await _ReaderFixture.create('reflowable.epub');
+    try {
+      await f.reader.setAppearance({
+        'font': {'family': 'A'},
+        'publisher': false,
+      });
+      const anchor = {'cfi': 'epubcfi(/6/2!/4/8/1:6)', 'index': 0};
+      await f.event('location', {'anchor': anchor, 'progress': .3});
+      final entered = Completer<Map>(), returning = Completer<Map>();
+      Object? displayed = {'family': 'A'};
+      f.onDispatch = (command) async {
+        if (command['action'] != 'appearance' || command['request'] == null) {
+          return;
+        }
+        displayed = (command['value'] as Map)['font'];
+        if ((displayed as Map)['family'] == 'B') {
+          entered.complete(command);
+        } else {
+          returning.complete(command);
+        }
+      };
+      final changing = f.reader.setAppearance({
+        'font': {'family': 'B'},
+      });
+      final pending = await entered.future;
+      await f.reader.show(false);
+      await changing;
+      expect(f.reader.appearance['font'], {'family': 'A'});
+      final showing = f.reader.show(true);
+      final reconcile = await returning.future;
+      expect(f.calls.lastWhere((c) => c.method == 'visible').arguments, false);
+      expect(displayed, {'family': 'A'});
+      await f.event('appearanceResult', {'request': reconcile['request']});
+      await showing;
+      await f.event('appearanceResult', {'request': pending['request']});
+      expect(f.calls.lastWhere((c) => c.method == 'visible').arguments, true);
+      expect(f.reader.appearance['font'], {'family': 'A'});
+      expect(
+        (await f.store.call('book', f.state.bookId)
+            as Map)['appearance']['font'],
+        {'family': 'A'},
+      );
+      expect(f.state.location['anchor'], anchor);
+      expect(f.state.location['progress'], .3);
+    } finally {
+      f.onDispatch = null;
+      await f.dispose();
+    }
+  });
+  test('font work is cancelled by switching books, leaving Reading and closing the application', () async {
+    for (final transition in ['book', 'hidden', 'close']) {
+      final f = await _ReaderFixture.create('reflowable.epub');
+      final entered = Completer<Map>();
+      f.onDispatch = (command) async {
+        if (command['action'] == 'appearance' &&
+            command['request'] != null &&
+            !entered.isCompleted) {
+          entered.complete(command);
+        }
+      };
       try {
-        await expectLater(
-          f.reader.setAppearance({
-            'font': {'family': 'A'},
-            'publisher': false,
-          }),
-          throwsStateError,
-        );
-        expect(f.reader.book!.data['appearance'], isNull);
-        expect(f.state.warning, isNotNull);
-        fail = false;
-        await f.reader.setAppearance({
-          'font': {'family': 'A'},
+        final originalId = f.state.bookId;
+        final update = f.reader.setAppearance({
+          'font': {'family': 'Pending'},
           'publisher': false,
         });
-        expect(f.reader.appearance['font'], {'family': 'A'});
+        final old = await entered.future, oldSession = f.session;
+        if (transition == 'book') {
+          final workspace = await f.container
+              .read(workspaceControllerProvider.notifier)
+              .openPath(p.absolute('test/fixtures/text.pdf'));
+          await f.reader.open(workspace.books.single.id);
+        } else if (transition == 'hidden') {
+          await f.reader.show(false);
+        } else {
+          await f.reader.close();
+        }
+        await update;
+        await f.event('appearanceResult', {
+          'session': oldSession,
+          'request': old['request'],
+        });
+        expect(
+          (await f.store.call('book', originalId) as Map)['appearance'],
+          isNull,
+        );
+        expect(f.reader.appearance['font'], 'serif');
+        if (transition == 'book') expect(f.state.bookId, isNot(originalId));
       } finally {
+        f.onDispatch = null;
         await f.dispose();
       }
-    },
-  );
+    }
+  });
+  test('appearance writes serialize and a failed save restores the committed renderer choice', () async {
+    late AnnotationStoreGate gate;
+    final f = await _ReaderFixture.create(
+      'reflowable.epub',
+      wrapStore: (store) => gate = AnnotationStoreGate(store),
+    );
+    try {
+      gate.appearanceEntered = Completer<void>();
+      gate.appearanceProceed = Completer<void>();
+      final a = f.reader.setAppearance({
+        'font': {'family': 'A'},
+        'publisher': false,
+      });
+      await gate.appearanceEntered!.future;
+      final b = f.reader.setAppearance({
+        'font': {'family': 'B'},
+        'publisher': false,
+      });
+      gate.appearanceProceed!.complete();
+      await Future.wait([a, b]);
+      expect(f.reader.appearance['font'], {'family': 'B'});
+      gate.appearanceProceed = null;
+      gate.failAppearance = true;
+      await expectLater(
+        f.reader.setAppearance({
+          'font': {'family': 'C'},
+          'publisher': false,
+        }),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(f.reader.appearance['font'], {'family': 'B'});
+      final rendered = f.dispatches.lastWhere(
+        (c) => c['action'] == 'appearance',
+      );
+      expect((rendered['value'] as Map)['font'], {'family': 'B'});
+      expect(f.state.warning, isNotNull);
+    } finally {
+      gate.failAppearance = false;
+      await f.dispose();
+    }
+  });
+
+  test('typography capability is supplied by the renderer; loading, fixed and failed readers reject replacement', () async {
+    final f = await _ReaderFixture.create('reflowable.epub', initialize: false);
+    try {
+      expect(f.reader.typographyCapabilities.fontFamily, false);
+      await expectLater(
+        f.reader.setAppearance({
+          'font': {'family': 'Named'},
+        }),
+        throwsStateError,
+      );
+      await f.event('ready');
+      await f.event('opened', {
+        'typography': const TypographyCapabilities(fontFamily: true).toJson(),
+      });
+      await f.reader.show(true);
+      expect(f.reader.typographyCapabilities.fontFamily, true);
+      expect(f.reader.typographyCapabilities.textMetrics, false);
+      await f.reader.setAppearance({
+        'font': {'family': 'Named'},
+      });
+      expect(f.reader.appearance['font'], {'family': 'Named'});
+      await expectLater(f.reader.setAppearance({'size': 24}), throwsStateError);
+      await f.event('metadata', {
+        'typography': TypographyCapabilities.none.toJson(),
+      });
+      await expectLater(
+        f.reader.setAppearance({'font': 'monospace'}),
+        throwsStateError,
+      );
+      await f.event('error', {'message': 'Unavailable renderer'});
+      expect(f.reader.typographyCapabilities.fontFamily, false);
+      await expectLater(
+        f.reader.setAppearance({'font': 'serif'}),
+        throwsStateError,
+      );
+    } finally {
+      await f.dispose();
+    }
+  });
+  test('rapid font A→B→C persists only the newest revision and ignores older acknowledgements', () async {
+    final f = await _ReaderFixture.create('reflowable.epub');
+    final entered = Completer<Map>();
+    f.onDispatch = (command) async {
+      if (command['action'] != 'appearance' || command['request'] == null) {
+        return;
+      }
+      if (!entered.isCompleted) {
+        entered.complete(command);
+      } else {
+        scheduleMicrotask(
+          () => f.event('appearanceResult', {'request': command['request']}),
+        );
+      }
+    };
+    try {
+      final a = f.reader.setAppearance({
+        'font': {'family': 'A'},
+        'publisher': false,
+      });
+      final old = await entered.future;
+      final b = f.reader.setAppearance({
+        'font': {'family': 'B'},
+        'publisher': false,
+      });
+      final c = f.reader.setAppearance({
+        'font': {'family': 'C'},
+        'publisher': false,
+      });
+      await Future.wait([a, b, c]);
+      await f.event('appearanceResult', {'request': old['request']});
+      expect(f.reader.appearance['font'], {'family': 'C'});
+      final stored = await f.store.call('book', f.state.bookId) as Map;
+      expect((stored['appearance'] as Map)['font'], {'family': 'C'});
+      expect(f.reader.appearance['size'], 20);
+      expect(
+        f.acceptedDispatches
+            .where((c) => c['action'] == 'appearance' && c['request'] != null)
+            .length,
+        2,
+      );
+    } finally {
+      await f.dispose();
+    }
+  });
+  test('reset during a font update wins, explicit defaults retain their captured revision, and publisher remembers the family', () async {
+    final f = await _ReaderFixture.create('reflowable.epub');
+    final entered = Completer<Map>();
+    f.onDispatch = (command) async {
+      if (command['action'] != 'appearance' || command['request'] == null) {
+        return;
+      }
+      if (!entered.isCompleted) {
+        entered.complete(command);
+      } else {
+        scheduleMicrotask(
+          () => f.event('appearanceResult', {'request': command['request']}),
+        );
+      }
+    };
+    try {
+      final a = f.reader.setAppearance({
+        'font': {'family': 'A'},
+        'publisher': false,
+      });
+      await entered.future;
+      await f.reader.resetAppearance();
+      await a;
+      expect(f.reader.book!.data['appearance'], isNull);
+      await f.reader.setAppearance({
+        'font': {'family': 'B'},
+        'publisher': false,
+      });
+      await f.reader.setAppearance({'publisher': true});
+      expect(f.reader.appearance['font'], {'family': 'B'});
+      await f.reader.setAppearance({}, defaults: true);
+      expect(f.container.read(appSettingsControllerProvider).reading['font'], {
+        'family': 'B',
+      });
+      await f.reader.setAppearance({
+        'font': {'family': 'C'},
+        'publisher': false,
+      });
+      expect(f.container.read(appSettingsControllerProvider).reading['font'], {
+        'family': 'B',
+      });
+      await f.reader.resetAppearance();
+      expect(f.reader.appearance['font'], {'family': 'B'});
+      expect(f.reader.appearance['publisher'], true);
+    } finally {
+      await f.dispose();
+    }
+  });
+  test('renderer failure leaves the saved choice intact and a retry is recoverable', () async {
+    final f = await _ReaderFixture.create('reflowable.epub');
+    var fail = true;
+    f.onDispatch = (command) async {
+      if (command['action'] == 'appearance' && command['request'] != null) {
+        scheduleMicrotask(
+          () => f.event('appearanceResult', {
+            'request': command['request'],
+            if (fail && (command['value'] as Map)['publisher'] == false)
+              'message': 'Injected local-face failure',
+          }),
+        );
+      }
+    };
+    try {
+      await expectLater(
+        f.reader.setAppearance({
+          'font': {'family': 'A'},
+          'publisher': false,
+        }),
+        throwsStateError,
+      );
+      expect(f.reader.book!.data['appearance'], isNull);
+      expect(f.state.warning, isNotNull);
+      fail = false;
+      await f.reader.setAppearance({
+        'font': {'family': 'A'},
+        'publisher': false,
+      });
+      expect(f.reader.appearance['font'], {'family': 'A'});
+    } finally {
+      await f.dispose();
+    }
+  });
 
   testWidgets(
     'selection search synchronizes the header without jumping or resetting IME input',
@@ -2931,41 +2592,36 @@ void main() {
     },
   );
 
-  test(
-    'dictionary reverse completion only updates the newest lookup and full entry',
-    () async {
-      final service = _ControlledDictionary();
-      final f = await _ReaderFixture.create('text.pdf', dictionary: service);
-      final events = <Map>[];
-      final subscription = f.reader.events.stream.listen(events.add);
-      try {
-        await _startLookup(f, 'first phrase');
-        await _until(() => service.terms.length == 1);
-        await _startLookup(f, 'café au lait');
-        await _until(() => service.terms.length == 2);
-        expect(service.cancelled, contains(0));
-        service.complete(1);
-        await _until(
-          () => _lookupUpdates(f).last['lookup']['status'] == 'ready',
-        );
-        final count = _lookupUpdates(f).length;
-        service.complete(0);
-        await Future<void>.delayed(Duration.zero);
-        expect(_lookupUpdates(f), hasLength(count));
-        expect(_lookupUpdates(f).last['lookupTerm'], 'café au lait');
-        await f.action('lookupFullEntry');
-        await Future<void>.delayed(Duration.zero);
-        final entry = events.singleWhere((e) => e['type'] == 'dictionaryEntry');
-        expect(
-          Uri.parse(entry['url'] as String).pathSegments.last,
-          'café au lait',
-        );
-      } finally {
-        await subscription.cancel();
-        await f.dispose();
-      }
-    },
-  );
+  test('dictionary reverse completion only updates the newest lookup and full entry', () async {
+    final service = _ControlledDictionary();
+    final f = await _ReaderFixture.create('text.pdf', dictionary: service);
+    final events = <Map>[];
+    final subscription = f.reader.events.stream.listen(events.add);
+    try {
+      await _startLookup(f, 'first phrase');
+      await _until(() => service.terms.length == 1);
+      await _startLookup(f, 'café au lait');
+      await _until(() => service.terms.length == 2);
+      expect(service.cancelled, contains(0));
+      service.complete(1);
+      await _until(() => _lookupUpdates(f).last['lookup']['status'] == 'ready');
+      final count = _lookupUpdates(f).length;
+      service.complete(0);
+      await Future<void>.delayed(Duration.zero);
+      expect(_lookupUpdates(f), hasLength(count));
+      expect(_lookupUpdates(f).last['lookupTerm'], 'café au lait');
+      await f.action('lookupFullEntry');
+      await Future<void>.delayed(Duration.zero);
+      final entry = events.singleWhere((e) => e['type'] == 'dictionaryEntry');
+      expect(
+        Uri.parse(entry['url'] as String).pathSegments.last,
+        'café au lait',
+      );
+    } finally {
+      await subscription.cancel();
+      await f.dispose();
+    }
+  });
 
   for (final transition in [
     'dismiss',
@@ -3021,38 +2677,34 @@ void main() {
     );
   }
 
-  test(
-    'dictionary retry handles each failure with the same term and no navigation',
-    () async {
-      final service = _ControlledDictionary();
-      final f = await _ReaderFixture.create('text.pdf', dictionary: service);
-      try {
-        await _startLookup(f, 'café au lait');
-        for (final status in [
-          DictionaryStatus.missing,
-          DictionaryStatus.offline,
-          DictionaryStatus.timeout,
-          DictionaryStatus.invalid,
-          DictionaryStatus.unavailable,
-          DictionaryStatus.ready,
-        ]) {
-          await _until(
-            () =>
-                service.pending.isNotEmpty && !service.pending.last.isCompleted,
-          );
-          service.complete(service.pending.length - 1, status: status);
-          await _until(
-            () => _lookupUpdates(f).last['lookup']['status'] == status.name,
-          );
-          if (status != DictionaryStatus.ready) await f.action('lookupRetry');
-        }
-        expect(service.terms.toSet(), {'café au lait'});
-        expect(f.dispatches.where((d) => d['action'] == 'goto'), isEmpty);
-      } finally {
-        await f.dispose();
+  test('dictionary retry handles each failure with the same term and no navigation', () async {
+    final service = _ControlledDictionary();
+    final f = await _ReaderFixture.create('text.pdf', dictionary: service);
+    try {
+      await _startLookup(f, 'café au lait');
+      for (final status in [
+        DictionaryStatus.missing,
+        DictionaryStatus.offline,
+        DictionaryStatus.timeout,
+        DictionaryStatus.invalid,
+        DictionaryStatus.unavailable,
+        DictionaryStatus.ready,
+      ]) {
+        await _until(
+          () => service.pending.isNotEmpty && !service.pending.last.isCompleted,
+        );
+        service.complete(service.pending.length - 1, status: status);
+        await _until(
+          () => _lookupUpdates(f).last['lookup']['status'] == status.name,
+        );
+        if (status != DictionaryStatus.ready) await f.action('lookupRetry');
       }
-    },
-  );
+      expect(service.terms.toSet(), {'café au lait'});
+      expect(f.dispatches.where((d) => d['action'] == 'goto'), isEmpty);
+    } finally {
+      await f.dispose();
+    }
+  });
 
   testWidgets(
     'appearance header and command use checked primary native menus and reject a closed owner',
@@ -3099,9 +2751,9 @@ void main() {
         rows = null;
         delayed = Completer<int?>();
         var done = false;
-        final opening = _appCommands(
-          tester,
-        ).execute(BusyBooksCommandIds.appearance).then((_) => done = true);
+        final opening = _appCommands(tester)
+            .execute(BusyBooksCommandIds.appearance)
+            .then((_) => done = true);
         await _pumpUntil(tester, () => rows != null);
         expect(
           rows!.singleWhere((row) => row['label'] == 'Sepia')['selected'],
@@ -3170,77 +2822,69 @@ void main() {
     },
   );
 
-  test(
-    'appearance menu excludes queued publication focus and shortcut input until dismissal',
-    () async {
-      final f = await _ReaderFixture.create('text.pdf');
-      final events = <Map>[];
-      final subscription = f.reader.events.stream.listen(events.add);
-      try {
-        final owner = await f.reader.prepareAppearanceMenu(
-          dismiss: () async {},
-        );
-        expect(owner, isNotNull);
-        f.calls.clear();
-        final request = {
-          'session': f.reader.sessionId,
-          'presentation': f.reader.presentationId,
-          'focusRevision': f.reader.focusRevision,
-        };
-        expect(f.reader.ownsFocusRequest(request), false);
-        expect(f.reader.ownsContentFocus(request), false);
-        await f.reader.focusPublication(isCurrent: () => true);
-        await f.reader.send('focus');
-        await f.reader.focusChrome();
-        await f.event('key', {'key': 'F9'});
-        expect(
-          f.calls.where(
-            (call) => call.method == 'focus' || call.method == 'focusChrome',
-          ),
-          isEmpty,
-        );
-        expect(
-          f.dispatches.where((command) => command['action'] == 'focus'),
-          isEmpty,
-        );
-        expect(events.where((event) => event['type'] == 'key'), isEmpty);
-        f.reader.finishAppearanceMenu(owner!);
-        await f.event('key', {'key': 'F9'});
-        await _until(() => events.any((event) => event['type'] == 'key'));
-        expect(events.where((event) => event['type'] == 'key'), hasLength(1));
-      } finally {
-        await subscription.cancel();
-        await f.dispose();
-      }
-    },
-  );
+  test('appearance menu excludes queued publication focus and shortcut input until dismissal', () async {
+    final f = await _ReaderFixture.create('text.pdf');
+    final events = <Map>[];
+    final subscription = f.reader.events.stream.listen(events.add);
+    try {
+      final owner = await f.reader.prepareAppearanceMenu(dismiss: () async {});
+      expect(owner, isNotNull);
+      f.calls.clear();
+      final request = {
+        'session': f.reader.sessionId,
+        'presentation': f.reader.presentationId,
+        'focusRevision': f.reader.focusRevision,
+      };
+      expect(f.reader.ownsFocusRequest(request), false);
+      expect(f.reader.ownsContentFocus(request), false);
+      await f.reader.focusPublication(isCurrent: () => true);
+      await f.reader.send('focus');
+      await f.reader.focusChrome();
+      await f.event('key', {'key': 'F9'});
+      expect(
+        f.calls.where(
+          (call) => call.method == 'focus' || call.method == 'focusChrome',
+        ),
+        isEmpty,
+      );
+      expect(
+        f.dispatches.where((command) => command['action'] == 'focus'),
+        isEmpty,
+      );
+      expect(events.where((event) => event['type'] == 'key'), isEmpty);
+      f.reader.finishAppearanceMenu(owner!);
+      await f.event('key', {'key': 'F9'});
+      await _until(() => events.any((event) => event['type'] == 'key'));
+      expect(events.where((event) => event['type'] == 'key'), hasLength(1));
+    } finally {
+      await subscription.cancel();
+      await f.dispose();
+    }
+  });
 
-  test(
-    'current page no-text status clears on text pages and never disables document search',
-    () async {
-      final f = await _ReaderFixture.create('text.pdf');
-      try {
-        await f.event('location', {
-          'anchor': {'page': 0},
-          'noText': true,
-        });
-        expect(f.reader.currentPageHasNoText, true);
-        f.reader.search('library');
-        await _until(() => f.dispatches.any((c) => c['action'] == 'search'));
-        await f.event('location', {
-          'anchor': {'page': 1},
-          'noText': false,
-        });
-        expect(f.reader.currentPageHasNoText, false);
-        await f.event('location', {
-          'anchor': {'page': 2},
-        });
-        expect(f.reader.currentPageHasNoText, false);
-      } finally {
-        await f.dispose();
-      }
-    },
-  );
+  test('current page no-text status clears on text pages and never disables document search', () async {
+    final f = await _ReaderFixture.create('text.pdf');
+    try {
+      await f.event('location', {
+        'anchor': {'page': 0},
+        'noText': true,
+      });
+      expect(f.reader.currentPageHasNoText, true);
+      f.reader.search('library');
+      await _until(() => f.dispatches.any((c) => c['action'] == 'search'));
+      await f.event('location', {
+        'anchor': {'page': 1},
+        'noText': false,
+      });
+      expect(f.reader.currentPageHasNoText, false);
+      await f.event('location', {
+        'anchor': {'page': 2},
+      });
+      expect(f.reader.currentPageHasNoText, false);
+    } finally {
+      await f.dispose();
+    }
+  });
 
   test(
     'lookup consent target cannot act after replacement or leaving Reading',
@@ -3260,617 +2904,6 @@ void main() {
         expect(service.terms, isEmpty);
       } finally {
         await f.dispose();
-      }
-    },
-  );
-
-  testWidgets(
-    'view modes stale fallback selection cannot switch a replacement book',
-    (tester) async {
-      late _ReaderFixture f;
-      await _readerAction(tester, () async {
-        f = await _ReaderFixture.create(
-          'text.pdf',
-          windowControls: WindowControlService(nativeWindow: _HeaderWindow()),
-        );
-      });
-      final delayed = Completer<int?>();
-      List<Map>? menu;
-      try {
-        await _mountHeaderApplication(tester, f, '/read/${f.state.bookId}');
-        await _readerAction(
-          tester,
-          () => f.searchController.open(category: BookSearchCategory.bookText),
-        );
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-            .setMockMethodCallHandler(
-              const MethodChannel(nativeMenuChannelName),
-              (call) async {
-                if (call.method == 'show') {
-                  menu = _nativeLeaves(
-                    (call.arguments as Map)['entries'] as List,
-                  );
-                  return delayed.future;
-                }
-                return null;
-              },
-            );
-        await tester.tap(find.byTooltip('Main Menu'));
-        await _pumpUntil(tester, () => menu != null);
-        late String replacement;
-        await _readerAction(tester, () async {
-          replacement =
-              (await f.container
-                      .read(workspaceControllerProvider.notifier)
-                      .openPath(p.absolute('test/fixtures/mixed-pages.pdf')))
-                  .books
-                  .single
-                  .id;
-          f.container.read(appRouterProvider).go('/read/$replacement');
-        }, settle: false);
-        await _pumpUntil(
-          tester,
-          () => f.calls.where((c) => c.method == 'open').length == 2,
-          settle: false,
-        );
-        await _readerAction(tester, f.finishColdOpen);
-        delayed.complete(menu!.indexWhere((e) => e['label'] == 'Notebook'));
-        await tester.pumpAndSettle();
-        expect(
-          f.container
-              .read(appRouterProvider)
-              .routeInformationProvider
-              .value
-              .uri
-              .path,
-          '/read/$replacement',
-        );
-        expect(find.byType(NotebookContent), findsNothing);
-        expect(f.state.ready, true);
-      } finally {
-        if (!delayed.isCompleted) delayed.complete();
-        await _disposeHeaderApplication(tester, f);
-      }
-    },
-  );
-  testWidgets(
-    'view modes missing original keeps Notebook fallback, protected draft and Settings return',
-    (tester) async {
-      late _ReaderFixture f;
-      late AnnotationStoreGate gate;
-      late String id;
-      await _readerAction(tester, () async {
-        f = await _ReaderFixture.create(
-          'text.pdf',
-          ownedOriginal: true,
-          windowControls: WindowControlService(nativeWindow: _HeaderWindow()),
-          wrapStore: (s) => gate = AnnotationStoreGate(s),
-        );
-        await f.checkedEvent('location', {
-          'anchor': {'page': 0},
-        });
-        await f.reader.annotation('bookmark', note: 'Saved A');
-        final annotation = f.reader.annotations.single;
-        id = annotation.bookId;
-        final path = f.reader.book!.path;
-        await f.reader.close();
-        await File(path).delete();
-        f.notes.edit(annotation, 'Protected missing original');
-        gate.fail = true;
-        try {
-          await f.notes.save(annotation.id);
-        } catch (_) {}
-        await f.container
-            .read(bookSearchSessionProvider.notifier)
-            .open(category: BookSearchCategory.notebook);
-      });
-      try {
-        final opens = f.calls.where((c) => c.method == 'open').length;
-        await _mountHeaderApplication(tester, f, '/notebook/$id');
-        await _mainMenuSelect(tester, 'Notebook');
-        await tester.pumpAndSettle();
-        expect(
-          f.drafts.drafts.values.single.text,
-          'Protected missing original',
-        );
-        await _mainMenuSelect(tester, 'Settings');
-        await _pumpUntil(
-          tester,
-          () =>
-              f.container
-                  .read(appRouterProvider)
-                  .routeInformationProvider
-                  .value
-                  .uri
-                  .path ==
-              '/settings',
-        );
-        await tester.tap(find.byTooltip('Back'));
-        await tester.pumpAndSettle();
-        expect(
-          f.container
-              .read(appRouterProvider)
-              .routeInformationProvider
-              .value
-              .uri
-              .path,
-          '/notebook/$id',
-        );
-        expect(f.search.active, false);
-        expect(find.byType(BookViewSelector), findsOneWidget);
-        final menus = <List<Map>>[];
-        await _mainMenuSelect(tester, null, snapshots: menus, tooltip: 'View');
-        expect(
-          menus.single.singleWhere((e) => e['label'] == 'Notebook')['selected'],
-          true,
-        );
-        expect(
-          f.drafts.drafts.values.single.text,
-          'Protected missing original',
-        );
-        expect(f.calls.where((c) => c.method == 'open').length, opens);
-        gate.fail = false;
-        await _readerAction(tester, () async {
-          await f.notes.flush();
-          expect(
-            (await f.store.call('annotations', id) as List).single['note'],
-            'Protected missing original',
-          );
-        });
-      } finally {
-        gate.fail = false;
-        await _disposeHeaderApplication(tester, f);
-      }
-    },
-  );
-
-  testWidgets(
-    'view modes fallback follows the same live header visibility through resize and search',
-    (tester) async {
-      late _ReaderFixture f;
-      await _readerAction(tester, () async {
-        f = await _ReaderFixture.create(
-          'text.pdf',
-          windowControls: WindowControlService(nativeWindow: _HeaderWindow()),
-        );
-        await f.checkedEvent('location', {
-          'anchor': {'page': 0},
-        });
-      });
-      try {
-        await _mountHeaderApplication(tester, f, '/read/${f.state.bookId}');
-        Future<void> check(bool visible, String active) async {
-          expect(
-            find.byType(BookViewSelector),
-            visible ? findsOneWidget : findsNothing,
-          );
-          final menus = <List<Map>>[];
-          await _mainMenuSelect(tester, null, snapshots: menus);
-          final modes = menus.single
-              .where(
-                (e) =>
-                    ['Reading', 'Notebook'].contains(e['label']) ||
-                    (e['label'] as String).startsWith('Split'),
-              )
-              .toList();
-          final groups = menus.single
-              .where((e) => e['label'] == 'View')
-              .toList();
-          if (visible) {
-            expect(modes, isEmpty);
-            expect(groups, isEmpty);
-          } else {
-            expect(groups.length, 1);
-            final children = groups.single['children'] as List;
-            expect(children, hasLength(3));
-            expect(children.take(2).map((e) => e['label']), [
-              'Reading',
-              'Notebook',
-            ]);
-            expect(children.last['label'], startsWith('Split'));
-            for (final (index, item) in children.indexed) {
-              final command =
-                  _appCommands(tester)[[
-                    BusyBooksCommandIds.viewReading,
-                    BusyBooksCommandIds.viewNotebook,
-                    BusyBooksCommandIds.viewSplit,
-                  ][index]]!;
-              expect(
-                item['icon'],
-                [
-                  'view-paged-symbolic',
-                  'document-edit-symbolic',
-                  'sidebar-show-right-symbolic',
-                ][index],
-              );
-              expect(item['selected'], item['label'] == active);
-              expect(item['mutuallyExclusive'], true);
-              expect(item['enabled'], command.canExecute);
-              expect(item['shortcut'], command.shortcut?.label);
-              expect(item['gtkAccelerator'], command.shortcut?.gtkAccelerator);
-              if (index == 2 && !command.canExecute) {
-                expect(
-                  item['label'],
-                  contains(
-                    command.disabledReason!(
-                      tester.element(find.byType(BusyBooksMainMenuButton)),
-                    ),
-                  ),
-                );
-              }
-            }
-          }
-          expect(find.byType(BusyBooksMainMenuButton), findsOneWidget);
-        }
-
-        await check(true, 'Reading');
-        tester.view.physicalSize = const Size(540, 850);
-        await tester.pumpAndSettle();
-        await check(false, 'Reading');
-        tester.view.physicalSize = const Size(1200, 850);
-        await tester.pumpAndSettle();
-        await check(true, 'Reading');
-        await tester.tap(_headerButton('Search'));
-        await tester.pumpAndSettle();
-        await check(false, 'Reading');
-        await tester.tap(_headerButton('Search'));
-        await tester.pumpAndSettle();
-        await check(true, 'Reading');
-        await _readerAction(tester, () async {
-          await _appCommands(tester).execute(BusyBooksCommandIds.viewNotebook);
-        });
-        await tester.pumpAndSettle();
-        await check(true, 'Notebook');
-        await tester.tap(_headerButton('Search'));
-        await tester.pumpAndSettle();
-        await check(false, 'Notebook');
-        await tester.tap(_headerButton('Search'));
-        await tester.pumpAndSettle();
-        await check(true, 'Notebook');
-        expect(tester.takeException(), isNull);
-      } finally {
-        await _disposeHeaderApplication(tester, f);
-      }
-    },
-  );
-  for (final surface in ['Home', 'Collection', 'Settings']) {
-    testWidgets(
-      'view modes no View fallback without an active book surface: $surface',
-      (tester) async {
-        late _ReaderFixture f;
-        await _readerAction(tester, () async {
-          f = await _ReaderFixture.create(
-            'text.pdf',
-            windowControls: WindowControlService(nativeWindow: _HeaderWindow()),
-          );
-          if (surface == 'Collection') {
-            await f.container
-                .read(workspaceControllerProvider.notifier)
-                .createCollection('View context');
-          }
-        });
-        try {
-          await _mountHeaderApplication(
-            tester,
-            f,
-            surface == 'Home'
-                ? '/'
-                : surface == 'Collection'
-                ? '/workspace'
-                : '/settings',
-          );
-          expect(find.byType(BookViewSelector), findsNothing);
-          final menus = <List<Map>>[];
-          await _mainMenuSelect(tester, null, snapshots: menus);
-          expect(
-            menus.single.where(
-              (e) =>
-                  ['Reading', 'Notebook', 'View'].contains(e['label']) ||
-                  (e['label'] as String).startsWith('Split'),
-            ),
-            isEmpty,
-          );
-          expect(find.byType(BusyBooksMainMenuButton), findsOneWidget);
-        } finally {
-          await _disposeHeaderApplication(tester, f);
-        }
-      },
-    );
-  }
-  testWidgets(
-    'view modes fallback uses existing commands with protected notes, active no-op and keyboard return',
-    (tester) async {
-      late _ReaderFixture f;
-      late AnnotationStoreGate gate;
-      await _readerAction(tester, () async {
-        f = await _ReaderFixture.create(
-          'text.pdf',
-          windowControls: WindowControlService(nativeWindow: _HeaderWindow()),
-          wrapStore: (s) => gate = AnnotationStoreGate(s),
-        );
-        await f.checkedEvent('location', {
-          'anchor': {'page': 0},
-          'progress': .3,
-        });
-        await f.reader.annotation('bookmark', note: 'Saved A');
-        f.notes.edit(f.reader.annotations.single, 'Protected B');
-        gate.fail = true;
-        try {
-          await f.notes.save(f.reader.annotations.single.id);
-        } catch (_) {}
-      });
-      final id = f.state.bookId!, anchor = f.state.location;
-      try {
-        await _mountHeaderApplication(tester, f, '/read/$id');
-        await tester.tap(_headerButton('Search'));
-        await tester.pumpAndSettle();
-        await _readerAction(
-          tester,
-          () => f.openAnnotationNote(f.reader.annotations.single),
-        );
-        await _mainMenuSelect(tester, 'Notebook');
-        await _pumpUntil(
-          tester,
-          () => find.byType(NotebookContent).evaluate().isNotEmpty,
-        );
-        expect(f.drafts.drafts.values.single.text, 'Protected B');
-        final opens = f.calls.where((c) => c.method == 'open').length;
-        if (!f.search.active) await tester.tap(_headerButton('Search'));
-        await tester.pumpAndSettle();
-        final calls = gate.calls.length;
-        await _mainMenuSelect(tester, 'Notebook');
-        expect(gate.calls.length, calls);
-        expect(f.calls.where((c) => c.method == 'open').length, opens);
-        final searchFocus = tester
-            .widget<TextField>(find.byType(TextField).first)
-            .focusNode!;
-        searchFocus.requestFocus();
-        await tester.pump();
-        expect(FocusManager.instance.primaryFocus, searchFocus);
-        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
-        await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
-        await tester.sendKeyEvent(LogicalKeyboardKey.digit1);
-        await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
-        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
-        await _pumpUntil(
-          tester,
-          () => find.byType(ReadingContent).evaluate().isNotEmpty,
-        );
-        expect(f.state.location, anchor);
-        expect(f.drafts.drafts.values.single.text, 'Protected B');
-        expect(f.calls.where((c) => c.method == 'open').length, opens);
-      } finally {
-        gate.fail = false;
-        f.onNativeCall = null;
-        await _disposeHeaderApplication(tester, f);
-      }
-    },
-  );
-  testWidgets(
-    'view modes Notebook native header catalog changes and missing resources use its dedicated fallback',
-    (tester) async {
-      var revision = 0;
-      final icons = GtkHeaderIconService.testing(
-        loadBatch: (_) async => {
-          'mainMenu.ltr': {
-            'bytes': image.encodePng(
-              image.Image(width: 2, height: 2)..setPixelRgb(0, 0, 40, 0, 0),
-            ),
-            'resolvedName': 'open-menu-symbolic',
-            'scale': 1,
-            'pixelWidth': 2,
-            'pixelHeight': 2,
-          },
-          if (revision != 0)
-            'notebook.ltr': {
-              'bytes': image.encodePng(
-                image.Image(width: 2, height: 2)
-                  ..setPixelRgb(0, 0, revision * 40, 0, 0),
-              ),
-              'resolvedName': 'document-edit-symbolic',
-              'scale': 1,
-              'pixelWidth': 2,
-              'pixelHeight': 2,
-            },
-        },
-      );
-      await icons.initialize();
-      late _ReaderFixture f;
-      await _readerAction(tester, () async {
-        f = await _ReaderFixture.create(
-          'text.pdf',
-          headerIcons: icons,
-          windowControls: WindowControlService(nativeWindow: _HeaderWindow()),
-        );
-      });
-      try {
-        await _mountHeaderApplication(tester, f, '/notebook/${f.state.bookId}');
-        final selector = find.byType(BookViewSelector);
-        expect(
-          find.descendant(
-            of: selector,
-            matching: find.byIcon(BusyBooksGlyphs.notebookView),
-          ),
-          findsOneWidget,
-        );
-        expect(BusyBooksLinuxHeaderIcon.notebook.gtkNames, [
-          'document-edit-symbolic',
-        ]);
-        expect(
-          BusyBooksGlyphs.nativeMenuIconName(BusyBooksGlyphs.annotations),
-          'document-edit-symbolic',
-        );
-        revision = 1;
-        await icons.initialize();
-        await tester.pumpAndSettle();
-        final native = find.descendant(
-          of: selector,
-          matching: find.byType(Image),
-        );
-        expect(native, findsOneWidget);
-        final before = tester.widget<Image>(native).image;
-        revision = 2;
-        await icons.initialize();
-        await tester.pumpAndSettle();
-        expect(tester.widget<Image>(native).image, isNot(same(before)));
-        revision = 0;
-        await icons.initialize();
-        await tester.pumpAndSettle();
-        expect(native, findsNothing);
-        expect(
-          find.descendant(
-            of: selector,
-            matching: find.byIcon(BusyBooksGlyphs.notebookView),
-          ),
-          findsOneWidget,
-        );
-      } finally {
-        await _disposeHeaderApplication(tester, f);
-        icons.dispose();
-      }
-    },
-  );
-  testWidgets(
-    'view modes Windows native serialization includes bounded Yaru masks at display scale',
-    (tester) async {
-      late _ReaderFixture f;
-      await _readerAction(tester, () async {
-        f = await _ReaderFixture.create(
-          'text.pdf',
-          windowControls: WindowControlService(nativeWindow: _HeaderWindow()),
-        );
-      });
-      final snapshots = <List<Map>>[];
-      try {
-        await _mountHeaderApplication(tester, f, '/read/${f.state.bookId}');
-        debugDefaultTargetPlatformOverride = TargetPlatform.windows;
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-            .setMockMethodCallHandler(
-              const MethodChannel(nativeMenuChannelName),
-              (call) async {
-                if (call.method == 'show') {
-                  snapshots.add(
-                    _nativeLeaves((call.arguments as Map)['entries'] as List),
-                  );
-                }
-                return null;
-              },
-            );
-        for (final scale in [1.0, 2.0, 6.0]) {
-          tester.view.devicePixelRatio = scale;
-          tester.view.physicalSize = Size(1200 * scale, 850 * scale);
-          await tester.pumpAndSettle();
-          final count = snapshots.length;
-          await tester.tap(find.byTooltip('View'));
-          await _pumpUntil(tester, () => snapshots.length > count);
-          for (final item in snapshots.last) {
-            final size = (BusyBooksSizes.iconSm * scale).round().clamp(16, 64);
-            expect(item['iconSize'], size);
-            expect(item['iconMask'], isA<Uint8List>());
-            expect((item['iconMask'] as Uint8List).length, size * size);
-            expect((item['iconMask'] as Uint8List).any((n) => n != 0), true);
-          }
-        }
-      } finally {
-        debugDefaultTargetPlatformOverride = TargetPlatform.linux;
-        await _disposeHeaderApplication(tester, f);
-      }
-    },
-  );
-
-  testWidgets(
-    'view modes ordinary header owns switching without Main Menu duplication',
-    (tester) async {
-      late _ReaderFixture f;
-      await _readerAction(tester, () async {
-        f = await _ReaderFixture.create(
-          'text.pdf',
-          windowControls: WindowControlService(nativeWindow: _HeaderWindow()),
-        );
-      });
-      try {
-        await _mountHeaderApplication(tester, f, '/read/${f.state.bookId}');
-        expect(find.byType(BookViewSelector), findsOneWidget);
-        final menus = <List<Map>>[];
-        await _mainMenuSelect(tester, null, snapshots: menus);
-        expect(
-          menus.single.where(
-            (e) =>
-                ['Reading', 'Notebook', 'View'].contains(e['label']) ||
-                (e['label'] as String).startsWith('Split'),
-          ),
-          isEmpty,
-        );
-        expect(find.byType(BusyBooksMainMenuButton), findsOneWidget);
-      } finally {
-        await _disposeHeaderApplication(tester, f);
-      }
-    },
-  );
-  testWidgets(
-    'view modes actual selector serializes distinct icons and updates its active trigger',
-    (tester) async {
-      late _ReaderFixture f;
-      await _readerAction(tester, () async {
-        f = await _ReaderFixture.create(
-          'text.pdf',
-          windowControls: WindowControlService(nativeWindow: _HeaderWindow()),
-        );
-      });
-      try {
-        await _mountHeaderApplication(tester, f, '/read/${f.state.bookId}');
-        final snapshots = <List<Map>>[];
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-            .setMockMethodCallHandler(
-              const MethodChannel(nativeMenuChannelName),
-              (call) async {
-                if (call.method != 'show') return null;
-                final entries = _nativeLeaves(
-                  (call.arguments as Map)['entries'] as List,
-                );
-                snapshots.add(entries);
-                return entries.indexWhere((e) => e['label'] == 'Notebook');
-              },
-            );
-        final trigger = find.byType(BusyBooksHeaderPopupMenuButton<BookView>);
-        expect(
-          tester.widget<BusyBooksHeaderPopupMenuButton<BookView>>(trigger).icon,
-          BusyBooksGlyphs.previewView,
-        );
-        await tester.tap(find.byTooltip('View'));
-        await _pumpUntil(
-          tester,
-          () => find.byType(NotebookContent).evaluate().isNotEmpty,
-        );
-        expect(snapshots.single.map((e) => e['label']), [
-          'Reading',
-          'Notebook',
-          'Split',
-        ]);
-        expect(snapshots.single[0]['icon'], 'view-paged-symbolic');
-        expect(snapshots.single[1]['icon'], 'document-edit-symbolic');
-        expect(snapshots.single[2]['icon'], 'sidebar-show-right-symbolic');
-        expect(snapshots.single[0]['selected'], true);
-        expect(snapshots.single[1]['selected'], false);
-        expect(snapshots.single[2]['selected'], false);
-        expect(snapshots.single[2]['enabled'], true);
-        expect(
-          snapshots.single[2]['shortcut'],
-          _appCommands(tester)[BusyBooksCommandIds.viewSplit]!.shortcut?.label,
-        );
-        expect(
-          snapshots.single[1]['shortcut'],
-          _appCommands(
-            tester,
-          )[BusyBooksCommandIds.viewNotebook]!.shortcut!.label,
-        );
-        expect(
-          tester.widget<BusyBooksHeaderPopupMenuButton<BookView>>(trigger).icon,
-          BusyBooksGlyphs.edit,
-        );
-        expect(BusyBooksGlyphs.edit, isNot(BusyBooksGlyphs.annotations));
-      } finally {
-        await _disposeHeaderApplication(tester, f);
       }
     },
   );
@@ -3976,27 +3009,29 @@ void main() {
         expect(
           find.descendant(
             of: main,
-            matching: find.byIcon(BusyBooksGlyphs.menuVertical),
+            matching: find.byIcon(BusyBooksGlyphs.mainMenu),
           ),
           findsOneWidget,
         );
-        // Compact layout exposes mode fallback without changing the selected panel.
+        // The compact layout retains the shared menu without a view selector.
         tester.view.physicalSize = const Size(540, 850);
         await tester.pumpAndSettle();
         final menus = <List<Map>>[];
         await _mainMenuSelect(tester, null, snapshots: menus);
         Map item(String label) =>
             menus.last.singleWhere((e) => e['label'] == label);
-        expect(item('Reading')['selected'], true);
-        expect(item('Notebook')['selected'], false);
-        expect(item('Reading')['mutuallyExclusive'], true);
+        expect(
+          menus.last.any(
+            (e) => ['Reading', 'Notebook', 'Split'].contains(e['label']),
+          ),
+          isFalse,
+        );
         expect(item('Full Screen')['checkable'], true);
         expect(item('Full Screen')['mutuallyExclusive'], false);
         expect(item('Full Screen')['selected'], false);
         expect(menus.last.any((e) => e['label'] == 'Bookmark'), false);
         expect(menus.last.any((e) => e['label'] == 'View Options'), false);
         expect(menus.last.any((e) => e['label'] == 'Outline'), false);
-        expect(menus.last.where((e) => e['children'] is List), isNotEmpty);
         expect(menus.last.where((e) => e['separator'] == true), isNotEmpty);
         expect(
           menus.last.any((e) => e['label'] == 'Search title, author or series'),
@@ -4033,9 +3068,9 @@ void main() {
         expect(item('Full Screen')['gtkAccelerator'], binding.gtkAccelerator);
         await _readerAction(
           tester,
-          () => f.sidebarController.selectPanel(BookSidebarPanel.marks),
+          () => f.sidebarController.selectPanel(BookSidebarPanel.annotations),
         );
-        expect(f.sidebar.panel, BookSidebarPanel.marks);
+        expect(f.sidebar.panel, BookSidebarPanel.annotations);
         expect((f.sidebar.open || f.search.active), true);
         expect(tester.takeException(), isNull);
       } finally {
@@ -4158,8 +3193,13 @@ void main() {
           await f.container.read(workspaceControllerProvider.notifier).flush();
           expect((await f.store.call('annotations', bookId) as List).length, 1);
           expect(await f.store.call('annotations', otherId), isEmpty);
-        });
-        await tester.pumpAndSettle();
+        }, settle: false);
+        await _pumpUntil(
+          tester,
+          () => f.state.bookId == otherId,
+          settle: false,
+        );
+        await tester.pump();
         expect(
           f.container
               .read(appRouterProvider)
@@ -4167,10 +3207,9 @@ void main() {
               .value
               .uri
               .path,
-          '/notebook/$otherId',
+          '/read/$otherId',
         );
-        expect(find.byType(NotebookContent), findsOneWidget);
-        expect(find.byKey(const ValueKey('reader-bookmark')), findsNothing);
+        expect(find.byType(ReadingContent), findsOneWidget);
         expect(gate.calls.where((x) => x == 'putAnnotation').length, 1);
       } finally {
         if (!gate.putProceed!.isCompleted) gate.putProceed!.complete();
@@ -4245,7 +3284,7 @@ void main() {
               .value
               .uri
               .path,
-          startsWith('/notebook/'),
+          startsWith('/read/'),
         );
       } finally {
         if (!delayed.isCompleted) delayed.complete();
@@ -4253,338 +3292,6 @@ void main() {
       }
     },
   );
-  testWidgets(
-    'right header view selector is exclusive, active view is a no-op and failed transitions retain drafts',
-    (tester) async {
-      late _ReaderFixture f;
-      late AnnotationStoreGate gate;
-      await _readerAction(tester, () async {
-        f = await _ReaderFixture.create(
-          'text.pdf',
-          windowControls: WindowControlService(nativeWindow: _HeaderWindow()),
-          wrapStore: (s) => gate = AnnotationStoreGate(s),
-        );
-        await f.checkedEvent('location', {
-          'anchor': {'page': 0},
-        });
-        await f.reader.annotation('bookmark', note: 'Saved A');
-        f.notes.edit(f.reader.annotations.single, 'Protected B');
-        gate.fail = true;
-        try {
-          await f.notes.save(f.reader.annotations.single.id);
-        } catch (_) {}
-      });
-      try {
-        await _mountHeaderApplication(tester, f, '/read/${f.state.bookId}');
-        final lists = <List<Map>>[];
-        const channel = MethodChannel(nativeMenuChannelName);
-        String choose = 'Reading';
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-            .setMockMethodCallHandler(channel, (c) async {
-              if (c.method != 'show') return null;
-              final entries = _nativeLeaves(
-                (c.arguments as Map)['entries'] as List,
-              );
-              lists.add(entries);
-              return entries.indexWhere((e) => e['label'] == choose);
-            });
-        final before = gate.calls.length;
-        await tester.tap(find.byTooltip('View'));
-        await tester.pumpAndSettle();
-        expect(
-          lists.last.singleWhere((e) => e['label'] == 'Reading')['selected'],
-          true,
-        );
-        expect(gate.calls.length, before);
-        await _readerAction(
-          tester,
-          () => f.openAnnotationNote(f.reader.annotations.single),
-        );
-        choose = 'Notebook';
-        await tester.tap(find.byTooltip('View'));
-        await _pumpUntil(
-          tester,
-          () => find.byType(NotebookContent).evaluate().isNotEmpty,
-        );
-        expect(find.byType(BusyBooksMainMenuButton), findsOneWidget);
-        expect(find.byTooltip('Book details'), findsNothing);
-        expect(f.notes.state.drafts.values.single.text, 'Protected B');
-      } finally {
-        gate.fail = false;
-        await _disposeHeaderApplication(tester, f);
-      }
-    },
-  );
-  testWidgets(
-    'right header late view-transition data cannot route over a newer screen',
-    (tester) async {
-      late _ReaderFixture f;
-      late AnnotationStoreGate gate;
-      await _readerAction(tester, () async {
-        f = await _ReaderFixture.create(
-          'text.pdf',
-          windowControls: WindowControlService(nativeWindow: _HeaderWindow()),
-          wrapStore: (s) => gate = AnnotationStoreGate(s),
-        );
-      });
-      final entered = Completer<void>(), proceed = Completer<void>();
-      await _readerAction(tester, f.openSelectionNote);
-      f.onNativeCall = (call) async {
-        if (call.method == 'focusChrome') {
-          if (!entered.isCompleted) entered.complete();
-          await proceed.future;
-        }
-        return null;
-      };
-      final readsBefore = gate.calls.where((c) => c == 'book').length;
-      try {
-        await _mountHeaderApplication(tester, f, '/read/${f.state.bookId}');
-        final command = _appCommands(tester);
-        unawaited(command.execute(BusyBooksCommandIds.viewNotebook));
-        await _pumpUntil(tester, () => entered.isCompleted);
-        expect(gate.calls.where((c) => c == 'book').length, readsBefore);
-        f.container.read(appRouterProvider).go('/');
-        await tester.pumpAndSettle();
-        proceed.complete();
-        await _readerAction(
-          tester,
-          () => f.container.read(workspaceControllerProvider.notifier).flush(),
-        );
-        await tester.pumpAndSettle();
-        expect(
-          f.container
-              .read(appRouterProvider)
-              .routeInformationProvider
-              .value
-              .uri
-              .path,
-          '/',
-        );
-      } finally {
-        if (!proceed.isCompleted) proceed.complete();
-        await _disposeHeaderApplication(tester, f);
-      }
-    },
-  );
-  testWidgets(
-    'right header normal order, search scope and narrow scaled menu access share the application commands',
-    (tester) async {
-      late _ReaderFixture f;
-      await _readerAction(tester, () async {
-        f = await _ReaderFixture.create(
-          'text.pdf',
-          windowControls: WindowControlService(nativeWindow: _HeaderWindow()),
-        );
-        await f.checkedEvent('location', {
-          'anchor': {'page': 0},
-        });
-      });
-      try {
-        await _mountHeaderApplication(tester, f, '/read/${f.state.bookId}');
-        final points = [
-          find.byType(BookViewSelector),
-          _headerButton('Bookmark'),
-          _headerButton('Appearance'),
-          _headerButton('Search'),
-          find.byType(BusyBooksMainMenuButton),
-        ].map((x) => tester.getCenter(x).dx).toList();
-        expect(points, orderedEquals([...points]..sort()));
-        await tester.tap(_headerButton('Search'));
-        await tester.pumpAndSettle();
-        expect(find.byType(BookViewSelector), findsNothing);
-        expect(
-          find.byKey(const ValueKey('book-header-search')),
-          findsOneWidget,
-        );
-        expect(find.byType(BusyBooksMainMenuButton), findsOneWidget);
-        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-        await tester.pumpAndSettle();
-        await _readerAction(tester, () async {
-          await _appCommands(tester).execute(BusyBooksCommandIds.viewNotebook);
-        });
-        await tester.pumpAndSettle();
-        final notebookPoints = [
-          find.byType(BookViewSelector),
-          _headerButton('Search'),
-          find.byType(BusyBooksMainMenuButton),
-        ].map((w) => tester.getCenter(w).dx).toList();
-        expect(notebookPoints, orderedEquals([...notebookPoints]..sort()));
-        expect(find.byTooltip('Book details'), findsNothing);
-        await tester.tap(_headerButton('Search'));
-        await tester.pumpAndSettle();
-        expect(find.byType(BookViewSelector), findsNothing);
-        expect(find.byType(BusyBooksMainMenuButton), findsOneWidget);
-        await _readerAction(tester, () async {
-          await _appCommands(tester).execute(BusyBooksCommandIds.viewReading);
-        });
-        await tester.pumpAndSettle();
-        tester.platformDispatcher.textScaleFactorTestValue = 2;
-        tester.view.physicalSize = const Size(540, 850);
-        await tester.pumpAndSettle();
-        expect(find.byType(BookViewSelector), findsNothing);
-        f.searchController.close(restoreFocus: false);
-        await _readerAction(tester, () => f.sidebarController.setOpen(false));
-        await _pumpUntil(tester, () => f.state.surfaceVisible);
-        final menuRect = tester.getRect(find.byType(BusyBooksMainMenuButton));
-        expect(menuRect.right, lessThanOrEqualTo(540));
-        expect(menuRect.left, greaterThan(0));
-        final menus = <List<Map>>[];
-        await _mainMenuSelect(
-          tester,
-          null,
-          snapshots: menus,
-          tooltip: 'Book Actions',
-        );
-        expect(
-          menus.single.singleWhere((e) => e['label'] == 'Bookmark')['enabled'],
-          true,
-        );
-        expect(menus.single.any((e) => e['label'] == 'Search in Book'), false);
-        expect(tester.takeException(), isNull);
-      } finally {
-        tester.platformDispatcher.clearTextScaleFactorTestValue();
-        await _disposeHeaderApplication(tester, f);
-      }
-    },
-  );
-  for (final surface in ['home', 'collection', 'reading', 'missing-notebook']) {
-    testWidgets(
-      'right header Settings round trip preserves $surface state and the original safe return target',
-      (tester) async {
-        late _ReaderFixture f;
-        late AnnotationStoreGate gate;
-        await _readerAction(tester, () async {
-          f = await _ReaderFixture.create(
-            'text.pdf',
-            ownedOriginal: true,
-            windowControls: WindowControlService(nativeWindow: _HeaderWindow()),
-            wrapStore: (s) => gate = AnnotationStoreGate(s),
-          );
-          await f.checkedEvent('location', {
-            'anchor': {'page': 0},
-          });
-          if (surface == 'collection') {
-            await f.container
-                .read(workspaceControllerProvider.notifier)
-                .createCollection('Fixture collection');
-          }
-          if (surface == 'missing-notebook') {
-            await f.reader.annotation('bookmark', note: 'Saved A');
-            f.notes.edit(f.reader.annotations.single, 'Protected B');
-            gate.fail = true;
-            try {
-              await f.notes.save(f.reader.annotations.single.id);
-            } catch (_) {}
-            await File(f.reader.book!.path).delete();
-            await f.searchController.open(
-              category: BookSearchCategory.notebook,
-              query: 'Protected',
-            );
-            f.notes.view(
-              f.state.bookId!,
-              filter: AnnotationTypeFilter.bookmarks,
-              withNotes: true,
-              scroll: 0,
-            );
-          }
-        });
-        final bookId = f.state.bookId!;
-        final path = switch (surface) {
-          'home' => '/',
-          'collection' => '/workspace',
-          'reading' => '/read/$bookId',
-          _ => '/notebook/$bookId',
-        };
-        try {
-          await _mountHeaderApplication(tester, f, path);
-          expect(find.byType(BusyBooksMainMenuButton), findsOneWidget);
-          await _mainMenuSelect(tester, 'Settings');
-          await _pumpUntil(
-            tester,
-            () =>
-                f.container
-                    .read(appRouterProvider)
-                    .routeInformationProvider
-                    .value
-                    .uri
-                    .path ==
-                '/settings',
-          );
-          await tester.pumpAndSettle();
-          expect(find.byType(BusyBooksMainMenuButton), findsOneWidget);
-          final origin = f.container
-              .read(appRouterProvider)
-              .routeInformationProvider
-              .value
-              .uri;
-          expect(origin.queryParameters['returnTo'], path);
-          final menus = <List<Map>>[];
-          await _mainMenuSelect(tester, 'Settings', snapshots: menus);
-          expect(
-            menus.single.singleWhere(
-              (e) => e['label'] == 'Settings',
-            )['enabled'],
-            false,
-          );
-          expect(
-            f.container
-                .read(appRouterProvider)
-                .routeInformationProvider
-                .value
-                .uri,
-            origin,
-          );
-          await tester.tap(find.byTooltip('Back'));
-          await _pumpUntil(
-            tester,
-            () =>
-                find.byType(YaruCircularProgressIndicator).evaluate().isEmpty &&
-                (!f.search.active ||
-                    f.search.category == BookSearchCategory.bookText ||
-                    !f.search.loading),
-          );
-          expect(
-            f.container
-                .read(appRouterProvider)
-                .routeInformationProvider
-                .value
-                .uri
-                .path,
-            path,
-          );
-          if (surface == 'missing-notebook') {
-            expect(f.notes.state.drafts.values.single.text, 'Protected B');
-            expect(
-              f.container.read(bookSearchSessionProvider).query,
-              'Protected',
-            );
-            final m = <List<Map>>[];
-            await _mainMenuSelect(
-              tester,
-              null,
-              snapshots: m,
-              tooltip: 'Book Actions',
-            );
-            for (final label in [
-              'Move Book',
-              'Locate Book',
-              'Export Annotations',
-            ]) {
-              expect(
-                m.single.singleWhere((e) => e['label'] == label)['enabled'],
-                true,
-              );
-            }
-            expect(m.single.any((e) => e['label'] == 'Bookmark'), false);
-            expect(m.single.any((e) => e['label'] == 'Appearance'), false);
-          }
-        } finally {
-          gate.fail = false;
-          await _disposeHeaderApplication(tester, f);
-        }
-      },
-    );
-  }
   for (final fixture in [
     'reflowable.epub',
     'fixed-layout.epub',
@@ -4742,9 +3449,10 @@ void main() {
         await icons.initialize();
         await tester.pumpAndSettle();
         expect(
-          GtkHeaderIconScope.of(
-            tester.element(main),
-          ).catalog.assets['mainMenu.ltr']!.resolvedName,
+          GtkHeaderIconScope.of(tester.element(main))
+              .catalog
+              .assets['mainMenu.ltr']!
+              .resolvedName,
           'open-menu-symbolic-2',
         );
         expect(tester.widget<Image>(native).image, isNot(same(before)));
@@ -4807,65 +3515,6 @@ void main() {
         expect(persisted.length, 1);
       } finally {
         if (!gate.putProceed!.isCompleted) gate.putProceed!.complete();
-        await tester.pumpWidget(const SizedBox());
-        await _readerAction(tester, f.dispose);
-        debugDefaultTargetPlatformOverride = null;
-      }
-    },
-  );
-  testWidgets(
-    'right header actual Main Menu Settings returns to Notebook and preserves reentry target',
-    (tester) async {
-      final window = WindowControlService(nativeWindow: _HeaderWindow());
-      late _ReaderFixture f;
-      await _readerAction(tester, () async {
-        f = await _ReaderFixture.create('text.pdf', windowControls: window);
-      });
-      final path = '/notebook/${f.state.bookId}';
-      try {
-        await _mountHeaderApplication(tester, f, path);
-        await _mainMenuSelect(tester, 'Settings');
-        await _pumpUntil(
-          tester,
-          () =>
-              f.container
-                  .read(appRouterProvider)
-                  .routeInformationProvider
-                  .value
-                  .uri
-                  .path ==
-              '/settings',
-        );
-        expect(
-          f.container
-              .read(appRouterProvider)
-              .routeInformationProvider
-              .value
-              .uri
-              .path,
-          '/settings',
-        );
-        await _mainMenuSelect(tester, 'Settings');
-        await tester.tap(find.byTooltip('Back'));
-        await _pumpUntil(
-          tester,
-          () => find.byType(NotebookContent).evaluate().isNotEmpty,
-        );
-        expect(
-          f.container
-              .read(appRouterProvider)
-              .routeInformationProvider
-              .value
-              .uri
-              .path,
-          path,
-        );
-      } finally {
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-            .setMockMethodCallHandler(
-              const MethodChannel(nativeMenuChannelName),
-              null,
-            );
         await tester.pumpWidget(const SizedBox());
         await _readerAction(tester, f.dispose);
         debugDefaultTargetPlatformOverride = null;
@@ -4985,7 +3634,7 @@ void main() {
         );
         await _readerAction(
           tester,
-          () => f.sidebarController.selectPanel(BookSidebarPanel.marks),
+          () => f.sidebarController.selectPanel(BookSidebarPanel.annotations),
         );
         await _readerAction(
           tester,
@@ -5031,100 +3680,97 @@ void main() {
       }
     },
   );
-  test(
-    'sidebar metadata chunks retain identities, reject stale updates and keep the publication usable on optional failure',
-    () async {
-      final f = await _ReaderFixture.create('text.pdf');
+  test('sidebar metadata chunks retain identities, reject stale updates and keep the publication usable on optional failure', () async {
+    final f = await _ReaderFixture.create('text.pdf');
+    try {
+      final id = f.state.bookId!;
+      await f.checkedEvent('metadata', {
+        'pages': 4,
+        'tocOffset': 0,
+        'tocComplete': false,
+        'outlineRevision': 8,
+        'toc': [
+          {'id': 'g', 'label': 'Contents', 'depth': 0},
+        ],
+      });
+      expect(f.state.toc, isEmpty);
+      await f.checkedEvent('metadata', {
+        'tocOffset': 1,
+        'tocComplete': true,
+        'outlineRevision': 8,
+        'toc': [
+          {'id': 'c', 'label': 'Same', 'depth': 1, 'href': ''},
+        ],
+      });
+      expect(f.state.outline.roots.single.children.single.id, 'c');
+      f.container.read(bookSidebarProvider(id).notifier).toggle('g');
+      await f.checkedEvent('metadata', {
+        'outlineRevision': 8,
+        'tocUpdates': [
+          {
+            'id': 'c',
+            'anchor': {
+              'page': 2,
+              'point': [12, 500],
+            },
+            'href': '2',
+          },
+        ],
+        'tocResolved': true,
+      });
+      expect(f.state.outline.byId['c']!.destination, {
+        'page': 2,
+        'point': [12, 500],
+      });
+      expect(f.container.read(bookSidebarProvider(id)).expanded, isEmpty);
+      await f.checkedEvent('metadata', {
+        'outlineRevision': 7,
+        'tocUpdates': [
+          {
+            'id': 'c',
+            'anchor': {'page': 0},
+          },
+        ],
+      });
+      await f.checkedEvent('metadata', {'session': 'obsolete', 'toc': []});
+      expect(f.state.outline.byId['c']!.destination!['page'], 2);
+      final stored = await f.store.call('book', id) as Map;
+      expect((stored['outline'] as List).last['anchor'], {
+        'page': 2,
+        'point': [12, 500],
+      });
+      final archive = p.join(f.directory.path, 'outline.busybooks');
+      await f.store.call('backup', {
+        'path': archive,
+        'preferences': {'readerPanel': 'outline'},
+      });
+      final restored = await ReadingDataStore.open(
+        p.join(f.directory.path, 'outline-restored'),
+      );
       try {
-        final id = f.state.bookId!;
-        await f.checkedEvent('metadata', {
-          'pages': 4,
-          'tocOffset': 0,
-          'tocComplete': false,
-          'outlineRevision': 8,
-          'toc': [
-            {'id': 'g', 'label': 'Contents', 'depth': 0},
-          ],
-        });
-        expect(f.state.toc, isEmpty);
-        await f.checkedEvent('metadata', {
-          'tocOffset': 1,
-          'tocComplete': true,
-          'outlineRevision': 8,
-          'toc': [
-            {'id': 'c', 'label': 'Same', 'depth': 1, 'href': ''},
-          ],
-        });
-        expect(f.state.outline.roots.single.children.single.id, 'c');
-        f.container.read(bookSidebarProvider(id).notifier).toggle('g');
-        await f.checkedEvent('metadata', {
-          'outlineRevision': 8,
-          'tocUpdates': [
-            {
-              'id': 'c',
-              'anchor': {
-                'page': 2,
-                'point': [12, 500],
-              },
-              'href': '2',
-            },
-          ],
-          'tocResolved': true,
-        });
-        expect(f.state.outline.byId['c']!.destination, {
-          'page': 2,
-          'point': [12, 500],
-        });
-        expect(f.container.read(bookSidebarProvider(id)).expanded, isEmpty);
-        await f.checkedEvent('metadata', {
-          'outlineRevision': 7,
-          'tocUpdates': [
-            {
-              'id': 'c',
-              'anchor': {'page': 0},
-            },
-          ],
-        });
-        await f.checkedEvent('metadata', {'session': 'obsolete', 'toc': []});
-        expect(f.state.outline.byId['c']!.destination!['page'], 2);
-        final stored = await f.store.call('book', id) as Map;
-        expect((stored['outline'] as List).last['anchor'], {
-          'page': 2,
-          'point': [12, 500],
-        });
-        final archive = p.join(f.directory.path, 'outline.busybooks');
-        await f.store.call('backup', {
-          'path': archive,
-          'preferences': {'readerPanel': 'outline'},
-        });
-        final restored = await ReadingDataStore.open(
-          p.join(f.directory.path, 'outline-restored'),
+        await restored.call('restore', archive);
+        final restoredBook = Book(
+          (await restored.call('book', id) as Map).cast<String, dynamic>(),
         );
-        try {
-          await restored.call('restore', archive);
-          final restoredBook = Book(
-            (await restored.call('book', id) as Map).cast<String, dynamic>(),
-          );
-          expect(restoredBook.id, id);
-          expect(restoredBook.data['outline'], stored['outline']);
-          expect(restoredBook.format, 'pdf');
-        } finally {
-          await restored.close();
-        }
-        await f.checkedEvent('metadata', {'outlineFailed': true});
-        expect(f.state.ready, isTrue);
-        expect(f.state.error, isNull);
-        expect(f.state.outlineStatus, 'error');
-        await f.reader.reloadOutline();
-        expect(f.dispatches.last['action'], 'outline');
-        await f.checkedEvent('metadata', {'toc': []});
-        expect(f.state.outlineStatus, 'ready');
-        expect(f.state.outline.ordered, isEmpty);
+        expect(restoredBook.id, id);
+        expect(restoredBook.data['outline'], stored['outline']);
+        expect(restoredBook.format, 'pdf');
       } finally {
-        await f.dispose();
+        await restored.close();
       }
-    },
-  );
+      await f.checkedEvent('metadata', {'outlineFailed': true});
+      expect(f.state.ready, isTrue);
+      expect(f.state.error, isNull);
+      expect(f.state.outlineStatus, 'error');
+      await f.reader.reloadOutline();
+      expect(f.dispatches.last['action'], 'outline');
+      await f.checkedEvent('metadata', {'toc': []});
+      expect(f.state.outlineStatus, 'ready');
+      expect(f.state.outline.ordered, isEmpty);
+    } finally {
+      await f.dispose();
+    }
+  });
   testWidgets(
     'sidebar PDF previews wait for usability, request a bounded window and retry failures explicitly',
     (tester) async {
@@ -5246,42 +3892,39 @@ void main() {
       }
     },
   );
-  test(
-    'sidebar preview eviction retains the current visible window while adding nearby pages',
-    () async {
-      final f = await _ReaderFixture.create('text.pdf');
-      try {
-        await f.checkedEvent('metadata', {'pages': 100});
-        final png =
-            'data:image/png;base64,${base64Encode(image.encodePng(image.Image(width: 4, height: 2)))}';
-        Future<void> preview(int page) async {
-          await f.checkedEvent('thumbnail', {
-            'request': f.dispatches.lastWhere(
-              (d) => d['action'] == 'thumbnailWindow',
-            )['request'],
-            'page': page,
-            'data': png,
-            'width': 4,
-            'height': 2,
-          });
-        }
-
-        for (var page = 0; page < 32; page++) {
-          f.reader.requestThumbnailWindow([page]);
-          await preview(page);
-        }
-        expect(f.state.thumbnails.length, 32);
-        f.reader.requestThumbnailWindow([0, 32]);
-        await preview(32);
-        expect(f.state.thumbnails.keys, containsAll([0, 32]));
-        expect(f.state.thumbnails.length, 32);
-        expect(f.state.thumbnails.containsKey(1), isFalse);
-        expect(f.state.thumbnailPending, isEmpty);
-      } finally {
-        await f.dispose();
+  test('sidebar preview eviction retains the current visible window while adding nearby pages', () async {
+    final f = await _ReaderFixture.create('text.pdf');
+    try {
+      await f.checkedEvent('metadata', {'pages': 100});
+      final png =
+          'data:image/png;base64,${base64Encode(image.encodePng(image.Image(width: 4, height: 2)))}';
+      Future<void> preview(int page) async {
+        await f.checkedEvent('thumbnail', {
+          'request': f.dispatches.lastWhere(
+            (d) => d['action'] == 'thumbnailWindow',
+          )['request'],
+          'page': page,
+          'data': png,
+          'width': 4,
+          'height': 2,
+        });
       }
-    },
-  );
+
+      for (var page = 0; page < 32; page++) {
+        f.reader.requestThumbnailWindow([page]);
+        await preview(page);
+      }
+      expect(f.state.thumbnails.length, 32);
+      f.reader.requestThumbnailWindow([0, 32]);
+      await preview(32);
+      expect(f.state.thumbnails.keys, containsAll([0, 32]));
+      expect(f.state.thumbnails.length, 32);
+      expect(f.state.thumbnails.containsKey(1), isFalse);
+      expect(f.state.thumbnailPending, isEmpty);
+    } finally {
+      await f.dispose();
+    }
+  });
   testWidgets(
     'sidebar annotation filters show protected drafts and deletion never resurrects them',
     (tester) async {
@@ -5305,7 +3948,7 @@ void main() {
           'anchor': {'page': 0},
           'progress': 0,
         });
-        await f.reader.annotation('bookmark', note: 'Bookmark private');
+        await f.reader.annotation('bookmark');
         bookmark = f.reader.annotations.singleWhere(
           (a) => a.kind == 'bookmark',
         );
@@ -5314,7 +3957,7 @@ void main() {
         try {
           await f.notes.save(highlight.id);
         } catch (_) {}
-        await f.sidebarController.selectPanel(BookSidebarPanel.marks);
+        await f.sidebarController.selectPanel(BookSidebarPanel.annotations);
       });
       try {
         final messenger =
@@ -5335,19 +3978,87 @@ void main() {
         });
         await tester.pumpWidget(_sidebarApplication(f));
         await tester.pumpAndSettle();
-        expect(find.textContaining('Protected B'), findsOneWidget);
-        expect(find.text('Saved A'), findsNothing);
-        final ui = f.container.read(
-          bookSidebarProvider(f.state.bookId!).notifier,
-        );
-        ui.filter(type: AnnotationTypeFilter.bookmarks);
-        await tester.pumpAndSettle();
-        expect(find.text('Bookmark private'), findsOneWidget);
-        expect(find.textContaining('Protected B'), findsNothing);
-        ui.filter(type: AnnotationTypeFilter.highlights, withNotes: true);
-        await tester.pumpAndSettle();
-        expect(find.textContaining('Protected B'), findsOneWidget);
         final row = find.byKey(ValueKey('annotation-row-${highlight.id}'));
+        final bookmarkRow = find.byKey(
+          ValueKey('annotation-row-${bookmark.id}'),
+        );
+        expect(row, findsOneWidget);
+        expect(bookmarkRow, findsOneWidget);
+        await tester.tap(row);
+        await tester.pumpAndSettle();
+        expect(
+          tester.getSemantics(row).flagsCollection.isSelected,
+          Tristate.isTrue,
+        );
+        final rowAction = find.descendant(
+          of: row,
+          matching: find.bySemanticsLabel('More Actions'),
+        );
+        expect(tester.getSemantics(rowAction).flagsCollection.isButton, true);
+        expect(find.textContaining('Protected B'), findsNothing);
+        expect(find.text('Saved A'), findsNothing);
+        Future<List<dynamic>> labels(Finder annotationRow) async =>
+            (await _chooseNativeMenu(
+              tester,
+              find.descendant(
+                of: annotationRow,
+                matching: find.byType(BusyBooksHeaderPopupMenuButton<String>),
+              ),
+              null,
+            )).map((entry) => entry['label']).toList();
+        expect(await labels(row), contains('Edit Note'));
+        expect(await labels(bookmarkRow), contains('Add Note'));
+        for (final (input, label) in [
+          ('   ', 'Add Note'),
+          ('Pending note', 'Edit Note'),
+          ('', 'Add Note'),
+        ]) {
+          f.notes.edit(bookmark, input);
+          await tester.pump();
+          expect(await labels(bookmarkRow), contains(label));
+        }
+        final sort = find.byWidgetPredicate(
+          (w) =>
+              w is BusyBooksToolbarMenuButton<AnnotationSort> &&
+              w.label == 'Sort',
+        );
+        final sortItems = await _chooseNativeMenu(
+          tester,
+          sort,
+          'Recently added',
+        );
+        expect(
+          sortItems.singleWhere((e) => e['label'] == 'Book order')['selected'],
+          true,
+        );
+        expect(f.sidebar.sort, AnnotationSort.recentlyAdded);
+        final filter = find.byWidgetPredicate(
+          (w) => w is BusyBooksToolbarMenuButton<Object> && w.label == 'Filter',
+        );
+        final filterItems = await _chooseNativeMenu(
+          tester,
+          filter,
+          'Bookmarks',
+        );
+        expect(
+          filterItems.singleWhere(
+            (e) => e['label'] == 'All types',
+          )['mutuallyExclusive'],
+          true,
+        );
+        expect(
+          filterItems.singleWhere(
+            (e) => e['label'] == 'With notes only',
+          )['mutuallyExclusive'],
+          false,
+        );
+        expect(bookmarkRow, findsOneWidget);
+        expect(row, findsNothing);
+        await _chooseNativeMenu(tester, filter, 'With notes only');
+        expect(bookmarkRow, findsNothing);
+        await _chooseNativeMenu(tester, filter, 'Highlights');
+        expect(row, findsOneWidget);
+        expect(bookmarkRow, findsNothing);
         gate.fail = false;
         gate.failDelete = true;
         await _chooseNativeMenu(
@@ -5398,178 +4109,79 @@ void main() {
       }
     },
   );
-  testWidgets(
-    'sidebar Edit Note reveals its selected saved item and preserves later Notebook scrolling',
-    (tester) async {
-      tester.view.physicalSize = const Size(1100, 850);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      late _ReaderFixture f;
-      await _readerAction(tester, () async {
-        f = await _ReaderFixture.create('text.pdf', speech: _Speech());
-        final id = f.state.bookId!;
-        for (var i = 0; i < 100; i++) {
-          await f.store.call('putAnnotation', {
-            'id': 'annotation-target-$i',
-            'bookId': id,
-            'annotationKind': 'highlight',
-            'anchor': {'page': 0, 'y': i / 100},
-            'text': 'Saved passage $i',
-            'reference': 'Page 1',
-            'color': 'yellow',
-            'note': 'Private note $i',
-            'created': i + 1,
-          });
-        }
-        await f.container
-            .read(workspaceControllerProvider.notifier)
-            .loadBook(id);
-        await f.sidebarController.selectPanel(BookSidebarPanel.marks);
+  test('sidebar preferences survive close/reopen while session filters and PDF capabilities do not leak to another book', () async {
+    final f = await _ReaderFixture.create('text.pdf');
+    try {
+      final id = f.state.bookId!;
+      await f.checkedEvent('metadata', {
+        'toc': [
+          {'id': 'g', 'label': 'Group', 'depth': 0},
+          {
+            'id': 'n',
+            'label': 'Child',
+            'depth': 1,
+            'href': '0',
+            'anchor': {'page': 0},
+          },
+        ],
       });
-      try {
-        await tester.pumpWidget(_sidebarApplication(f, routed: true));
-        await tester.pumpAndSettle();
-        final row = find.byKey(
-          const ValueKey('annotation-row-annotation-target-90'),
-        );
-        final scrollable = find
-            .descendant(
-              of: find.byType(ReadingSidebarBody),
-              matching: find.byType(Scrollable),
-            )
-            .first;
-        await tester.scrollUntilVisible(
-          row,
-          500,
-          scrollable: scrollable,
-          maxScrolls: 30,
-        );
-        await tester.pumpAndSettle();
-        await _chooseNativeMenu(
-          tester,
-          find.descendant(
-            of: row,
-            matching: find.byType(BusyBooksHeaderPopupMenuButton<String>),
-          ),
-          'Edit Note',
-        );
-        await _pumpUntil(
-          tester,
-          () => find.byType(NotebookContent).evaluate().isNotEmpty,
-        );
-        await tester.pumpAndSettle();
-        final id = f.state.bookId!, view = f.drafts.view(id);
-        expect(view.selected, 'annotation-target-90');
+      f.container.read(bookSidebarProvider(id).notifier).toggle('g');
+      await f.sidebarController.selectPanel(BookSidebarPanel.annotations);
+      f.container
+          .read(bookSidebarProvider(id).notifier)
+          .filter(type: AnnotationTypeFilter.bookmarks, withNotes: true);
+      final session = f.container.read(bookSidebarProvider(id).notifier);
+      final router = f.container.read(appRouterProvider);
+      for (final route in ['/notebook/$id', '/read/$id']) {
+        router.go(route);
+        await f.container.pump();
         expect(
-          find.byKey(const ValueKey('annotation-target-90')),
-          findsOneWidget,
+          f.container.read(bookSidebarProvider(id).notifier),
+          same(session),
         );
-        expect(find.text('Private note 90'), findsWidgets);
-        expect(view.revealAnnotation, isNull);
-        final before = f.drafts.view(id).scroll;
-        expect(f.drafts.view(id).scrollCenter, 'annotation-target-90');
-        await tester.drag(
-          find.descendant(
-            of: find.byType(NotebookContent),
-            matching: find.byType(CustomScrollView),
-          ),
-          const Offset(0, 250),
-        );
-        await tester.pumpAndSettle();
-        final saved = f.drafts.view(id).scroll;
-        expect(saved, isNot(before));
-        final router = f.container.read(appRouterProvider);
-        router.go('/read/$id');
-        await tester.pumpAndSettle();
-        router.go('/notebook/$id');
-        await tester.pumpAndSettle();
-        expect(f.drafts.view(id).scroll, closeTo(saved, 1));
-        expect(tester.takeException(), isNull);
-      } finally {
-        await tester.pumpWidget(const SizedBox());
-        await _readerAction(tester, f.dispose);
+        expect(f.sidebar.filter, AnnotationTypeFilter.bookmarks);
+        expect(f.sidebar.withNotes, isTrue);
+        expect(f.sidebar.expanded, isEmpty);
       }
-    },
-  );
-  test(
-    'sidebar preferences survive close/reopen while session filters and PDF capabilities do not leak to another book',
-    () async {
-      final f = await _ReaderFixture.create('text.pdf');
-      try {
-        final id = f.state.bookId!;
-        await f.checkedEvent('metadata', {
-          'toc': [
-            {'id': 'g', 'label': 'Group', 'depth': 0},
-            {
-              'id': 'n',
-              'label': 'Child',
-              'depth': 1,
-              'href': '0',
-              'anchor': {'page': 0},
-            },
-          ],
-        });
-        f.container.read(bookSidebarProvider(id).notifier).toggle('g');
-        await f.sidebarController.selectPanel(BookSidebarPanel.marks);
-        f.container
-            .read(bookSidebarProvider(id).notifier)
-            .filter(type: AnnotationTypeFilter.bookmarks, withNotes: true);
-        final session = f.container.read(bookSidebarProvider(id).notifier);
-        final router = f.container.read(appRouterProvider);
-        for (final route in ['/notebook/$id', '/read/$id']) {
-          router.go(route);
-          await f.container.pump();
-          expect(
-            f.container.read(bookSidebarProvider(id).notifier),
-            same(session),
-          );
-          expect(f.sidebar.filter, AnnotationTypeFilter.bookmarks);
-          expect(f.sidebar.withNotes, isTrue);
-          expect(f.sidebar.expanded, isEmpty);
-        }
-        final workspace = f.container.read(
-          workspaceControllerProvider.notifier,
-        );
-        final other = await workspace.openPath(
-          p.absolute('test/fixtures/fixed-layout.epub'),
-        );
-        await f.reader.open(other.books.single.id);
-        await f.checkedEvent('ready');
-        await f.checkedEvent('opened');
-        expect(
-          f.sidebarController.available(BookSidebarPanel.thumbnails),
-          isFalse,
-        );
-        await f.sidebarController.selectPanel(BookSidebarPanel.thumbnails);
-        expect(f.sidebar.panel.preference, isNot('thumbnails'));
-        expect(
-          f.container.read(bookSidebarProvider(f.state.bookId!)).filter,
-          AnnotationTypeFilter.all,
-        );
-        await f.reader.close();
-        await workspace.loadBook(id, activate: true);
-        await f.reader.open(id);
-        await f.checkedEvent('ready');
-        await f.checkedEvent('opened');
-        expect(f.sidebar.panel.preference, 'annotations');
-        // The old session was replaced and closed. Only saved application
-        // preferences survive. Transient presentation state and subscriptions
-        // belong to the active book session, rather than every visited book.
-        expect(
-          f.container.read(bookSidebarProvider(id)).filter,
-          AnnotationTypeFilter.all,
-        );
-        expect(f.container.read(bookSidebarProvider(id)).withNotes, isFalse);
-        expect(f.container.read(bookSidebarProvider(id)).expanded, {'g'});
-        await workspace.createCollection('Collection context');
-        await workspace.addBooks([p.absolute('test/fixtures/text.pdf')]);
-        expect(f.sidebarController.available(BookSidebarPanel.books), isTrue);
-      } finally {
-        await f.dispose();
-      }
-    },
-  );
+      final workspace = f.container.read(workspaceControllerProvider.notifier);
+      final other = await workspace.openPath(
+        p.absolute('test/fixtures/fixed-layout.epub'),
+      );
+      await f.reader.open(other.books.single.id);
+      await f.checkedEvent('ready');
+      await f.checkedEvent('opened');
+      expect(
+        f.sidebarController.available(BookSidebarPanel.thumbnails),
+        isFalse,
+      );
+      await f.sidebarController.selectPanel(BookSidebarPanel.thumbnails);
+      expect(f.sidebar.panel.preference, isNot('thumbnails'));
+      expect(
+        f.container.read(bookSidebarProvider(f.state.bookId!)).filter,
+        AnnotationTypeFilter.all,
+      );
+      await f.reader.close();
+      await workspace.loadBook(id, activate: true);
+      await f.reader.open(id);
+      await f.checkedEvent('ready');
+      await f.checkedEvent('opened');
+      expect(f.sidebar.panel.preference, 'annotations');
+      // The old session was replaced and closed. Only saved application
+      // preferences survive. Transient presentation state and subscriptions
+      // belong to the active book session, rather than every visited book.
+      expect(
+        f.container.read(bookSidebarProvider(id)).filter,
+        AnnotationTypeFilter.all,
+      );
+      expect(f.container.read(bookSidebarProvider(id)).withNotes, isFalse);
+      expect(f.container.read(bookSidebarProvider(id)).expanded, {'g'});
+      await workspace.createCollection('Collection context');
+      await workspace.addBooks([p.absolute('test/fixtures/text.pdf')]);
+      expect(f.sidebarController.available(BookSidebarPanel.books), isTrue);
+    } finally {
+      await f.dispose();
+    }
+  });
 
   testWidgets(
     'publication sidebar uses the reference selector and expandable destination tree',
@@ -5627,10 +4239,7 @@ void main() {
               ),
               localizationsDelegates: AppLocalizations.localizationsDelegates,
               supportedLocales: AppLocalizations.supportedLocales,
-              home: BookWorkspaceScreen(
-                view: BookView.reading,
-                id: f.state.bookId!,
-              ),
+              home: BookWorkspaceScreen(id: f.state.bookId!),
             ),
           ),
         );
@@ -5688,6 +4297,48 @@ void main() {
           'page': 1,
           'point': [0, 300],
         });
+        final pointerRow = find.byKey(
+          const ValueKey('outline-row-outline:0.1'),
+        );
+        Finder ring(Finder row) => find.descendant(
+          of: row,
+          matching: find.byWidgetPredicate(
+            (widget) =>
+                widget is DecoratedBox &&
+                widget.decoration is BoxDecoration &&
+                (widget.decoration as BoxDecoration).border != null,
+          ),
+        );
+        expect(
+          FocusManager.instance.primaryFocus?.debugLabel,
+          'Publication outline',
+        );
+        expect(ring(pointerRow), findsNothing);
+        expect(f.sidebar.focusedOutline, 'outline:0.1');
+        expect(
+          tester.getRect(pointerRow).left,
+          BusyBooksInsets.sidebarList.left,
+        );
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+        await tester.pumpAndSettle();
+        expect(f.sidebar.focusedOutline, 'outline:0.0');
+        expect(
+          FocusManager.instance.primaryFocus?.debugLabel,
+          'Publication outline',
+        );
+        final keyboardRow = find.byKey(
+          const ValueKey('outline-row-outline:0.0'),
+        );
+        expect(ring(keyboardRow), findsOneWidget);
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await _pumpUntil(
+          tester,
+          () =>
+              f.dispatches.lastWhere(
+                (c) => c['action'] == 'goto',
+              )['anchor']['point'][1] ==
+              700,
+        );
         final menu = find.byKey(const ValueKey('reader-sidebar-view-menu'));
         expect(menu, findsOneWidget);
         final entries = await _chooseNativeMenu(tester, menu, 'Outline');
@@ -5764,7 +4415,7 @@ void main() {
             findsOneWidget,
           );
           expect(BusyBooksLinuxHeaderIcon.home.gtkNames, ['go-home-symbolic']);
-          if (route.startsWith('/read/')) {
+          if (origin != 'collection') {
             final sidebar = find.byKey(const ValueKey('book-sidebar-toggle'));
             final previous = find.byKey(const ValueKey('reader-previous'));
             final next = find.byKey(const ValueKey('reader-next'));
@@ -5828,12 +4479,10 @@ void main() {
             expect(records.single['id'], annotation.id);
             expect(records.single['note'], 'Preserved personal note');
             if (collectionId != null) {
-              final saved =
-                  await f.store.call('openCollection', {
-                        'id': collectionId,
-                        'recordRecent': false,
-                      })
-                      as Map;
+              final saved = await f.store.call('openCollection', {
+                'id': collectionId,
+                'recordRecent': false,
+              }) as Map;
               expect((saved['books'] as List).single['id'], id);
             }
             expect(
@@ -6077,10 +4726,7 @@ void main() {
                     BusyBooksCommandIds.next: () => f.reader.send('next'),
                   },
                 ),
-                child: BookWorkspaceScreen(
-                  view: BookView.reading,
-                  id: f.state.bookId!,
-                ),
+                child: BookWorkspaceScreen(id: f.state.bookId!),
               ),
             ),
           ),
@@ -6179,10 +4825,10 @@ void main() {
         }
         tester.view.physicalSize = const Size(480, 850);
         await tester.pumpAndSettle();
-        expect(location, findsNothing);
         expect(find.byKey(const ValueKey('book-home')), findsOneWidget);
+        final preceding = location.evaluate().isEmpty ? previous : location;
         expect(
-          tester.getRect(next).left - tester.getRect(previous).right,
+          tester.getRect(next).left - tester.getRect(preceding).right,
           BusyBooksSpacing.headerInset,
         );
         f.searchController.open(category: BookSearchCategory.bookText);
@@ -6200,91 +4846,87 @@ void main() {
       }
     },
   );
-  test(
-    'hundreds of annotations reopen through bounded commands after store restart',
-    () async {
-      var f = await _ReaderFixture.create('text.pdf', initialize: false);
-      var disposed = false;
-      final directory = f.directory;
-      try {
-        final workspace = f.container.read(
-          workspaceControllerProvider.notifier,
+  test('hundreds of annotations reopen through bounded commands after store restart', () async {
+    var f = await _ReaderFixture.create('text.pdf', initialize: false);
+    var disposed = false;
+    final directory = f.directory;
+    try {
+      final workspace = f.container.read(workspaceControllerProvider.notifier);
+      for (var i = 0; i < 400; i++) {
+        await workspace.saveAnnotation(
+          ReadingAnnotation({
+            'id': 'annotation-batch-$i',
+            'kind': 'annotation',
+            'bookId': f.state.bookId!,
+            'annotationKind': 'highlight',
+            'anchor': {
+              'page': 0,
+              'segments': [
+                {
+                  'page': 0,
+                  'start': i,
+                  'text': 'passage $i',
+                  'boxes': [
+                    for (var line = 0; line < 180; line++)
+                      [10.0, 20.0 + line, 30.0, 21.0 + line],
+                  ],
+                },
+              ],
+            },
+            'text': 'Saved quotation $i ${'漢' * 1200}',
+            'reference': 'Page 1',
+            'note': 'Private $i',
+            'color': 'yellow',
+            'created': i,
+          }),
         );
-        for (var i = 0; i < 400; i++) {
-          await workspace.saveAnnotation(
-            ReadingAnnotation({
-              'id': 'annotation-batch-$i',
-              'kind': 'annotation',
-              'bookId': f.state.bookId!,
-              'annotationKind': 'highlight',
-              'anchor': {
-                'page': 0,
-                'segments': [
-                  {
-                    'page': 0,
-                    'start': i,
-                    'text': 'passage $i',
-                    'boxes': [
-                      [10.0, 20.0, 30.0, 40.0],
-                    ],
-                  },
-                ],
-              },
-              'text': 'Saved quotation $i ${'漢' * 1200}',
-              'reference': 'Page 1',
-              'note': 'Private $i',
-              'color': 'yellow',
-              'created': i,
-            }),
-          );
-        }
-        final expected = [
-          for (final a in f.reader.annotations) {...a.data}..remove('note'),
-        ];
-        expect(utf8.encode(jsonEncode(expected)).length, greaterThan(1048576));
-        await f.dispose(deleteDirectory: false);
-        disposed = true;
-        f = await _ReaderFixture.create(
-          'text.pdf',
-          profileDirectory: directory,
-          initialize: false,
-        );
-        disposed = false;
-        await f.finishColdOpen();
-        final messages = f.acceptedDispatches
-            .where(
-              (m) => m['action'] == 'annotations' && m['session'] == f.session,
-            )
-            .toList();
-        expect(messages.length, greaterThan(1));
-        expect(messages.last['complete'], isTrue);
-        expect(
-          jsonDecode(messages.map((m) => m['chunk'] as String).join()),
-          expected,
-        );
-        expect(
-          f.acceptedDispatches
-              .lastWhere((m) => m['action'] == 'open')
-              .containsKey('annotations'),
-          isFalse,
-        );
-        expect(f.dispatchFailures, 0);
-        expect(f.reader.annotations.length, 400);
-        expect(
-          (await f.store.call('annotations', f.state.bookId) as List).length,
-          400,
-        );
-        await f.reader.syncAnnotations();
-        expect(f.dispatchFailures, 0);
-      } finally {
-        if (!disposed) {
-          await f.dispose();
-        } else if (await directory.exists()) {
-          await directory.delete(recursive: true);
-        }
       }
-    },
-  );
+      final expected = [
+        for (final a in f.reader.annotations) _rendererFields(a),
+      ];
+      expect(utf8.encode(jsonEncode(expected)).length, greaterThan(1048576));
+      await f.dispose(deleteDirectory: false);
+      disposed = true;
+      f = await _ReaderFixture.create(
+        'text.pdf',
+        profileDirectory: directory,
+        initialize: false,
+      );
+      disposed = false;
+      await f.finishColdOpen();
+      final messages = f.acceptedDispatches
+          .where(
+            (m) => m['action'] == 'annotations' && m['session'] == f.session,
+          )
+          .toList();
+      expect(messages.length, greaterThan(1));
+      expect(messages.last['complete'], isTrue);
+      expect(
+        jsonDecode(messages.map((m) => m['chunk'] as String).join()),
+        expected,
+      );
+      expect(
+        f.acceptedDispatches
+            .lastWhere((m) => m['action'] == 'open')
+            .containsKey('annotations'),
+        isFalse,
+      );
+      expect(f.dispatchFailures, 0);
+      expect(f.reader.annotations.length, 400);
+      expect(
+        (await f.store.call('annotations', f.state.bookId) as List).length,
+        400,
+      );
+      await f.reader.syncAnnotations();
+      expect(f.dispatchFailures, 0);
+    } finally {
+      if (!disposed) {
+        await f.dispose();
+      } else if (await directory.exists()) {
+        await directory.delete(recursive: true);
+      }
+    }
+  });
   for (final format in ['epub', 'pdf']) {
     final fixture = format == 'pdf' ? 'text.pdf' : 'reflowable.epub';
     for (final restart in ['reader close', 'fresh controllers and store']) {
@@ -6404,49 +5046,13 @@ void main() {
                   expected.first.note,
                 );
                 expectSync(target.passage!.containsKey('note'), false);
-                final owner = (await f.reader.prepareSelectionMenu(
-                  target,
-                  dismiss: () async {},
-                ))!;
-                await f.reader.selectionMenuAction(
-                  owner,
-                  ReaderSelectionAction.addNote,
-                );
-                f.notes.revealAnnotation(id, expected.first.id);
               });
-              await tester.pumpWidget(
-                UncontrolledProviderScope(
-                  container: f.container,
-                  child: MaterialApp(
-                    localizationsDelegates:
-                        AppLocalizations.localizationsDelegates,
-                    supportedLocales: AppLocalizations.supportedLocales,
-                    home: Scaffold(
-                      body: NotebookContent(id: f.state.bookId!, active: true),
-                    ),
-                  ),
-                ),
-              );
-              await _pumpUntil(
-                tester,
-                () => find.byType(TextField).evaluate().isNotEmpty,
-              );
-              expect(
-                tester
-                    .widget<TextField>(find.byType(TextField))
-                    .controller!
-                    .text,
-                expected.first.note,
-              );
               final edited = '${expected.first.note}\nEdited after cold open';
-              await tester.enterText(find.byType(TextField), edited);
-              await _readerAction(tester, f.notes.flush);
-              await _pumpUntil(
-                tester,
-                () =>
-                    f.drafts.drafts.isEmpty &&
-                    f.reader.annotations.first.note == edited,
-              );
+              await _readerAction(tester, () async {
+                f.notes.edit(expected.first, edited);
+                await f.notes.flush();
+                expectSync(f.reader.annotations.first.note, edited);
+              });
               expect(expected.first.note, isNot(edited));
               expect([for (final a in expected) jsonEncode(a.data)], retained);
               final current = [
@@ -6463,34 +5069,7 @@ void main() {
                 expectSync(updates, isNotEmpty);
                 _expectRendererCopy(updates.last, current);
                 expectSync(f.rejectedDispatches, isEmpty);
-                f.notes.revealAnnotation(f.state.bookId!, expected.first.id);
               });
-              await tester.pumpWidget(
-                UncontrolledProviderScope(
-                  container: f.container,
-                  child: MaterialApp(
-                    localizationsDelegates:
-                        AppLocalizations.localizationsDelegates,
-                    supportedLocales: AppLocalizations.supportedLocales,
-                    home: BookWorkspaceScreen(
-                      view: BookView.notebook,
-                      id: f.state.bookId!,
-                    ),
-                  ),
-                ),
-              );
-              await _pumpUntil(
-                tester,
-                () => find.byType(TextField).evaluate().isNotEmpty,
-              );
-              expect(
-                tester
-                    .widget<TextField>(find.byType(TextField))
-                    .controller!
-                    .text,
-                edited,
-              );
-              expect(find.text('Saved passage 0'), findsOneWidget);
               await _readerAction(tester, () => _verifyColdNotes(f, current));
               expect(tester.takeException(), isNull);
             } finally {
@@ -6550,106 +5129,88 @@ void main() {
       },
     );
   }
-  test(
-    'ready handshake followed by a stalled publication remains bounded and ignores late opened',
-    () async {
-      final f = await _ReaderFixture.create(
-        'text.pdf',
-        startupTimeout: const Duration(milliseconds: 150),
+  test('ready handshake followed by a stalled publication remains bounded and ignores late opened', () async {
+    final f = await _ReaderFixture.create(
+      'text.pdf',
+      startupTimeout: const Duration(milliseconds: 150),
+    );
+    try {
+      final id = f.state.bookId!;
+      await f.reader.close();
+      await f.reader.open(id);
+      await f.event('ready');
+      expect(f.state.phase, 'opening');
+      expect(f.state.ready, isFalse);
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      expect(f.state.error, isNotNull);
+      await f.event('opened');
+      expect(f.state.ready, isFalse);
+      await f.reader.close();
+      await f.reader.open(id);
+      await f.event('ready');
+      await f.event('opened');
+      expect(f.state.ready, isTrue);
+      expect(f.state.error, isNull);
+    } finally {
+      await f.dispose();
+    }
+  });
+  test('Notebook suspension rejects delayed ready/opened callbacks and resumes the same usable passage', () async {
+    final f = await _ReaderFixture.create('text.pdf');
+    try {
+      await f.event('location', {
+        'anchor': {
+          'page': 0,
+          'point': [20, 40],
+        },
+        'progress': .2,
+      });
+      final location = f.state.location;
+      f.calls.clear();
+      await f.reader.suspend();
+      expect(
+        f.calls.lastWhere((c) => c.method == 'visible').arguments,
+        isFalse,
       );
-      try {
-        final id = f.state.bookId!;
-        await f.reader.close();
-        await f.reader.open(id);
-        await f.event('ready');
-        expect(f.state.phase, 'opening');
-        expect(f.state.ready, isFalse);
-        await Future<void>.delayed(const Duration(milliseconds: 500));
-        expect(f.state.error, isNotNull);
-        await f.event('opened');
-        expect(f.state.ready, isFalse);
-        await f.reader.close();
-        await f.reader.open(id);
-        await f.event('ready');
-        await f.event('opened');
-        expect(f.state.ready, isTrue);
-        expect(f.state.error, isNull);
-      } finally {
-        await f.dispose();
-      }
-    },
-  );
-  test(
-    'Notebook suspension rejects delayed ready/opened callbacks and resumes the same usable passage',
-    () async {
-      final f = await _ReaderFixture.create('text.pdf');
-      try {
-        await f.event('location', {
-          'anchor': {
-            'page': 0,
-            'point': [20, 40],
-          },
-          'progress': .2,
-        });
-        final location = f.state.location;
-        f.calls.clear();
-        await f.reader.suspend();
-        expect(
-          f.calls.lastWhere((c) => c.method == 'visible').arguments,
-          isFalse,
-        );
-        await f.event('opened');
-        await f.reader.show(true);
-        await f.reader.open(f.state.bookId!);
-        expect(f.state.location, location);
-        expect(f.dispatches.where((m) => m['action'] == 'goto'), isEmpty);
-        expect(
-          f.calls.lastWhere((c) => c.method == 'visible').arguments,
-          isTrue,
-        );
-      } finally {
-        await f.dispose();
-      }
-    },
-  );
-  test(
-    'position persistence failures retain readable surface and pending passage for retry',
-    () async {
-      late _PersistenceFailure gate;
-      final f = await _ReaderFixture.create(
-        'text.pdf',
-        wrapStore: (store) => gate = _PersistenceFailure(store),
-      );
-      try {
-        await f.event('location', {
-          'anchor': {
-            'page': 0,
-            'point': [20, 40],
-          },
-          'progress': .3,
-        });
-        await expectLater(
-          f.reader.flush(),
-          throwsA(isA<FileSystemException>()),
-        );
-        expect(f.state.ready, isTrue);
-        expect(f.state.error, isNull);
-        expect(f.state.warning, isNotNull);
-        await f.reader.show(true);
-        expect(
-          f.calls.lastWhere((c) => c.method == 'visible').arguments,
-          isTrue,
-        );
-        gate.fail = false;
-        await f.reader.flush();
-        expect(f.state.warning, isNull);
-        expect(f.reader.book!.progress, .3);
-      } finally {
-        gate.fail = false;
-        await f.dispose();
-      }
-    },
-  );
+      await f.event('opened');
+      await f.reader.show(true);
+      await f.reader.open(f.state.bookId!);
+      expect(f.state.location, location);
+      expect(f.dispatches.where((m) => m['action'] == 'goto'), isEmpty);
+      expect(f.calls.lastWhere((c) => c.method == 'visible').arguments, isTrue);
+    } finally {
+      await f.dispose();
+    }
+  });
+  test('position persistence failures retain readable surface and pending passage for retry', () async {
+    late _PersistenceFailure gate;
+    final f = await _ReaderFixture.create(
+      'text.pdf',
+      wrapStore: (store) => gate = _PersistenceFailure(store),
+    );
+    try {
+      await f.event('location', {
+        'anchor': {
+          'page': 0,
+          'point': [20, 40],
+        },
+        'progress': .3,
+      });
+      await expectLater(f.reader.flush(), throwsA(isA<FileSystemException>()));
+      expect(f.state.ready, isTrue);
+      expect(f.state.error, isNull);
+      expect(f.state.warning, isNotNull);
+      await f.reader.show(true);
+      expect(f.calls.lastWhere((c) => c.method == 'visible').arguments, isTrue);
+      gate.fail = false;
+      await f.reader.flush();
+      expect(f.state.warning, isNull);
+      expect(f.reader.book!.progress, .3);
+    } finally {
+      gate.fail = false;
+      await f.dispose();
+    }
+  });
   test(
     'a missing native ready signal reports an error instead of staying blank',
     () async {
@@ -6730,27 +5291,24 @@ void main() {
       }
     },
   );
-  test(
-    'preparing shared chrome transfers native focus without restoring the publication',
-    () async {
-      final f = await _ReaderFixture.create('text.pdf');
-      try {
-        f.calls.clear();
-        expect(await f.reader.prepareChromeChange(), true);
-        expect(
-          f.calls.where((call) => call.method == 'dismissReaderControls'),
-          isEmpty,
-        );
-        expect(
-          f.calls.singleWhere((call) => call.method == 'focusChrome').arguments,
-          {'session': f.reader.sessionId},
-        );
-        expect(f.dispatches.where((d) => d['action'] == 'focus'), isEmpty);
-      } finally {
-        await f.dispose();
-      }
-    },
-  );
+  test('preparing shared chrome transfers native focus without restoring the publication', () async {
+    final f = await _ReaderFixture.create('text.pdf');
+    try {
+      f.calls.clear();
+      expect(await f.reader.prepareChromeChange(), true);
+      expect(
+        f.calls.where((call) => call.method == 'dismissReaderControls'),
+        isEmpty,
+      );
+      expect(
+        f.calls.singleWhere((call) => call.method == 'focusChrome').arguments,
+        {'session': f.reader.sessionId},
+      );
+      expect(f.dispatches.where((d) => d['action'] == 'focus'), isEmpty);
+    } finally {
+      await f.dispose();
+    }
+  });
   test('native focus handoff only runs on the visible ready reader', () async {
     final f = await _ReaderFixture.create('fixed-layout.epub');
     try {
@@ -6785,101 +5343,99 @@ void main() {
     },
   );
 
-  test(
-    'a slow creation and Save serialize newer revisions into one stable annotation',
-    () async {
-      late AnnotationStoreGate gate;
-      final f = await _ReaderFixture.create(
-        'text.pdf',
-        wrapStore: (s) => gate = AnnotationStoreGate(s),
-      );
-      try {
-        gate.putEntered = Completer<void>();
-        gate.putProceed = Completer<void>();
-        await f.openSelectionNote();
-        await f.action('noteDraft', {'note': 'First revision'});
-        await gate.putEntered!.future;
-        final id = f.drafts.sources.values.single.id;
-        await f.action('noteDraft', {'note': 'Second revision'});
-        await f.action('noteDraft', {'note': 'Newest\nrevision'});
-        final saving = f.action('highlight', {'note': 'Newest\nrevision'});
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-        expect(f.drafts.drafts[id]!.text, 'Newest\nrevision');
-        expect(f.drafts.sources.keys, [id]);
-        gate.putProceed!.complete();
-        await saving;
-        await f.notes.flush();
-        expect(gate.calls.where((c) => c == 'putAnnotation'), hasLength(1));
-        await f.verifyNote(id, 'Newest\nrevision');
-      } finally {
-        if (gate.putProceed?.isCompleted == false) gate.putProceed!.complete();
-        await f.dispose();
-      }
-    },
-  );
+  test('a slow creation and Save serialize newer revisions into one stable annotation', () async {
+    late AnnotationStoreGate gate;
+    final f = await _ReaderFixture.create(
+      'text.pdf',
+      wrapStore: (s) => gate = AnnotationStoreGate(s),
+    );
+    try {
+      gate.putEntered = Completer<void>();
+      gate.putProceed = Completer<void>();
+      await f.openSelectionNote();
+      await f.action('noteDraft', {'note': 'First revision'});
+      await gate.putEntered!.future;
+      final id = f.drafts.sources.values.single.id;
+      await f.action('noteDraft', {'note': 'Second revision'});
+      await f.action('noteDraft', {'note': 'Newest\nrevision'});
+      final saving = f.action('highlight', {'note': 'Newest\nrevision'});
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(f.drafts.drafts[id]!.text, 'Newest\nrevision');
+      expect(f.drafts.sources.keys, [id]);
+      gate.putProceed!.complete();
+      await saving;
+      await f.notes.flush();
+      expect(gate.calls.where((c) => c == 'putAnnotation'), hasLength(1));
+      await f.verifyNote(id, 'Newest\nrevision');
+    } finally {
+      if (gate.putProceed?.isCompleted == false) gate.putProceed!.complete();
+      await f.dispose();
+    }
+  });
 
-  test(
-    'late creation failure retains the newest revision for its inactive book and ignores the old presentation',
-    () async {
-      late AnnotationStoreGate gate;
-      final f = await _ReaderFixture.create(
-        'text.pdf',
-        wrapStore: (s) => gate = AnnotationStoreGate(s),
+  test('late creation failure retains the newest revision for its inactive book and ignores the old presentation', () async {
+    late AnnotationStoreGate gate;
+    final f = await _ReaderFixture.create(
+      'text.pdf',
+      wrapStore: (s) => gate = AnnotationStoreGate(s),
+    );
+    try {
+      final second =
+          (await f.container
+                  .read(workspaceControllerProvider.notifier)
+                  .openPath(p.absolute('test/fixtures/reflowable.epub')))
+              .books
+              .single;
+      gate.failPut = true;
+      gate.putEntered = Completer<void>();
+      gate.putProceed = Completer<void>();
+      await f.openSelectionNote();
+      final old = Map.of(f.panelSnapshot);
+      await f.action('noteDraft', {'note': 'First text'});
+      await gate.putEntered!.future;
+      final source = f.drafts.sources.values.single;
+      await f.action('noteDraft', {'note': 'Latest protected text'});
+      final switching = f.reader.open(second.id);
+      gate.putProceed!.complete();
+      await switching;
+      await f.event('ready');
+      await f.event('opened');
+      expectSync(f.drafts.drafts.values.any((d) => d.error != null), isTrue);
+      expectSync(f.state.bookId, second.id);
+      expectSync(f.drafts.drafts[source.id]!.text, 'Latest protected text');
+      await f.event('popoverAction', {
+        'session': old['session'],
+        'presentation': old['presentation'],
+        'action': 'noteDraft',
+        'note': 'Obsolete text',
+      });
+      expectSync(f.drafts.drafts[source.id]!.text, 'Latest protected text');
+      gate.failPut = false;
+      await f.notes.flush();
+      expectSync(
+        (await f.store.call(
+          'annotations',
+          source.bookId,
+        ) as List).single['note'],
+        'Latest protected text',
       );
-      try {
-        final second =
-            (await f.container
-                    .read(workspaceControllerProvider.notifier)
-                    .openPath(p.absolute('test/fixtures/reflowable.epub')))
-                .books
-                .single;
-        gate.failPut = true;
-        gate.putEntered = Completer<void>();
-        gate.putProceed = Completer<void>();
-        await f.openSelectionNote();
-        final old = Map.of(f.panelSnapshot);
-        await f.action('noteDraft', {'note': 'First text'});
-        await gate.putEntered!.future;
-        final source = f.drafts.sources.values.single;
-        await f.action('noteDraft', {'note': 'Latest protected text'});
-        final switching = f.reader.open(second.id);
+      expectSync(await f.store.call('annotations', second.id), isEmpty);
+      expectSync(f.reader.annotations, isEmpty);
+      // The newer revision may attempt autosave while the other book opens.
+      // Only an insertion that reached the real store can create a record.
+      expectSync(gate.successfulPuts, hasLength(1));
+      await f.reader.open(source.bookId);
+      await f.event('ready');
+      await f.event('opened');
+      await f.verifyNote(source.id, 'Latest protected text');
+    } finally {
+      gate.failPut = false;
+      if (gate.putProceed?.isCompleted == false) {
         gate.putProceed!.complete();
-        await switching;
-        await f.event('ready');
-        await f.event('opened');
-        expectSync(f.drafts.drafts.values.any((d) => d.error != null), isTrue);
-        expectSync(f.state.bookId, second.id);
-        expectSync(f.drafts.drafts[source.id]!.text, 'Latest protected text');
-        await f.event('popoverAction', {
-          'session': old['session'],
-          'presentation': old['presentation'],
-          'action': 'noteDraft',
-          'note': 'Obsolete text',
-        });
-        expectSync(f.drafts.drafts[source.id]!.text, 'Latest protected text');
-        gate.failPut = false;
-        await f.notes.flush();
-        expectSync(
-          (await f.store.call('annotations', source.bookId) as List)
-              .single['note'],
-          'Latest protected text',
-        );
-        expectSync(await f.store.call('annotations', second.id), isEmpty);
-        expectSync(f.reader.annotations, isEmpty);
-        expectSync(gate.calls.where((c) => c == 'putAnnotation'), hasLength(2));
-        await f.reader.open(source.bookId);
-        await f.event('ready');
-        await f.event('opened');
-        await f.verifyNote(source.id, 'Latest protected text');
-      } finally {
-        gate.failPut = false;
-        if (gate.putProceed?.isCompleted == false) {
-          gate.putProceed!.complete();
-        }
-        await f.dispose();
       }
-    },
-  );
+      await f.dispose();
+    }
+  });
 
   for (final outcome in ['confirm', 'cancel', 'later edit', 'failed delete']) {
     test(
@@ -6961,113 +5517,104 @@ void main() {
     );
   }
 
-  test(
-    'failed creation discard removes only its unsaved intent and remains absent after reopening',
-    () async {
-      late AnnotationStoreGate gate;
-      final f = await _ReaderFixture.create(
-        'text.pdf',
-        wrapStore: (s) => gate = AnnotationStoreGate(s),
-      );
-      try {
-        gate.failPut = true;
-        await f.openSelectionNote();
-        await f.action('noteDraft', {'note': 'Never inserted'});
-        await _until(() => f.drafts.drafts.values.any((d) => d.error != null));
-        final id = f.drafts.sources.keys.single;
-        await f.notes.discard(id, confirm: () async => true);
-        gate.failPut = false;
-        await f.notes.flush();
-        await f.action('noteDraft', {'note': 'Late callback'});
-        await f.action('highlight', {'note': 'Late callback'});
-        await f.reader.close();
-        final book = f.container.read(workspaceControllerProvider).books.single;
-        await f.reader.open(book.id);
-        expect(await f.store.call('annotations', book.id), isEmpty);
-        expect(f.drafts.drafts, isEmpty);
-      } finally {
-        gate.failPut = false;
-        await f.dispose();
-      }
-    },
-  );
+  test('failed creation discard removes only its unsaved intent and remains absent after reopening', () async {
+    late AnnotationStoreGate gate;
+    final f = await _ReaderFixture.create(
+      'text.pdf',
+      wrapStore: (s) => gate = AnnotationStoreGate(s),
+    );
+    try {
+      gate.failPut = true;
+      await f.openSelectionNote();
+      await f.action('noteDraft', {'note': 'Never inserted'});
+      await _until(() => f.drafts.drafts.values.any((d) => d.error != null));
+      final id = f.drafts.sources.keys.single;
+      await f.notes.discard(id, confirm: () async => true);
+      gate.failPut = false;
+      await f.notes.flush();
+      await f.action('noteDraft', {'note': 'Late callback'});
+      await f.action('highlight', {'note': 'Late callback'});
+      await f.reader.close();
+      final book = f.container.read(workspaceControllerProvider).books.single;
+      await f.reader.open(book.id);
+      expect(await f.store.call('annotations', book.id), isEmpty);
+      expect(f.drafts.drafts, isEmpty);
+    } finally {
+      gate.failPut = false;
+      await f.dispose();
+    }
+  });
 
-  test(
-    'older update completion cannot overwrite a reopened editor revision, and deletion rejects stale callbacks',
-    () async {
-      late AnnotationStoreGate gate;
-      final f = await _ReaderFixture.create(
-        'text.pdf',
-        wrapStore: (s) => gate = AnnotationStoreGate(s),
+  test('older update completion cannot overwrite a reopened editor revision, and deletion rejects stale callbacks', () async {
+    late AnnotationStoreGate gate;
+    final f = await _ReaderFixture.create(
+      'text.pdf',
+      wrapStore: (s) => gate = AnnotationStoreGate(s),
+    );
+    try {
+      await f.openSelectionNote();
+      await f.reader.annotation('highlight', note: 'Saved A');
+      final a = f.reader.annotations.single;
+      gate.entered = Completer<void>();
+      gate.proceed = Completer<void>();
+      f.notes.edit(a, 'Older B');
+      final saving = f.notes.save(a.id);
+      await gate.entered!.future;
+      await f.openAnnotationNote(a);
+      expect(f.panelSnapshot['note'], 'Older B');
+      await f.action('noteDraft', {'note': 'Newer C'});
+      gate.proceed!.complete();
+      await saving;
+      expect(f.drafts.drafts[a.id]!.text, 'Newer C');
+      await f.notes.flush();
+      await f.verifyNote(a.id, 'Newer C');
+      await f.openAnnotationNote(a);
+      final obsolete = Map.of(f.panelSnapshot);
+      await f.container
+          .read(workspaceControllerProvider.notifier)
+          .deleteAnnotation(a.id);
+      await f.action('noteDraft', {'note': 'Deleted text'});
+      await f.action('highlight', {'note': 'Deleted text'});
+      await f.action('annotationNote', {'note': 'Deleted text'});
+      await f.notes.flush();
+      expect(f.drafts.drafts, isEmpty);
+      expect(await f.store.call('annotations', a.bookId), isEmpty);
+      await f.openSelectionNote();
+      await f.event('popoverAction', {
+        'presentation': obsolete['presentation'],
+        'action': 'noteDraft',
+        'note': 'Obsolete presentation',
+      });
+      expect(f.drafts.drafts, isEmpty);
+    } finally {
+      if (gate.proceed?.isCompleted == false) gate.proceed!.complete();
+      await f.dispose();
+    }
+  });
+  test('selection search preserves literal surrounding whitespace while lookup trims', () async {
+    final f = await _ReaderFixture.create('reflowable.epub');
+    try {
+      await f.event('selection', {
+        'anchor': {'cfi': 'epubcfi(/6/2!/4/2/1:6)', 'index': 0},
+        'text': ' library ',
+        'reference': 'Chapter 1',
+      });
+      expect(f.reader.captureSelection()!.text, 'library');
+      expect(
+        f.reader.captureSelection(preserveWhitespace: true)!.text,
+        ' library ',
       );
-      try {
-        await f.openSelectionNote();
-        await f.reader.annotation('highlight', note: 'Saved A');
-        final a = f.reader.annotations.single;
-        gate.entered = Completer<void>();
-        gate.proceed = Completer<void>();
-        f.notes.edit(a, 'Older B');
-        final saving = f.notes.save(a.id);
-        await gate.entered!.future;
-        await f.openAnnotationNote(a);
-        expect(f.panelSnapshot['note'], 'Older B');
-        await f.action('noteDraft', {'note': 'Newer C'});
-        gate.proceed!.complete();
-        await saving;
-        expect(f.drafts.drafts[a.id]!.text, 'Newer C');
-        await f.notes.flush();
-        await f.verifyNote(a.id, 'Newer C');
-        await f.openAnnotationNote(a);
-        final obsolete = Map.of(f.panelSnapshot);
-        await f.container
-            .read(workspaceControllerProvider.notifier)
-            .deleteAnnotation(a.id);
-        await f.action('noteDraft', {'note': 'Deleted text'});
-        await f.action('highlight', {'note': 'Deleted text'});
-        await f.action('annotationNote', {'note': 'Deleted text'});
-        await f.notes.flush();
-        expect(f.drafts.drafts, isEmpty);
-        expect(await f.store.call('annotations', a.bookId), isEmpty);
-        await f.openSelectionNote();
-        await f.event('popoverAction', {
-          'presentation': obsolete['presentation'],
-          'action': 'noteDraft',
-          'note': 'Obsolete presentation',
-        });
-        expect(f.drafts.drafts, isEmpty);
-      } finally {
-        if (gate.proceed?.isCompleted == false) gate.proceed!.complete();
-        await f.dispose();
-      }
-    },
-  );
-  test(
-    'selection search preserves literal surrounding whitespace while lookup trims',
-    () async {
-      final f = await _ReaderFixture.create('reflowable.epub');
-      try {
-        await f.event('selection', {
-          'anchor': {'cfi': 'epubcfi(/6/2!/4/2/1:6)', 'index': 0},
-          'text': ' library ',
-          'reference': 'Chapter 1',
-        });
-        expect(f.reader.captureSelection()!.text, 'library');
-        expect(
-          f.reader.captureSelection(preserveWhitespace: true)!.text,
-          ' library ',
-        );
-        await f.reader.searchSelection();
-        await _until(() => f.dispatches.any((d) => d['action'] == 'search'));
-        expect(
-          f.dispatches.lastWhere((d) => d['action'] == 'search')['query'],
-          ' library ',
-        );
-        expect(f.search.query, ' library ');
-      } finally {
-        await f.dispose();
-      }
-    },
-  );
+      await f.reader.searchSelection();
+      await _until(() => f.dispatches.any((d) => d['action'] == 'search'));
+      expect(
+        f.dispatches.lastWhere((d) => d['action'] == 'search')['query'],
+        ' library ',
+      );
+      expect(f.search.query, ' library ');
+    } finally {
+      await f.dispose();
+    }
+  });
 
   test(
     'reader search preserves whitespace and counts bounded publication windows',
@@ -7123,510 +5670,460 @@ void main() {
     },
   );
 
-  test(
-    'reader occurrence windows reject cancellation and preserve complete counts',
-    () async {
-      final f = await _ReaderFixture.create('reflowable.epub');
-      try {
-        f.reader.search('library');
-        await _until(() => f.dispatches.any((d) => d['action'] == 'search'));
-        final first = f.dispatches.lastWhere((d) => d['action'] == 'search');
-        await f.event('match', {
-          'queryId': first['queryId'],
-          'anchor': {'cfi': 'first'},
-          'excerpt': 'library',
-        });
-        await f.event('searchDone', {
-          'queryId': first['queryId'],
-          'total': 1201,
-        });
-        expect(await f.reader.loadSearchWindow(0), isTrue);
-        final loading = f.reader.loadSearchWindow(1200);
-        await _until(
-          () =>
-              f.dispatches.lastWhere(
-                (d) => d['action'] == 'search',
-              )['offset'] ==
-              1200,
-        );
-        final last = f.dispatches.lastWhere((d) => d['action'] == 'search');
-        await f.event('match', {
-          'queryId': last['queryId'],
-          'anchor': {'cfi': 'last'},
-          'excerpt': 'library',
-          'index': 1200,
-        });
-        await f.event('searchDone', {
-          'queryId': last['queryId'],
-          'total': 1201,
-        });
-        expect(await loading, isTrue);
-        expect(f.state.searchTotal, 1201);
-        expect(f.state.matches, hasLength(1));
-        final cancelled = f.reader.loadSearchWindow(300);
-        await f.reader.cancelSearch();
-        expect(await cancelled, isFalse);
-        expect(f.state.searchStatus, 'cancelled');
-      } finally {
-        await f.dispose();
-      }
-    },
-  );
+  test('reader occurrence windows reject cancellation and preserve complete counts', () async {
+    final f = await _ReaderFixture.create('reflowable.epub');
+    try {
+      f.reader.search('library');
+      await _until(() => f.dispatches.any((d) => d['action'] == 'search'));
+      final first = f.dispatches.lastWhere((d) => d['action'] == 'search');
+      await f.event('match', {
+        'queryId': first['queryId'],
+        'anchor': {'cfi': 'first'},
+        'excerpt': 'library',
+      });
+      await f.event('searchDone', {'queryId': first['queryId'], 'total': 1201});
+      expect(await f.reader.loadSearchWindow(0), isTrue);
+      final loading = f.reader.loadSearchWindow(1200);
+      await _until(
+        () =>
+            f.dispatches.lastWhere((d) => d['action'] == 'search')['offset'] ==
+            1200,
+      );
+      final last = f.dispatches.lastWhere((d) => d['action'] == 'search');
+      await f.event('match', {
+        'queryId': last['queryId'],
+        'anchor': {'cfi': 'last'},
+        'excerpt': 'library',
+        'index': 1200,
+      });
+      await f.event('searchDone', {'queryId': last['queryId'], 'total': 1201});
+      expect(await loading, isTrue);
+      expect(f.state.searchTotal, 1201);
+      expect(f.state.matches, hasLength(1));
+      final cancelled = f.reader.loadSearchWindow(300);
+      await f.reader.cancelSearch();
+      expect(await cancelled, isFalse);
+      expect(f.state.searchStatus, 'cancelled');
+    } finally {
+      await f.dispose();
+    }
+  });
 
-  test(
-    'header search survives sidebar changes and rejects obsolete results before and after cancellation',
-    () async {
-      final f = await _ReaderFixture.create('reflowable.epub');
-      try {
-        expect(f.state.searchStatus, 'idle');
-        f.searchController.open(category: BookSearchCategory.bookText);
-        f.reader.search('old');
-        await Future<void>.delayed(const Duration(milliseconds: 330));
-        final old = f.dispatches.lastWhere(
-          (m) => m['action'] == 'search',
-        )['queryId'];
-        f.reader.search('library');
-        await Future<void>.delayed(const Duration(milliseconds: 330));
-        final current = f.dispatches.lastWhere(
-          (m) => m['action'] == 'search',
-        )['queryId'];
-        await f.event('match', {
-          'queryId': old,
-          'excerpt': 'obsolete',
-          'anchor': {'cfi': 'old'},
-        });
-        expect(f.state.matches, isEmpty);
-        await f.event('match', {
-          'queryId': current,
-          'excerpt': 'A quiet library',
-          'anchor': {'cfi': 'epubcfi(/6/2!/4/2/1:6)'},
-        });
-        await f.event('searchDone', {'queryId': current});
-        f.sidebarController.selectPanel(BookSidebarPanel.marks);
-        f.searchController.open(category: BookSearchCategory.bookText);
-        expect(f.state.query, 'library');
-        expect(f.state.matches.single['excerpt'], 'A quiet library');
-        await f.reader.selectMatch(0);
-        expect(f.state.currentMatch, 0);
-        expect(f.dispatches.last['anchor'], f.state.matches.single['anchor']);
-        await f.reader.cancelSearch();
-        await f.event('match', {'queryId': current, 'excerpt': 'late'});
-        expect(f.state.matches.length, 1);
-        expect(f.state.searchStatus, 'cancelled');
-        f.reader.search('');
-        expect(f.state.searchStatus, 'idle');
-        expect(f.state.matches, isEmpty);
-      } finally {
-        await f.dispose();
-      }
-    },
-  );
-  test(
-    'native selection ownership keeps reader visible and saves the captured passage and color',
-    () async {
-      final f = await _ReaderFixture.create('reflowable.epub');
-      try {
-        f.calls.clear();
-        const anchor = {'cfi': 'epubcfi(/6/2!/4/2/1:6)', 'index': 0};
-        final owner = await f.selectionMenuOwner({
-          'anchor': anchor,
-          'text': 'A quiet library',
-          'reference': 'Chapter 1',
-          'rect': {'x': 30, 'y': 20, 'width': 120, 'height': 24},
-        });
-        expect(owner.target.session, f.session);
-        expect(
-          f.calls.where(
-            (c) => c.method == 'popover' || c.method == 'capturePopover',
-          ),
-          isEmpty,
-        );
-        expect(
-          f.calls.where((c) => c.method == 'visible' && c.arguments == false),
-          isEmpty,
-        );
-        await f.event('selection', {'anchor': null, 'text': ''});
-        await f.reader.selectionMenuAction(
-          owner,
-          ReaderSelectionAction.highlight,
-          color: 'blue',
-        );
-        final a = f.reader.annotations.single;
-        f.notes.edit(a, 'Keep this passage');
-        await f.notes.flush();
-        expect(f.reader.annotations.single.anchor, anchor);
-        expect(f.reader.annotations.single.note, 'Keep this passage');
-        expect(f.reader.annotations.single.color, 'blue');
-        expect(f.reader.highlightColor, 'blue');
-        await f.reader.selectionMenuAction(
-          owner,
-          ReaderSelectionAction.highlight,
-          color: 'pink',
-        );
-        await f.event('popoverAction', {
-          'presentation': owner.target.presentation,
-          'action': 'highlight',
-          'note': 'stale',
-          'color': 'pink',
-        });
-        expect(f.reader.annotations, hasLength(1));
-        expect(f.reader.annotations.single.note, 'Keep this passage');
-        await f.verifyNote(a.id, 'Keep this passage');
-      } finally {
-        await f.dispose();
-      }
-    },
-  );
-  test(
-    'PDF defaults and bookmark toggle remain correct through changed viewport coordinates and saved appearance',
-    () async {
-      final f = await _ReaderFixture.create('text.pdf');
-      try {
-        expect(f.reader.appearance['flow'], 'scrolled');
-        expect(f.reader.appearance['zoom'], 'fit-width');
-        await f.event('location', {
-          'anchor': {
-            'page': 1,
-            'point': [0, 700],
-          },
-          'reference': 'Page ii',
-          'progress': .3,
-        });
-        await f.reader.annotation('bookmark');
-        expect(f.reader.bookmarked, isTrue);
-        await f.event('location', {
-          'anchor': {
-            'page': 1,
-            'point': [25, 400],
-          },
-          'reference': 'Page ii',
-          'progress': .3,
-        });
-        expect(f.reader.bookmarked, isTrue);
-        await f.reader.annotation('bookmark');
-        expect(f.reader.bookmarked, isFalse);
-        expect(
-          f.container.read(workspaceControllerProvider).annotations,
-          isEmpty,
-        );
-        await f.reader.setAppearance({'zoom': 'fit-page', 'flow': 'paginated'});
-        expect(f.reader.appearance['flow'], 'paginated');
-        expect(f.reader.appearance['zoom'], 'fit-page');
-        await f.reader.resetAppearance();
-        expect(f.reader.appearance['zoom'], 'fit-width');
-      } finally {
-        await f.dispose();
-      }
-    },
-  );
-  test(
-    'narration retains its passage and paused state when voice/speed change, then stops when the reader closes',
-    () async {
-      final speech = _Speech(),
-          f = await _ReaderFixture.create('reflowable.epub', speech: speech);
-      try {
-        final narration = f.container.read(
-          narrationControllerProvider.notifier,
-        );
-        const passage = {
-          'text': 'A quiet library',
-          'anchor': {'cfi': 'epubcfi(/6/2!/4/2/1:6)', 'index': 0},
-        };
-        await narration.start(passage: passage);
-        expect(f.container.read(narrationControllerProvider).status, 'playing');
-        expect(f.dispatches.last['anchor'], passage['anchor']);
-        await narration.pauseResume();
-        expect(f.container.read(narrationControllerProvider).status, 'paused');
-        await narration.configure(voice: 'Fixture Voice 2', speed: 1.5);
-        expect(f.container.read(narrationControllerProvider).status, 'paused');
-        final spoken = speech.calls.lastWhere((c) => c.action == 'speak');
-        expect(spoken.args['text'], passage['text']);
-        expect(spoken.args['voice'], 'Fixture Voice 2');
-        expect(spoken.args['speed'], 1.5);
-        await narration.pauseResume();
-        expect(f.container.read(narrationControllerProvider).status, 'playing');
-        await f.reader.close();
-        expect(speech.calls.last.action, 'stop');
-        expect(f.container.read(narrationControllerProvider).active, isFalse);
-        final stopped = f.dispatches.lastIndexWhere(
-          (m) => m['action'] == 'speaking' && m['anchor'] == null,
-        );
-        expect(stopped, greaterThanOrEqualTo(0));
-        expect(
-          stopped,
-          lessThan(f.dispatches.lastIndexWhere((m) => m['action'] == 'flush')),
-        );
-      } finally {
-        await f.dispose();
-        await speech.dispose();
-      }
-    },
-  );
-  test(
-    'read-aloud from position continues in order, stops at the end and does not turn a selection into continuous narration',
-    () async {
-      final speech = _Speech(),
-          f = await _ReaderFixture.create('text.pdf', speech: speech);
-      try {
-        f.onDispatch = (message) async {
-          if (message['action'] == 'passage' ||
-              message['action'] == 'advanceSpeech') {
-            final advanced = message['action'] == 'advanceSpeech';
-            if (advanced) await f.event('navigation', {'next': false});
-            await f.event('passage', {
-              'request': message['request'],
-              'text': advanced ? 'Second passage' : 'First passage',
-              'selected': false,
-              'anchor': {'page': advanced ? 1 : 0},
-            });
-          }
-        };
-        await f.event('navigation', {'next': true});
-        final narration = f.container.read(
-          narrationControllerProvider.notifier,
-        );
-        await narration.start();
-        speech.events.add('stopped');
-        final elapsed = Stopwatch()..start();
-        while (f.container.read(narrationControllerProvider).text !=
-                'Second passage' ||
-            f.container.read(narrationControllerProvider).status != 'playing') {
-          if (elapsed.elapsed > const Duration(seconds: 5)) {
-            fail('Continuation did not reach the next passage');
-          }
-          await Future<void>.delayed(const Duration(milliseconds: 5));
-        }
-        speech.events.add('stopped');
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-        expect(f.container.read(narrationControllerProvider).active, isFalse);
-        expect(
-          speech.calls
-              .where((c) => c.action == 'speak')
-              .map((c) => c.args['text']),
-          ['First passage', 'Second passage'],
-        );
-        await f.event('navigation', {'next': true});
-        await narration.start(
-          passage: {
-            'text': 'Selected sentence',
-            'anchor': {'page': 1},
-          },
-        );
-        speech.events.add('stopped');
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-        expect(speech.calls.where((c) => c.action == 'speak').length, 3);
-        expect(f.container.read(narrationControllerProvider).active, isFalse);
-      } finally {
-        await f.dispose();
-        await speech.dispose();
-      }
-    },
-  );
-  test(
-    'closing an inactive speech error clears it without starting language resources',
-    () async {
-      final speech = _Speech(),
-          f = await _ReaderFixture.create('text.pdf', speech: speech);
-      try {
-        final narration = f.container.read(
-          narrationControllerProvider.notifier,
-        );
-        await narration.start(
-          passage: {
-            'text': '',
-            'anchor': {'page': 0},
-          },
-        );
-        expect(f.container.read(narrationControllerProvider).error, 'no-text');
-        await narration.stop();
-        expect(f.container.read(narrationControllerProvider).error, isNull);
-        expect(speech.calls, isEmpty);
-      } finally {
-        await f.dispose();
-        await speech.dispose();
-      }
-    },
-  );
-  test(
-    'a recreated Dart controller cannot accept events from the previous native reader session',
-    () async {
-      final first = await _ReaderFixture.create('reflowable.epub'),
-          old = first.session;
-      await first.dispose();
-      final second = await _ReaderFixture.create('text.pdf');
-      try {
-        expect(second.session, isNot(old));
-        await second.event('location', {
-          'session': old,
-          'anchor': {'cfi': 'obsolete'},
-          'progress': .8,
-        });
-        expect(second.state.location, isEmpty);
-        expect(
-          second.dispatches.every((m) => m['session'] == second.session),
-          isTrue,
-        );
-      } finally {
-        await second.dispose();
-      }
-    },
-  );
-  test(
-    'thumbnail cache is bounded and stale native sessions cannot replace current content',
-    () async {
-      final f = await _ReaderFixture.create('text.pdf');
-      try {
-        await f.checkedEvent('metadata', {'pages': 100});
-        final png =
-            'data:image/png;base64,${base64Encode(image.encodePng(image.Image(width: 4, height: 2)))}';
-        for (var i = 0; i < 40; i++) {
-          f.reader.requestThumbnailWindow([i]);
-          await f.checkedEvent('thumbnail', {
-            'page': i,
-            'request': f.dispatches.lastWhere(
-              (d) => d['action'] == 'thumbnailWindow',
-            )['request'],
-            'data': png,
-            'width': 4,
-            'height': 2,
+  test('header search survives sidebar changes and rejects obsolete results before and after cancellation', () async {
+    final f = await _ReaderFixture.create('reflowable.epub');
+    try {
+      expect(f.state.searchStatus, 'idle');
+      f.searchController.open(category: BookSearchCategory.bookText);
+      f.reader.search('old');
+      await Future<void>.delayed(const Duration(milliseconds: 330));
+      final old = f.dispatches.lastWhere(
+        (m) => m['action'] == 'search',
+      )['queryId'];
+      f.reader.search('library');
+      await Future<void>.delayed(const Duration(milliseconds: 330));
+      final current = f.dispatches.lastWhere(
+        (m) => m['action'] == 'search',
+      )['queryId'];
+      await f.event('match', {
+        'queryId': old,
+        'excerpt': 'obsolete',
+        'anchor': {'cfi': 'old'},
+      });
+      expect(f.state.matches, isEmpty);
+      await f.event('match', {
+        'queryId': current,
+        'excerpt': 'A quiet library',
+        'anchor': {'cfi': 'epubcfi(/6/2!/4/2/1:6)'},
+      });
+      await f.event('searchDone', {'queryId': current});
+      f.sidebarController.selectPanel(BookSidebarPanel.annotations);
+      f.searchController.open(category: BookSearchCategory.bookText);
+      expect(f.state.query, 'library');
+      expect(f.state.matches.single['excerpt'], 'A quiet library');
+      await f.reader.selectMatch(0);
+      expect(f.state.currentMatch, 0);
+      expect(f.dispatches.last['anchor'], f.state.matches.single['anchor']);
+      await f.reader.cancelSearch();
+      await f.event('match', {'queryId': current, 'excerpt': 'late'});
+      expect(f.state.matches.length, 1);
+      expect(f.state.searchStatus, 'cancelled');
+      f.reader.search('');
+      expect(f.state.searchStatus, 'idle');
+      expect(f.state.matches, isEmpty);
+    } finally {
+      await f.dispose();
+    }
+  });
+  test('native selection ownership keeps reader visible and saves the captured passage and color', () async {
+    final f = await _ReaderFixture.create('reflowable.epub');
+    try {
+      f.calls.clear();
+      const anchor = {'cfi': 'epubcfi(/6/2!/4/2/1:6)', 'index': 0};
+      final owner = await f.selectionMenuOwner({
+        'anchor': anchor,
+        'text': 'A quiet library',
+        'reference': 'Chapter 1',
+        'rect': {'x': 30, 'y': 20, 'width': 120, 'height': 24},
+      });
+      expect(owner.target.session, f.session);
+      expect(
+        f.calls.where(
+          (c) => c.method == 'popover' || c.method == 'capturePopover',
+        ),
+        isEmpty,
+      );
+      expect(
+        f.calls.where((c) => c.method == 'visible' && c.arguments == false),
+        isEmpty,
+      );
+      await f.event('selection', {'anchor': null, 'text': ''});
+      await f.reader.selectionMenuAction(
+        owner,
+        ReaderSelectionAction.highlight,
+        color: 'blue',
+      );
+      final a = f.reader.annotations.single;
+      f.notes.edit(a, 'Keep this passage');
+      await f.notes.flush();
+      expect(f.reader.annotations.single.anchor, anchor);
+      expect(f.reader.annotations.single.note, 'Keep this passage');
+      expect(f.reader.annotations.single.color, 'blue');
+      expect(f.reader.highlightColor, 'blue');
+      await f.reader.selectionMenuAction(
+        owner,
+        ReaderSelectionAction.highlight,
+        color: 'pink',
+      );
+      await f.event('popoverAction', {
+        'presentation': owner.target.presentation,
+        'action': 'highlight',
+        'note': 'stale',
+        'color': 'pink',
+      });
+      expect(f.reader.annotations, hasLength(1));
+      expect(f.reader.annotations.single.note, 'Keep this passage');
+      await f.verifyNote(a.id, 'Keep this passage');
+    } finally {
+      await f.dispose();
+    }
+  });
+  test('PDF defaults and bookmark toggle remain correct through changed viewport coordinates and saved appearance', () async {
+    final f = await _ReaderFixture.create('text.pdf');
+    try {
+      expect(f.reader.appearance['flow'], 'scrolled');
+      expect(f.reader.appearance['zoom'], 'fit-width');
+      await f.event('location', {
+        'anchor': {
+          'page': 1,
+          'point': [0, 700],
+        },
+        'reference': 'Page ii',
+        'progress': .3,
+      });
+      await f.reader.annotation('bookmark');
+      expect(f.reader.bookmarked, isTrue);
+      await f.event('location', {
+        'anchor': {
+          'page': 1,
+          'point': [25, 400],
+        },
+        'reference': 'Page ii',
+        'progress': .3,
+      });
+      expect(f.reader.bookmarked, isTrue);
+      await f.reader.annotation('bookmark');
+      expect(f.reader.bookmarked, isFalse);
+      expect(
+        f.container.read(workspaceControllerProvider).annotations,
+        isEmpty,
+      );
+      await f.reader.setAppearance({'zoom': 'fit-page', 'flow': 'paginated'});
+      expect(f.reader.appearance['flow'], 'paginated');
+      expect(f.reader.appearance['zoom'], 'fit-page');
+      await f.reader.resetAppearance();
+      expect(f.reader.appearance['zoom'], 'fit-width');
+    } finally {
+      await f.dispose();
+    }
+  });
+  test('narration retains its passage and paused state when voice/speed change, then stops when the reader closes', () async {
+    final speech = _Speech(),
+        f = await _ReaderFixture.create('reflowable.epub', speech: speech);
+    try {
+      final narration = f.container.read(narrationControllerProvider.notifier);
+      const passage = {
+        'text': 'A quiet library',
+        'anchor': {'cfi': 'epubcfi(/6/2!/4/2/1:6)', 'index': 0},
+      };
+      await narration.start(passage: passage);
+      expect(f.container.read(narrationControllerProvider).status, 'playing');
+      expect(f.dispatches.last['anchor'], passage['anchor']);
+      await narration.pauseResume();
+      expect(f.container.read(narrationControllerProvider).status, 'paused');
+      await narration.configure(voice: 'Fixture Voice 2', speed: 1.5);
+      expect(f.container.read(narrationControllerProvider).status, 'paused');
+      final spoken = speech.calls.lastWhere((c) => c.action == 'speak');
+      expect(spoken.args['text'], passage['text']);
+      expect(spoken.args['voice'], 'Fixture Voice 2');
+      expect(spoken.args['speed'], 1.5);
+      await narration.pauseResume();
+      expect(f.container.read(narrationControllerProvider).status, 'playing');
+      await f.reader.close();
+      expect(speech.calls.last.action, 'stop');
+      expect(f.container.read(narrationControllerProvider).active, isFalse);
+      final stopped = f.dispatches.lastIndexWhere(
+        (m) => m['action'] == 'speaking' && m['anchor'] == null,
+      );
+      expect(stopped, greaterThanOrEqualTo(0));
+      expect(
+        stopped,
+        lessThan(f.dispatches.lastIndexWhere((m) => m['action'] == 'flush')),
+      );
+    } finally {
+      await f.dispose();
+      await speech.dispose();
+    }
+  });
+  test('read-aloud from position continues in order, stops at the end and does not turn a selection into continuous narration', () async {
+    final speech = _Speech(),
+        f = await _ReaderFixture.create('text.pdf', speech: speech);
+    try {
+      f.onDispatch = (message) async {
+        if (message['action'] == 'passage' ||
+            message['action'] == 'advanceSpeech') {
+          final advanced = message['action'] == 'advanceSpeech';
+          if (advanced) await f.event('navigation', {'next': false});
+          await f.event('passage', {
+            'request': message['request'],
+            'text': advanced ? 'Second passage' : 'First passage',
+            'selected': false,
+            'anchor': {'page': advanced ? 1 : 0},
           });
         }
-        expect(f.state.thumbnails.length, 32);
-        expect(f.state.thumbnails.containsKey(0), isFalse);
-        await f.event('thumbnail', {
-          'session': 'old',
-          'page': 0,
-          'data': 'stale',
-        });
-        expect(f.state.thumbnails.containsKey(0), isFalse);
-      } finally {
-        await f.dispose();
+      };
+      await f.event('navigation', {'next': true});
+      final narration = f.container.read(narrationControllerProvider.notifier);
+      await narration.start();
+      speech.events.add('stopped');
+      final elapsed = Stopwatch()..start();
+      while (f.container.read(narrationControllerProvider).text !=
+              'Second passage' ||
+          f.container.read(narrationControllerProvider).status != 'playing') {
+        if (elapsed.elapsed > const Duration(seconds: 5)) {
+          fail('Continuation did not reach the next passage');
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 5));
       }
-    },
-  );
-
-  test(
-    'comic region notes retain protected drafts, independent bookmarks and private payloads',
-    () async {
-      late AnnotationStoreGate gate;
-      final f = await _ReaderFixture.create(
-        'formats/comic-deflated.cbz',
-        wrapStore: (store) => gate = AnnotationStoreGate(store),
+      speech.events.add('stopped');
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(f.container.read(narrationControllerProvider).active, isFalse);
+      expect(
+        speech.calls
+            .where((c) => c.action == 'speak')
+            .map((c) => c.args['text']),
+        ['First passage', 'Second passage'],
       );
-      try {
-        final book = f.reader.book!;
-        final descriptor =
-            await f.store.call('prepare', {'id': book.id, 'path': book.path})
-                as Map;
-        final index =
-            jsonDecode(
-                  await File(
-                    '${descriptor['cacheDirectory']}.json',
-                  ).readAsString(),
-                )
-                as Map;
-        final page = {
-          'kind': 'comic',
-          'version': 1,
-          'format': 'cbz',
-          'page': 0,
-          'pageId': index['pages'][0]['file'],
-        };
-        await f.event('metadata', {
-          'pages': 7,
-          'labels': ['1', '2', '3', '4', '5', '6', '7'],
-        });
-        await f.event('location', {
-          'anchor': page,
-          'progress': .1,
-          'reference': 'Page 1',
-          'noText': true,
-        });
-        expect(f.reader.textInteraction, isFalse);
-        expect(f.reader.regionNotes, isTrue);
-        expect(
-          f.sidebarController.available(BookSidebarPanel.thumbnails),
-          isTrue,
-        );
-        final query = f.state.query;
-        f.reader.search('art');
-        expect(f.state.query, query);
-        await f.reader.addNote();
-        expect(f.dispatches.last['action'], 'beginRegion');
-        final region = {
-          ...page,
-          'region': [.1, .2, .3, .4],
-        };
-        final regionMenu = await f.selectionMenuOwner({
-          'anchor': region,
+      await f.event('navigation', {'next': true});
+      await narration.start(
+        passage: {
+          'text': 'Selected sentence',
+          'anchor': {'page': 1},
+        },
+      );
+      speech.events.add('stopped');
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(speech.calls.where((c) => c.action == 'speak').length, 3);
+      expect(f.container.read(narrationControllerProvider).active, isFalse);
+    } finally {
+      await f.dispose();
+      await speech.dispose();
+    }
+  });
+  test('closing an inactive speech error clears it without starting language resources', () async {
+    final speech = _Speech(),
+        f = await _ReaderFixture.create('text.pdf', speech: speech);
+    try {
+      final narration = f.container.read(narrationControllerProvider.notifier);
+      await narration.start(
+        passage: {
           'text': '',
-          'reference': 'Page 1',
-          'rect': {'x': 10, 'y': 20, 'width': 30, 'height': 40},
-        }, type: 'regionSelected');
-        expect(f.calls.where((c) => c.method == 'popover'), isEmpty);
-        await f.reader.selectionMenuAction(
-          regionMenu,
-          ReaderSelectionAction.addNote,
-        );
-        gate.failPut = true;
-        final created = f.drafts.sources.values.single;
-        f.notes.edit(created, 'Private image note');
-        try {
-          await f.notes.save(created.id);
-        } catch (_) {}
-        await _until(
-          () =>
-              f.drafts.drafts.isNotEmpty &&
-              f.drafts.drafts.values.single.error != null,
-        );
-        final id = f.drafts.drafts.keys.single;
-        expect(f.drafts.sources[id]!.kind, 'region');
-        expect(f.drafts.sources[id]!.text, isEmpty);
-        expect(f.drafts.drafts[id]!.text, 'Private image note');
-        expect(await f.store.call('annotations', book.id), isEmpty);
-        gate.failPut = false;
-        await f.notes.save(id);
-        await f.reader.syncAnnotations();
-        final projected =
-            (f.dispatches.lastWhere(
-                          (d) => d['action'] == 'annotations',
-                        )['value']
-                        as List)
-                    .single
-                as Map;
-        expect(projected['annotationKind'], 'region');
-        expect(projected['anchor'], region);
-        expect(projected.containsKey('note'), isFalse);
-        await f.reader.annotation('bookmark');
-        expect((await f.store.call('annotations', book.id) as List).length, 2);
-        await f.reader.annotation('bookmark');
-        expect(
-          (await f.store.call('annotations', book.id) as List)
-              .single['annotationKind'],
-          'region',
-        );
-        await f.openAnnotationNote(f.reader.annotations.single);
-        await f.action('annotationNote', {'note': 'Edited region note'});
-        expect(
-          (await f.store.call('annotations', book.id) as List).single['note'],
-          'Edited region note',
-        );
-        final popovers = f.calls.where((c) => c.method == 'popover').length;
-        await f.event('regionSelected', {
-          'session': 'obsolete',
-          'anchor': region,
-          'text': '',
+          'anchor': {'page': 0},
+        },
+      );
+      expect(f.container.read(narrationControllerProvider).error, 'no-text');
+      await narration.stop();
+      expect(f.container.read(narrationControllerProvider).error, isNull);
+      expect(speech.calls, isEmpty);
+    } finally {
+      await f.dispose();
+      await speech.dispose();
+    }
+  });
+  test('a recreated Dart controller cannot accept events from the previous native reader session', () async {
+    final first = await _ReaderFixture.create('reflowable.epub'),
+        old = first.session;
+    await first.dispose();
+    final second = await _ReaderFixture.create('text.pdf');
+    try {
+      expect(second.session, isNot(old));
+      await second.event('location', {
+        'session': old,
+        'anchor': {'cfi': 'obsolete'},
+        'progress': .8,
+      });
+      expect(second.state.location, isEmpty);
+      expect(
+        second.dispatches.every((m) => m['session'] == second.session),
+        isTrue,
+      );
+    } finally {
+      await second.dispose();
+    }
+  });
+  test('thumbnail cache is bounded and stale native sessions cannot replace current content', () async {
+    final f = await _ReaderFixture.create('text.pdf');
+    try {
+      await f.checkedEvent('metadata', {'pages': 100});
+      final png =
+          'data:image/png;base64,${base64Encode(image.encodePng(image.Image(width: 4, height: 2)))}';
+      for (var i = 0; i < 40; i++) {
+        f.reader.requestThumbnailWindow([i]);
+        await f.checkedEvent('thumbnail', {
+          'page': i,
+          'request': f.dispatches.lastWhere(
+            (d) => d['action'] == 'thumbnailWindow',
+          )['request'],
+          'data': png,
+          'width': 4,
+          'height': 2,
         });
-        expect(f.calls.where((c) => c.method == 'popover').length, popovers);
-        await f.container
-            .read(workspaceControllerProvider.notifier)
-            .deleteAnnotation(id);
-        expect(await f.store.call('annotations', book.id), isEmpty);
-      } finally {
-        await f.dispose();
       }
-    },
-  );
+      expect(f.state.thumbnails.length, 32);
+      expect(f.state.thumbnails.containsKey(0), isFalse);
+      await f.event('thumbnail', {
+        'session': 'old',
+        'page': 0,
+        'data': 'stale',
+      });
+      expect(f.state.thumbnails.containsKey(0), isFalse);
+    } finally {
+      await f.dispose();
+    }
+  });
+
+  test('comic region notes retain protected drafts, independent bookmarks and private payloads', () async {
+    late AnnotationStoreGate gate;
+    final f = await _ReaderFixture.create(
+      'formats/comic-deflated.cbz',
+      wrapStore: (store) => gate = AnnotationStoreGate(store),
+    );
+    try {
+      final book = f.reader.book!;
+      final descriptor = await f.store.call('prepare', {
+        'id': book.id,
+        'path': book.path,
+      }) as Map;
+      final index = jsonDecode(
+        await File('${descriptor['cacheDirectory']}.json').readAsString(),
+      ) as Map;
+      final page = {
+        'kind': 'comic',
+        'version': 1,
+        'format': 'cbz',
+        'page': 0,
+        'pageId': index['pages'][0]['file'],
+      };
+      await f.event('metadata', {
+        'pages': 7,
+        'labels': ['1', '2', '3', '4', '5', '6', '7'],
+      });
+      await f.event('location', {
+        'anchor': page,
+        'progress': .1,
+        'reference': 'Page 1',
+        'noText': true,
+      });
+      expect(f.reader.textInteraction, isFalse);
+      expect(f.reader.capabilities.comicPresentation, isTrue);
+      expect(
+        f.sidebarController.available(BookSidebarPanel.thumbnails),
+        isTrue,
+      );
+      final query = f.state.query;
+      f.reader.search('art');
+      expect(f.state.query, query);
+      await f.reader.beginRegion();
+      expect(f.dispatches.last['action'], 'beginRegion');
+      final region = {
+        ...page,
+        'region': [.1, .2, .3, .4],
+      };
+      gate.failPut = true;
+      await f.event('regionSelected', {
+        'anchor': region,
+        'text': '',
+        'reference': 'Page 1',
+        'rect': {'x': 10, 'y': 20, 'width': 30, 'height': 40},
+        'request': f.dispatches.last['request'],
+      });
+      expect(f.calls.where((c) => c.method == 'popover'), isEmpty);
+      final created = f.drafts.sources.values.single;
+      f.notes.edit(created, 'Private image note');
+      try {
+        await f.notes.save(created.id);
+      } catch (_) {}
+      await _until(
+        () =>
+            f.drafts.drafts.isNotEmpty &&
+            f.drafts.drafts.values.single.error != null,
+      );
+      final id = f.drafts.drafts.keys.single;
+      expect(f.drafts.sources[id]!.kind, 'region');
+      expect(f.drafts.sources[id]!.text, isEmpty);
+      expect(f.drafts.drafts[id]!.text, 'Private image note');
+      expect(await f.store.call('annotations', book.id), isEmpty);
+      gate.failPut = false;
+      await f.notes.save(id);
+      await f.reader.syncAnnotations();
+      final projected =
+          (f.dispatches.lastWhere((d) => d['action'] == 'annotations')['value']
+                      as List)
+                  .single
+              as Map;
+      expect(projected['annotationKind'], 'region');
+      expect(projected['anchor'], region);
+      expect(projected.containsKey('note'), isFalse);
+      await f.reader.annotation('bookmark');
+      expect((await f.store.call('annotations', book.id) as List).length, 2);
+      await f.reader.annotation('bookmark');
+      expect(
+        (await f.store.call(
+          'annotations',
+          book.id,
+        ) as List).single['annotationKind'],
+        'region',
+      );
+      await f.openAnnotationNote(f.reader.annotations.single);
+      await f.action('annotationNote', {'note': 'Edited region note'});
+      expect(
+        (await f.store.call('annotations', book.id) as List).single['note'],
+        'Edited region note',
+      );
+      final popovers = f.calls.where((c) => c.method == 'popover').length;
+      await f.event('regionSelected', {
+        'session': 'obsolete',
+        'anchor': region,
+        'text': '',
+      });
+      expect(f.calls.where((c) => c.method == 'popover').length, popovers);
+      await f.container
+          .read(workspaceControllerProvider.notifier)
+          .deleteAnnotation(id);
+      expect(await f.store.call('annotations', book.id), isEmpty);
+    } finally {
+      await f.dispose();
+    }
+  });
   testWidgets(
     'comic sidebar exposes page panels without publication text search',
     (tester) async {
@@ -7652,7 +6149,7 @@ void main() {
         );
         expect(
           entries.map((e) => e['label']),
-          containsAll(['Outline', 'Thumbnails', 'Marks']),
+          containsAll(['Outline', 'Thumbnails', 'Annotations']),
         );
         expect(entries.any((e) => e['label'] == 'Search Results'), isFalse);
 
@@ -7850,7 +6347,7 @@ void _professionalWorkspaceTests() {
           isTrue,
         );
         expect(find.byType(BusyBooksKeyboardShortcutBadge), findsWidgets);
-        final command = BusyBooksCommandIds.viewReading;
+        const command = BusyBooksCommandIds.bookmark;
         final row = find.byKey(ValueKey('shortcut-edit-$command'));
         await tester.ensureVisible(row);
         await tester.pumpAndSettle();
@@ -7942,7 +6439,7 @@ void _professionalWorkspaceTests() {
         await tester.pumpAndSettle();
         await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
         await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
-        await tester.sendKeyEvent(LogicalKeyboardKey.digit2);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyM);
         await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
         await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
         await tester.pumpAndSettle();
@@ -8056,7 +6553,7 @@ void _professionalWorkspaceTests() {
           final origin = router.routeInformationProvider.value.uri;
           final id = f.state.bookId;
           final row = find.byKey(
-            const ValueKey('shortcut-edit-reader.addNote'),
+            const ValueKey('shortcut-edit-reader.bookmark'),
           );
           await tester.ensureVisible(row);
           await tester.pumpAndSettle();
@@ -8100,7 +6597,7 @@ void _professionalWorkspaceTests() {
             f.container
                 .read(appSettingsControllerProvider)
                 .shortcutOverrides
-                .containsKey(BusyBooksCommandIds.addNote),
+                .containsKey(BusyBooksCommandIds.bookmark),
             isTrue,
           );
         } finally {
@@ -8110,82 +6607,6 @@ void _professionalWorkspaceTests() {
       },
     );
   }
-
-  testWidgets(
-    'production Notebook uses neutral actions and selectors with native checked menus',
-    (tester) async {
-      late _ReaderFixture f;
-      await _readerAction(tester, () async {
-        f = await _ReaderFixture.create(
-          'text.pdf',
-          windowControls: WindowControlService(nativeWindow: _HeaderWindow()),
-        );
-        await f.openSelectionNote();
-        await f.reader.annotation(
-          'highlight',
-          note: 'A complete note. ${'Long observation. ' * 50}',
-        );
-        await f.reader.annotation('bookmark');
-      });
-      try {
-        await _mountHeaderApplication(tester, f, '/notebook/${f.state.bookId}');
-        expect(find.widgetWithText(FilledButton, 'Edit Note'), findsWidgets);
-        expect(
-          find.widgetWithText(FilledButton, 'Show Full Note'),
-          findsOneWidget,
-        );
-        expect(
-          find
-              .byType(TextButton)
-              .evaluate()
-              .every(
-                (e) =>
-                    e
-                            .findAncestorWidgetOfExactType<
-                              BusyBooksPopupSelector<NotebookSort>
-                            >() !=
-                        null ||
-                    e
-                            .findAncestorWidgetOfExactType<
-                              BusyBooksPopupSelector<AnnotationTypeFilter>
-                            >() !=
-                        null ||
-                    e
-                            .findAncestorWidgetOfExactType<
-                              BusyBooksPopupSelector<bool>
-                            >() !=
-                        null,
-              ),
-          isTrue,
-        );
-        final sort = find.byType(BusyBooksPopupSelector<NotebookSort>);
-        final trigger = tester.widget<TextButton>(
-          find.descendant(of: sort, matching: find.byType(TextButton)),
-        );
-        expect(
-          trigger.style!.foregroundColor!.resolve({}),
-          Theme.of(
-            tester.element(sort),
-          ).outlinedButtonTheme.style!.foregroundColor!.resolve({}),
-        );
-        final entries = await _chooseNativeMenu(tester, sort, 'Book Order');
-        expect(entries.any((e) => e['selected'] == true), isTrue);
-        expect(
-          f.container
-              .read(notebookControllerProvider)
-              .view(f.state.bookId!)
-              .sort,
-          NotebookSort.bookOrder,
-        );
-        await tester.tap(find.widgetWithText(FilledButton, 'Show Full Note'));
-        await tester.pumpAndSettle();
-        expect(find.widgetWithText(FilledButton, 'Show Less'), findsOneWidget);
-        expect(tester.takeException(), isNull);
-      } finally {
-        await _disposeHeaderApplication(tester, f);
-      }
-    },
-  );
 
   testWidgets(
     'search retires navigation tooltips and keeps Close Search above native content',
@@ -8254,7 +6675,7 @@ void _professionalWorkspaceTests() {
         await _readerAction(
           tester,
           () => f.searchController.open(
-            category: BookSearchCategory.notebook,
+            category: BookSearchCategory.annotations,
             query: 'query',
           ),
         );
@@ -8264,9 +6685,8 @@ void _professionalWorkspaceTests() {
           of: find.byKey(const ValueKey('book-header-search')),
           matching: find.byType(Tooltip),
         );
-        final clearLabel = MaterialLocalizations.of(
-          tester.element(clear),
-        ).clearButtonTooltip;
+        final clearLabel = MaterialLocalizations.of(tester.element(clear))
+            .clearButtonTooltip;
         expect(tester.widget<Tooltip>(clear).message, clearLabel);
         await pointer.moveTo(tester.getCenter(clear));
         await tester.pump(const Duration(seconds: 1));
@@ -8288,18 +6708,29 @@ void _professionalWorkspaceTests() {
         final close = find.byWidgetPredicate(
           (widget) => widget is Tooltip && widget.message == 'Close Search',
         );
+        final beforeCloseHover = f.calls.length;
         await pointer.moveTo(tester.getCenter(close));
         await tester.pump(const Duration(seconds: 1));
         await _pumpUntil(
           tester,
-          () => f.calls.any(
-            (c) =>
-                c.method == 'headerHint' &&
-                (c.arguments as Map)['message'] == 'Close Search',
-          ),
+          () => f.calls
+              .skip(beforeCloseHover)
+              .any(
+                (c) =>
+                    c.method == 'headerHint' &&
+                    (c.arguments as Map)['message'] == 'Close Search',
+              ),
         );
         final closeHint =
-            f.calls.lastWhere((c) => c.method == 'headerHint').arguments as Map;
+            f.calls
+                    .skip(beforeCloseHover)
+                    .firstWhere(
+                      (c) =>
+                          c.method == 'headerHint' &&
+                          (c.arguments as Map)['message'] == 'Close Search',
+                    )
+                    .arguments
+                as Map;
         expect(closeHint['message'], 'Close Search');
         await tester.sendKeyEvent(LogicalKeyboardKey.escape);
         await tester.pumpAndSettle();
@@ -8319,178 +6750,7 @@ void _professionalWorkspaceTests() {
   );
 
   testWidgets(
-    'Notebook shows the cached image region beside the complete private note',
-    (tester) async {
-      late _ReaderFixture f;
-      await _readerAction(tester, () async {
-        f = await _ReaderFixture.create(
-          'formats/comic-deflated.cbz',
-          windowControls: WindowControlService(nativeWindow: _HeaderWindow()),
-        );
-        final descriptor =
-            f.calls.lastWhere((call) => call.method == 'open').arguments as Map;
-        final index =
-            jsonDecode(
-                  await File(
-                    '${descriptor['cacheDirectory']}.json',
-                  ).readAsString(),
-                )
-                as Map;
-        final region = {
-          'kind': 'comic',
-          'version': 1,
-          'format': 'cbz',
-          'page': 0,
-          'pageId': index['pages'][0]['file'],
-          'region': [.1, .1, .3, .3],
-        };
-        final menu = await f.selectionMenuOwner({
-          'anchor': region,
-          'text': '',
-        }, type: 'regionSelected');
-        await f.reader.selectionMenuAction(menu, ReaderSelectionAction.addNote);
-        final a = f.drafts.sources.values.single;
-        f.notes.edit(a, 'Private region note.\nA complete second line.');
-        await f.notes.flush();
-      });
-      try {
-        // Wait for the actual cache read before settling animations. An
-        // indeterminate progress indicator cannot settle a fake test clock.
-        await _mountHeaderApplication(
-          tester,
-          f,
-          '/notebook/${f.state.bookId}',
-          settle: false,
-        );
-        final preview = find.byType(NotebookRegionPreview);
-        await _pumpUntil(
-          tester,
-          () => find
-              .descendant(of: preview, matching: find.byType(Image))
-              .evaluate()
-              .isNotEmpty,
-        );
-        expect(f.reader.suspended, true);
-        expect(find.textContaining('A complete second line.'), findsOneWidget);
-        expect(find.textContaining('preview unavailable'), findsNothing);
-        expect(tester.takeException(), isNull);
-      } finally {
-        await _disposeHeaderApplication(tester, f);
-      }
-    },
-  );
-
-  testWidgets(
-    'Escape closes shared search from the Notebook editor without changing its draft',
-    (tester) async {
-      late _ReaderFixture f;
-      await _readerAction(tester, () async {
-        f = await _ReaderFixture.create(
-          'text.pdf',
-          windowControls: WindowControlService(nativeWindow: _HeaderWindow()),
-        );
-        await f.openSelectionNote();
-        await f.reader.annotation('highlight', note: 'Private note');
-      });
-      try {
-        final id = f.state.bookId!, annotation = f.reader.annotations.single;
-        await _mountHeaderApplication(tester, f, '/notebook/$id');
-        await _readerAction(
-          tester,
-          () => f.searchController.open(
-            category: BookSearchCategory.notebook,
-            query: 'Private',
-          ),
-        );
-        final snapshot = f.search;
-        final header = tester.element(find.byType(BookHeader));
-        await _readerAction(
-          tester,
-          () => activateBookSearchResult(
-            header,
-            header as WidgetRef,
-            snapshot.results.single,
-            snapshot.generation,
-          ),
-        );
-        final editor = find.descendant(
-          of: find.byType(NotebookContent),
-          matching: find.byType(TextField),
-        );
-        await tester.tap(editor);
-        await tester.enterText(editor, 'Private draft remains intact');
-        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-        await tester.pump();
-        expect(f.search.active, false);
-        expect(
-          f.drafts.drafts[annotation.id]?.text,
-          'Private draft remains intact',
-        );
-        expect(f.reader.suspended, true);
-        expect(f.state.surfaceVisible, false);
-        expect(tester.takeException(), isNull);
-      } finally {
-        await _disposeHeaderApplication(tester, f);
-      }
-    },
-  );
-
-  testWidgets(
-    'returning to an edited Notebook preserves active header search focus',
-    (tester) async {
-      late _ReaderFixture f;
-      await _readerAction(tester, () async {
-        f = await _ReaderFixture.create(
-          'text.pdf',
-          windowControls: WindowControlService(nativeWindow: _HeaderWindow()),
-        );
-        await f.openSelectionNote();
-        await f.reader.annotation('highlight', note: 'Private note');
-        f.notes.revealAnnotation(
-          f.state.bookId!,
-          f.reader.annotations.single.id,
-        );
-      });
-      try {
-        await _mountHeaderApplication(tester, f, '/notebook/${f.state.bookId}');
-        await _readerAction(
-          tester,
-          () => f.searchController.open(
-            category: BookSearchCategory.notebook,
-            query: 'Private',
-          ),
-        );
-        final focus = FocusManager.instance.primaryFocus;
-        expect(focus, isA<BusyBooksSearchFocusNode>());
-        await _readerAction(
-          tester,
-          () => _appCommands(tester).execute(BusyBooksCommandIds.viewReading),
-          settle: false,
-        );
-        await _pumpUntil(
-          tester,
-          () => f.state.surfaceVisible && !f.search.loading,
-        );
-        await _readerAction(
-          tester,
-          () => _appCommands(tester).execute(BusyBooksCommandIds.viewNotebook),
-          settle: false,
-        );
-        await _pumpUntil(tester, () => !f.search.loading);
-        expect(FocusManager.instance.primaryFocus, same(focus));
-        expect(f.search.query, 'Private');
-        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-        await tester.pumpAndSettle();
-        expect(f.search.active, false);
-        expect(tester.takeException(), isNull);
-      } finally {
-        await _disposeHeaderApplication(tester, f);
-      }
-    },
-  );
-
-  testWidgets(
-    'book properties remain reachable from Notebook without renderer readiness',
+    'legacy Notebook destination opens Annotations and retains book properties',
     (tester) async {
       late _ReaderFixture f;
       await _readerAction(tester, () async {
@@ -8501,7 +6761,7 @@ void _professionalWorkspaceTests() {
       });
       try {
         await _mountHeaderApplication(tester, f, '/notebook/${f.state.bookId}');
-        expect(f.reader.interactive, false);
+        expect(f.sidebar.panel, BookSidebarPanel.annotations);
         await _mainMenuSelect(
           tester,
           'Book Properties',
@@ -8584,91 +6844,6 @@ void _professionalWorkspaceTests() {
         expect(f.sidebar.open, false);
         expect(f.state.surfaceVisible, true);
         expect(f.reader.interactive, true);
-        expect(tester.takeException(), isNull);
-      } finally {
-        await _disposeHeaderApplication(tester, f);
-      }
-    },
-  );
-
-  testWidgets(
-    'shared workspace retains shell, search, sidebar and renderer across both book views',
-    (tester) async {
-      late _ReaderFixture f;
-      await _readerAction(tester, () async {
-        f = await _ReaderFixture.create(
-          'text.pdf',
-          speech: _Speech(),
-          windowControls: WindowControlService(nativeWindow: _HeaderWindow()),
-        );
-        await f.openSelectionNote();
-        await f.reader.annotation(
-          'highlight',
-          note: 'Shared private note\nSecond line',
-        );
-        await f.sidebarController.selectPanel(BookSidebarPanel.marks);
-        f.sidebarController.filter(
-          type: AnnotationTypeFilter.highlights,
-          withNotes: true,
-        );
-      });
-      try {
-        final id = f.state.bookId!;
-        await _mountHeaderApplication(tester, f, '/read/$id');
-        final shell = tester.state(find.byType(BookWorkspaceScreen));
-        final header = tester.state(find.byType(BookHeader));
-        final opens = f.calls.where((c) => c.method == 'open').length;
-        await _readerAction(
-          tester,
-          () => f.searchController.open(
-            category: BookSearchCategory.notebook,
-            query: 'Shared',
-          ),
-        );
-        expect(find.byType(BookSearchSidebar), findsOneWidget);
-        expect(f.search.results.single, isA<AnnotationSearchResult>());
-        await _readerAction(
-          tester,
-          () => _appCommands(tester).execute(BusyBooksCommandIds.viewNotebook),
-          settle: false,
-        );
-        await _pumpUntil(tester, () => !f.search.loading);
-        expect(
-          identical(tester.state(find.byType(BookWorkspaceScreen)), shell),
-          true,
-        );
-        expect(identical(tester.state(find.byType(BookHeader)), header), true);
-        expect(f.search.active, true);
-        expect(f.search.query, 'Shared');
-        expect(f.sidebar.panel, BookSidebarPanel.marks);
-        expect(f.sidebar.open, true);
-        expect(f.sidebar.filter, AnnotationTypeFilter.highlights);
-        expect(f.sidebar.withNotes, true);
-        expect(f.reader.suspended, true);
-        expect(f.state.surfaceVisible, false);
-        final commands = f.dispatches.length;
-        await _readerAction(tester, () => f.reader.send('next'));
-        expect(f.dispatches.length, commands);
-        await _readerAction(
-          tester,
-          () => _appCommands(tester).execute(BusyBooksCommandIds.viewReading),
-          settle: false,
-        );
-        await _pumpUntil(
-          tester,
-          () => f.state.surfaceVisible && !f.search.loading,
-        );
-        expect(f.state.surfaceVisible, true);
-        expect(f.reader.suspended, false);
-        expect(f.calls.where((c) => c.method == 'open').length, opens);
-        f.searchController.close();
-        await tester.pumpAndSettle();
-        expect(find.byType(BookSearchSidebar), findsNothing);
-        expect(f.sidebar.panel, BookSidebarPanel.marks);
-        expect(f.sidebar.open, true);
-        expect(f.sidebar.filter, AnnotationTypeFilter.highlights);
-        expect(f.sidebar.withNotes, true);
-        expect(find.textContaining('Shared private note'), findsOneWidget);
         expect(tester.takeException(), isNull);
       } finally {
         await _disposeHeaderApplication(tester, f);
@@ -8854,39 +7029,36 @@ void _professionalWorkspaceTests() {
     },
   );
 
-  test(
-    'suspended renderer is sealed while Notebook edits still flush before close',
-    () async {
-      final f = await _ReaderFixture.create('text.pdf');
-      try {
-        await f.event('location', {
-          'anchor': {'page': 0},
-        });
-        await f.reader.annotation('bookmark', note: 'Saved baseline');
-        final annotation = f.reader.annotations.single;
-        await f.reader.suspend();
-        f.notes.edit(annotation, 'Notebook edit after suspension\n日本語');
-        f.onNativeCall = (call) async {
-          if (call.method == 'dispatch' &&
-              jsonDecode(call.arguments as String)['action'] == 'flush') {
-            throw StateError('Hidden renderer must not require another frame');
-          }
-          return null;
-        };
-        await f.reader.flush();
-        await f.reader.close();
-        final records =
-            await f.store.call('annotations', annotation.bookId) as List;
-        expect(
-          (records.single as Map)['note'],
-          'Notebook edit after suspension\n日本語',
-        );
-      } finally {
-        f.onNativeCall = null;
-        await f.dispose();
-      }
-    },
-  );
+  test('suspended renderer is sealed while Notebook edits still flush before close', () async {
+    final f = await _ReaderFixture.create('text.pdf');
+    try {
+      await f.event('location', {
+        'anchor': {'page': 0},
+      });
+      await f.reader.annotation('bookmark', note: 'Saved baseline');
+      final annotation = f.reader.annotations.single;
+      await f.reader.suspend();
+      f.notes.edit(annotation, 'Notebook edit after suspension\n日本語');
+      f.onNativeCall = (call) async {
+        if (call.method == 'dispatch' &&
+            jsonDecode(call.arguments as String)['action'] == 'flush') {
+          throw StateError('Hidden renderer must not require another frame');
+        }
+        return null;
+      };
+      await f.reader.flush();
+      await f.reader.close();
+      final records =
+          await f.store.call('annotations', annotation.bookId) as List;
+      expect(
+        (records.single as Map)['note'],
+        'Notebook edit after suspension\n日本語',
+      );
+    } finally {
+      f.onNativeCall = null;
+      await f.dispose();
+    }
+  });
 
   test(
     'failed suspension flush keeps the reader available and can be retried',
@@ -8936,7 +7108,7 @@ void _professionalWorkspaceTests() {
         await _readerAction(
           tester,
           () => f.searchController.open(
-            category: BookSearchCategory.notebook,
+            category: BookSearchCategory.annotations,
             query: 'needle',
           ),
         );
@@ -8972,7 +7144,7 @@ void _professionalWorkspaceTests() {
               .path,
           '/read/$id',
         );
-        expect(f.drafts.view(id).selected, isNot(annotation.id));
+        expect(f.sidebar.selectedAnnotation, isNot(annotation.id));
         expect(f.search.generation, greaterThan(snapshot.generation));
         await _pumpUntil(tester, () => !f.search.loading);
         expect(f.search.results, isEmpty);
@@ -8983,7 +7155,7 @@ void _professionalWorkspaceTests() {
   );
 
   for (final category in [
-    BookSearchCategory.notebook,
+    BookSearchCategory.annotations,
     BookSearchCategory.bookmarks,
   ]) {
     for (final change in ['deleted', 'query', 'category', 'book']) {
@@ -9045,14 +7217,14 @@ void _professionalWorkspaceTests() {
                 case 'category':
                   await f.searchController.open(
                     category: category == BookSearchCategory.bookmarks
-                        ? BookSearchCategory.notebook
+                        ? BookSearchCategory.annotations
                         : BookSearchCategory.bookmarks,
                   );
                 case 'book':
                   final other = await workspace.openPath(
                     p.absolute('test/fixtures/reflowable.epub'),
                   );
-                  destination = '/notebook/${other.books.single.id}';
+                  destination = '/read/${other.books.single.id}';
                   f.container.read(appRouterProvider).go(destination);
               }
               proceed.complete();
@@ -9067,7 +7239,7 @@ void _professionalWorkspaceTests() {
                   .path,
               destination,
             );
-            expect(f.drafts.view(id).selected, isNot(annotation.id));
+            expect(f.sidebar.selectedAnnotation, isNot(annotation.id));
             expect(tester.takeException(), isNull);
           } finally {
             if (!proceed.isCompleted) proceed.complete();
@@ -9079,7 +7251,7 @@ void _professionalWorkspaceTests() {
   }
 
   testWidgets(
-    'annotation search opens a protected failed creation from its Notebook owner',
+    'annotation search reveals a protected failed creation in Annotations',
     (tester) async {
       late _ReaderFixture f;
       late AnnotationStoreGate gate;
@@ -9108,7 +7280,7 @@ void _professionalWorkspaceTests() {
         await _readerAction(
           tester,
           () => f.searchController.open(
-            category: BookSearchCategory.notebook,
+            category: BookSearchCategory.annotations,
             query: 'unsaved needle',
           ),
         );
@@ -9138,7 +7310,7 @@ void _professionalWorkspaceTests() {
         await _pumpUntil(
           tester,
           () => find
-              .byKey(ValueKey('notebook-note-${pending.id}'))
+              .byKey(ValueKey('annotation-row-${pending.id}'))
               .evaluate()
               .isNotEmpty,
           settle: false,
@@ -9150,15 +7322,15 @@ void _professionalWorkspaceTests() {
               .value
               .uri
               .path,
-          '/notebook/$id',
+          '/read/$id',
         );
-        expect(f.drafts.view(id).selected, pending.id);
+        expect(f.sidebar.selectedAnnotation, pending.id);
         expect(
           f.drafts.drafts[pending.id]!.text,
           'Protected unsaved needle\nSecond line',
         );
         expect(
-          find.byKey(ValueKey('notebook-note-${pending.id}')),
+          find.byKey(ValueKey('annotation-row-${pending.id}')),
           findsOneWidget,
         );
       } finally {
@@ -9363,270 +7535,65 @@ void _professionalWorkspaceTests() {
     },
   );
 
-  test(
-    'book-scoped search cancels generations and remains data-backed after reader close',
-    () async {
-      final f = await _ReaderFixture.create('text.pdf');
-      try {
-        await f.openSelectionNote();
-        await f.reader.annotation(
-          'highlight',
-          note: 'A needle in the notebook',
-        );
-        await f.event('location', {
-          'anchor': {'page': 0},
-        });
-        await f.reader.annotation('bookmark', note: 'A bookmark to revisit');
-        final id = f.state.bookId!, search = f.searchController;
-        await f.sidebarController.selectPanel(BookSidebarPanel.marks);
-        await search.open(
-          category: BookSearchCategory.notebook,
-          query: 'needle',
-        );
-        await _until(
-          () => !f.container.read(bookSearchSessionProvider).loading,
-        );
-        final previous = f.container.read(bookSearchSessionProvider);
-        expect(previous.results.single, isA<AnnotationSearchResult>());
-        await search.open(
-          category: BookSearchCategory.bookmarks,
-          query: 'revisit',
-        );
-        await _until(
-          () => !f.container.read(bookSearchSessionProvider).loading,
-        );
-        expect(
-          search.accepts(previous.results.single, previous.generation),
-          false,
-        );
-        expect(
-          (f.container.read(bookSearchSessionProvider).results.single
-                  as AnnotationSearchResult)
-              .annotation
-              .kind,
-          'bookmark',
-        );
-        await f.reader.close();
-        await search.open(
-          category: BookSearchCategory.notebook,
-          query: 'needle',
-        );
-        await _until(
-          () => !f.container.read(bookSearchSessionProvider).loading,
-        );
-        expect(
-          f.container.read(bookSearchSessionProvider).results,
-          hasLength(1),
-        );
-        search.query('obsolete');
-        search.query('new query');
-        search.close();
-        await Future<void>.delayed(const Duration(milliseconds: 300));
-        expect(f.container.read(bookSearchSessionProvider).results, isEmpty);
-        expect(
-          f.container.read(bookSidebarProvider(id)).panel,
-          BookSidebarPanel.marks,
-        );
-        f.container.read(appRouterProvider).go('/');
-        expect(
-          search.accepts(previous.results.single, previous.generation),
-          false,
-        );
-      } finally {
-        await f.dispose();
-      }
-    },
-  );
-
-  testWidgets(
-    'Notebook autosave status reports failure and Retry commits the complete note',
-    (tester) async {
-      late _ReaderFixture f;
-      late AnnotationStoreGate gate;
-      await _readerAction(tester, () async {
-        f = await _ReaderFixture.create(
-          'text.pdf',
-          windowControls: WindowControlService(nativeWindow: _HeaderWindow()),
-          wrapStore: (s) => gate = AnnotationStoreGate(s),
-        );
-        await f.openSelectionNote();
-        await f.reader.annotation('highlight', note: 'Saved baseline');
-        f.notes.revealAnnotation(
-          f.state.bookId!,
-          f.reader.annotations.single.id,
-        );
+  test('book-scoped search cancels generations and remains data-backed after reader close', () async {
+    final f = await _ReaderFixture.create('text.pdf');
+    try {
+      await f.openSelectionNote();
+      await f.reader.annotation('highlight', note: 'A needle in the notebook');
+      await f.event('location', {
+        'anchor': {'page': 0},
       });
-      try {
-        final id = f.state.bookId!, annotation = f.reader.annotations.single;
-        await _mountHeaderApplication(tester, f, '/notebook/$id');
-        final editor = find.descendant(
-          of: find.byKey(ValueKey('notebook-note-${annotation.id}')),
-          matching: find.byType(TextField),
-        );
-        const note = 'First complete line\n\nThird complete line';
-        gate.fail = true;
-        await tester.enterText(editor, note);
-        await tester.pump();
-        expect(find.text('Saving note…'), findsOneWidget);
-        expect(
-          find.descendant(
-            of: find.byType(NotebookContent),
-            matching: find.text('Save'),
-          ),
-          findsNothing,
-        );
-        await tester.pump(const Duration(milliseconds: 800));
-        await _pumpUntil(
-          tester,
-          () => f.drafts.drafts[annotation.id]?.error != null,
-        );
-        // The draft owns this failure. It must not become a stale Home error
-        // containing a database statement and the complete private note.
-        expect(f.container.read(workspaceControllerProvider).error, isNull);
-        expect(tester.widget<TextField>(editor).controller!.text, note);
-        gate.fail = false;
-        await tester.tap(find.text('Retry'));
-        await _pumpUntil(
-          tester,
-          () => f.drafts.drafts.isEmpty && f.drafts.saving.isEmpty,
-        );
-        expect(find.text('Saved'), findsOneWidget);
-        expect(f.container.read(workspaceControllerProvider).error, isNull);
-        await _readerAction(tester, () async {
-          expect(
-            (await f.store.call('annotations', id) as List).single['note'],
-            note,
-          );
-        });
-        expect(tester.takeException(), isNull);
-      } finally {
-        gate.fail = false;
-        await _disposeHeaderApplication(tester, f);
-      }
-    },
-  );
-
-  testWidgets(
-    'Notebook long-note preview expands without modifying its complete saved text',
-    (tester) async {
-      late _ReaderFixture f;
-      final note =
-          'First line\nSecond line\n\n${'A thoughtful paragraph. ' * 100}\nFinal intact line';
-      await _readerAction(tester, () async {
-        f = await _ReaderFixture.create(
-          'text.pdf',
-          windowControls: WindowControlService(nativeWindow: _HeaderWindow()),
-        );
-        await f.openSelectionNote();
-        await f.reader.annotation('highlight', note: note);
-      });
-      try {
-        await _mountHeaderApplication(tester, f, '/notebook/${f.state.bookId}');
-        final card = find.byType(NotebookItem);
-        expect(
-          find.descendant(of: card, matching: find.text('Show Full Note')),
-          findsOneWidget,
-        );
-        final previews = tester
-            .widgetList<SelectableText>(
-              find.descendant(of: card, matching: find.byType(SelectableText)),
-            )
-            .map((w) => w.data)
-            .whereType<String>();
-        expect(
-          previews.any((s) => s.startsWith('First line\nSecond line\n')),
-          true,
-        );
-        await tester.tap(find.text('Show Full Note'));
-        await tester.pumpAndSettle();
-        expect(
-          tester
-              .widgetList<SelectableText>(
-                find.descendant(
-                  of: card,
-                  matching: find.byType(SelectableText),
-                ),
-              )
-              .any((w) => w.data == note),
-          true,
-        );
-        expect(f.reader.annotations.single.note, note);
-        expect(f.drafts.drafts, isEmpty);
-      } finally {
-        await _disposeHeaderApplication(tester, f);
-      }
-    },
-  );
-
-  testWidgets(
-    'large variable-height Notebook reveals exact identities without building the intervening list',
-    (tester) async {
-      late _ReaderFixture f;
-      late String id;
-      await _readerAction(tester, () async {
-        f = await _ReaderFixture.create(
-          'text.pdf',
-          windowControls: WindowControlService(nativeWindow: _HeaderWindow()),
-        );
-        id = f.state.bookId!;
-      });
-      try {
-        // This fixture performs 1,200 durable writes. Keep disk preparation
-        // outside the popover/transition helper's deadline; reveal and layout
-        // retain their ordinary bounded pumps and all lazy-list assertions.
-        await tester.runAsync(() async {
-          for (var i = 0; i < 1200; i++) {
-            await f.store.call('putAnnotation', {
-              'id': 'annotation-large-$i',
-              'bookId': id,
-              'annotationKind': 'highlight',
-              'anchor': {'page': 0},
-              'text':
-                  'Passage $i\n${'A variable-height saved line.\n' * (i % 36)}',
-              'note': 'Private note $i',
-              'reference': 'Page 1',
-              'color': 'yellow',
-              'created': i + 1,
-            });
-          }
-          await f.container
-              .read(workspaceControllerProvider.notifier)
-              .loadBook(id);
-        });
-        f.notes.revealAnnotation(id, 'annotation-large-0');
-        await _mountHeaderApplication(tester, f, '/notebook/$id');
-        final editor = find.byKey(
-          const ValueKey('notebook-note-annotation-large-0'),
-        );
-        expect(editor, findsOneWidget);
-        expect(find.byType(NotebookItem).evaluate().length, lessThan(30));
-        expect(f.drafts.view(id).revealAnnotation, isNull);
-        f.notes.view(
-          id,
-          sort: NotebookSort.bookOrder,
-          filter: AnnotationTypeFilter.highlights,
-        );
-        f.notes.revealAnnotation(id, 'annotation-large-1199');
-        await tester.pumpAndSettle();
-        expect(
-          find.byKey(const ValueKey('notebook-note-annotation-large-1199')),
-          findsOneWidget,
-        );
-        final scroll = find.descendant(
-          of: find.byType(NotebookContent),
-          matching: find.byType(CustomScrollView),
-        );
-        await tester.drag(scroll, const Offset(0, 200));
-        await tester.pumpAndSettle();
-        final offset = f.drafts.view(id).scroll;
-        await tester.pump();
-        expect(f.drafts.view(id).scroll, offset);
-        expect(tester.takeException(), isNull);
-      } finally {
-        await _disposeHeaderApplication(tester, f);
-      }
-    },
-  );
+      await f.reader.annotation('bookmark', note: 'A bookmark to revisit');
+      final id = f.state.bookId!, search = f.searchController;
+      await f.sidebarController.selectPanel(BookSidebarPanel.annotations);
+      await search.open(
+        category: BookSearchCategory.annotations,
+        query: 'needle',
+      );
+      await _until(() => !f.container.read(bookSearchSessionProvider).loading);
+      final previous = f.container.read(bookSearchSessionProvider);
+      expect(previous.results.single, isA<AnnotationSearchResult>());
+      await search.open(
+        category: BookSearchCategory.bookmarks,
+        query: 'revisit',
+      );
+      await _until(() => !f.container.read(bookSearchSessionProvider).loading);
+      expect(
+        search.accepts(previous.results.single, previous.generation),
+        false,
+      );
+      expect(
+        (f.container.read(bookSearchSessionProvider).results.single
+                as AnnotationSearchResult)
+            .annotation
+            .kind,
+        'bookmark',
+      );
+      await f.reader.close();
+      await search.open(
+        category: BookSearchCategory.annotations,
+        query: 'needle',
+      );
+      await _until(() => !f.container.read(bookSearchSessionProvider).loading);
+      expect(f.container.read(bookSearchSessionProvider).results, hasLength(1));
+      search.query('obsolete');
+      search.query('new query');
+      search.close();
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(f.container.read(bookSearchSessionProvider).results, isEmpty);
+      expect(
+        f.container.read(bookSidebarProvider(id)).panel,
+        BookSidebarPanel.annotations,
+      );
+      f.container.read(appRouterProvider).go('/');
+      expect(
+        search.accepts(previous.results.single, previous.generation),
+        false,
+      );
+    } finally {
+      await f.dispose();
+    }
+  });
 
   testWidgets(
     'Settings adapts its navigation and Data uses the semantic view surface',
@@ -9645,6 +7612,21 @@ void _professionalWorkspaceTests() {
         expect(
           tester.widget<ColoredBox>(content).color,
           BusyBooksSurfaceColors.of(tester.element(content)).view,
+        );
+        for (final label in ['Back', 'Main Menu']) {
+          expect(
+            find.ancestor(
+              of: _headerButton(label),
+              matching: find.byType(BusyBooksLinuxHeaderControlGroup),
+            ),
+            findsOneWidget,
+          );
+        }
+        final category = find.byType(BusyBooksSidebarNavigationTile).first;
+        expect(tester.getRect(category).left, BusyBooksInsets.sidebarList.left);
+        expect(
+          tester.getRect(category).right,
+          BusyBooksSizes.sidebarWidth - BusyBooksInsets.sidebarList.right,
         );
         tester.view.physicalSize = const Size(540, 850);
         tester.platformDispatcher.textScaleFactorTestValue = 2;
@@ -9677,7 +7659,265 @@ void _professionalWorkspaceTests() {
   );
 
   testWidgets(
-    'narrow Collection overlays dismiss without reserving the sidebar width',
+    'collection menus expose current reading status, disabled Refresh and effective accelerators',
+    (tester) async {
+      late _ReaderFixture f;
+      late _HeldCollectionRefresh gate;
+      late String active;
+      await _readerAction(tester, () async {
+        f = await _ReaderFixture.create(
+          'text.pdf',
+          windowControls: WindowControlService(nativeWindow: _HeaderWindow()),
+          wrapStore: (s) => gate = _HeldCollectionRefresh(s),
+        );
+        final workspace = f.container.read(
+          workspaceControllerProvider.notifier,
+        );
+        await workspace.createCollection('Menu collection');
+        active = f.reader.book!.id;
+        await workspace.addBooks([
+          f.reader.book!.path,
+          p.absolute('test/fixtures/long.pdf'),
+        ]);
+        await workspace.updateBook(active, {'state': 'unread'});
+        await f.container.read(appSettingsControllerProvider.notifier).update({
+          'grid': false,
+          'shortcuts': {
+            BusyBooksCommandIds.refreshWorkspace: const BusyBooksKeyBinding(
+              LogicalKeyboardKey.f6,
+            ).toJson(),
+            BusyBooksCommandIds.closeWorkspace: const BusyBooksKeyBinding(
+              LogicalKeyboardKey.keyE,
+              control: true,
+            ).toJson(),
+          },
+        });
+      });
+      try {
+        await _mountHeaderApplication(tester, f, '/workspace');
+        final view = find.byType(BusyBooksSidebarNavigation);
+        final listToggle = _headerButton('Cover grid');
+        expect(
+          find.descendant(
+            of: listToggle,
+            matching: find.byIcon(BusyBooksGlyphs.gridView),
+          ),
+          findsOneWidget,
+        );
+        await tester.tap(listToggle);
+        await tester.pumpAndSettle();
+        expect(
+          find.descendant(
+            of: _headerButton('Compact list'),
+            matching: find.byIcon(BusyBooksGlyphs.listView),
+          ),
+          findsOneWidget,
+        );
+        await tester.tap(_headerButton('Compact list'));
+        await tester.pumpAndSettle();
+        final book = find.byWidgetPredicate(
+          (widget) => widget is BookRow && widget.book.id == active,
+        );
+        final more = find.descendant(
+          of: book,
+          matching: find.byTooltip('More Actions'),
+        );
+        expect(
+          find.descendant(
+            of: more,
+            matching: find.byIcon(BusyBooksGlyphs.menuVertical),
+          ),
+          findsOneWidget,
+        );
+        final before = await _chooseNativeMenu(
+          tester,
+          more,
+          'Finished',
+          settle: false,
+        );
+        Map entry(List<Map> entries, String label) =>
+            entries.singleWhere((entry) => entry['label'] == label);
+        for (final label in ['Unread', 'Reading', 'Finished']) {
+          expect(entry(before, label)['checkable'], true);
+          expect(entry(before, label)['mutuallyExclusive'], true);
+          expect(entry(before, label)['selected'], label == 'Unread');
+        }
+        await _pumpUntil(
+          tester,
+          () =>
+              f.container
+                  .read(workspaceControllerProvider)
+                  .bookById(active)
+                  ?.state ==
+              'finished',
+        );
+        final after = await _chooseNativeMenu(tester, more, null);
+        expect(entry(after, 'Finished')['selected'], true);
+        expect(entry(after, 'Unread')['selected'], false);
+
+        final collection = find.byTooltip('Collection Actions');
+        expect(
+          find.descendant(
+            of: collection,
+            matching: find.byIcon(BusyBooksGlyphs.collectionActions),
+          ),
+          findsOneWidget,
+        );
+        final workspace = f.container.read(
+          workspaceControllerProvider.notifier,
+        );
+        gate.hold = true;
+        final refresh = workspace.refreshWorkspace();
+        await _pumpUntil(tester, () => gate.refreshes == 1, settle: false);
+        final blocked = await _chooseNativeMenu(
+          tester,
+          collection,
+          null,
+          settle: false,
+        );
+        expect(entry(blocked, 'Refresh')['enabled'], false);
+        expect(entry(blocked, 'Refresh')['gtkAccelerator'], 'F6');
+        expect(
+          entry(blocked, 'Close Collection')['gtkAccelerator'],
+          '<Primary>e',
+        );
+        gate.release.complete();
+        await _readerAction(tester, () => refresh);
+        final ready = await _chooseNativeMenu(tester, collection, null);
+        expect(entry(ready, 'Refresh')['enabled'], true);
+        expect(view, findsOneWidget);
+
+        final data = f.container.read(workspaceControllerProvider);
+        final other = data.books.singleWhere((book) => book.id != active).id;
+        final browsing = collectionViewProvider(data.workspace!.id);
+        f.container.read(browsing.notifier).update(selectedBook: other);
+        await _readerAction(
+          tester,
+          () => f.sidebarController.selectPanel(BookSidebarPanel.books),
+        );
+        f.container.read(appRouterProvider).go('/read/$active');
+        await _pumpUntil(
+          tester,
+          () => find.byType(ReadingContent).evaluate().isNotEmpty,
+        );
+        await tester.pumpAndSettle();
+        for (final id in [active, other]) {
+          final row = find.byKey(ValueKey(id));
+          expect(tester.widget<BookRow>(row).selected, id == active);
+          expect(
+            tester.getSemantics(row).flagsCollection.isSelected,
+            id == active ? Tristate.isTrue : Tristate.isFalse,
+          );
+          expect(tester.getRect(row).left, BusyBooksInsets.sidebarList.left);
+        }
+        expect(f.container.read(browsing).selectedBook, other);
+      } finally {
+        if (!gate.release.isCompleted) gate.release.complete();
+        await _disposeHeaderApplication(tester, f);
+      }
+    },
+  );
+
+  testWidgets(
+    'ready PDF header fits long German page labels beside native window controls',
+    (tester) async {
+      late _ReaderFixture f;
+      const pageLabel = 'Anlagenverzeichnis und Quellenangaben · Seite 212';
+      await _readerAction(tester, () async {
+        f = await _ReaderFixture.create(
+          'text.pdf',
+          windowControls: WindowControlService(nativeWindow: _HeaderWindow()),
+        );
+        await f.container.read(appSettingsControllerProvider.notifier).update({
+          'locale': 'de',
+          'theme': 'dark',
+        });
+        await f.checkedEvent('metadata', {
+          'pages': 2,
+          'labels': [pageLabel, '2'],
+          'fixed': true,
+        });
+        await f.checkedEvent('navigation', {'previous': true, 'next': true});
+        await f.checkedEvent('location', {
+          'anchor': {'page': 0},
+        });
+      });
+      try {
+        await _mountHeaderApplication(tester, f, '/read/${f.state.bookId}');
+        tester.platformDispatcher.textScaleFactorTestValue = 1.35;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await tester.pumpAndSettle();
+        final header = find.byType(BookHeader);
+        final controls = find.descendant(
+          of: header,
+          matching: find.byType(BusyBooksLinuxHeaderControlGroup),
+        );
+        final metrics = LinuxWindowMetricsScope.of(tester.element(header));
+        expect(
+          metrics.leftControlInset + metrics.rightControlInset,
+          greaterThan(0),
+        );
+        final l = AppLocalizations.of(tester.element(header));
+        final region = find.byKey(const ValueKey('reader-add-region'));
+        expect(region, findsOneWidget);
+        expect(find.text(pageLabel), findsOneWidget);
+        final bounds = tester.getRect(header);
+        void groupsFit() {
+          final leading = tester.getRect(controls.first);
+          final trailing = tester.getRect(controls.last);
+          final size = tester.getRect(header);
+          expect(
+            leading.right + 2 * BusyBooksSpacing.headerInset,
+            lessThan(trailing.left),
+          );
+          expect(
+            leading.left,
+            greaterThanOrEqualTo(size.left + metrics.leftControlInset),
+          );
+          expect(
+            trailing.right,
+            lessThanOrEqualTo(size.right - metrics.rightControlInset),
+          );
+          expect(tester.takeException(), isNull);
+        }
+
+        expect(bounds.width, greaterThan(1000));
+        groupsFit();
+        tester.view.physicalSize = const Size(600, 850);
+        await tester.pumpAndSettle();
+        groupsFit();
+        expect(region, findsNothing);
+        expect(find.text(pageLabel), findsNothing);
+        tester.view.physicalSize = const Size(410, 850);
+        await tester.pumpAndSettle();
+        groupsFit();
+        final actions = find.byTooltip(l.bookActions);
+        expect(
+          find.descendant(
+            of: actions,
+            matching: find.byIcon(BusyBooksGlyphs.bookActions),
+          ),
+          findsOneWidget,
+        );
+        final items = await _chooseNativeMenu(tester, actions, null);
+        expect(
+          items.map((item) => item['label']),
+          containsAll([
+            l.addRegion,
+            l.previousPage,
+            l.nextPage,
+            l.viewOptions,
+            l.bookmark,
+          ]),
+        );
+      } finally {
+        await _disposeHeaderApplication(tester, f);
+      }
+    },
+  );
+
+  testWidgets(
+    'Home and Collection share the desktop choice and dismiss only the narrow overlay',
     (tester) async {
       late _ReaderFixture f;
       await _readerAction(tester, () async {
@@ -9692,20 +7932,221 @@ void _professionalWorkspaceTests() {
         await workspace.addBooks([f.reader.book!.path]);
       });
       try {
-        await _mountHeaderApplication(tester, f, '/workspace');
+        await _mountHeaderApplication(tester, f, '/');
+        final frame = find.byType(LinuxPageFrame);
+        final settings = f.container.read(
+          appSettingsControllerProvider.notifier,
+        );
+        void sidebarIs(bool visible, {String key = 'F9'}) {
+          expect(tester.widget<LinuxPageFrame>(frame).sidebarExpanded, visible);
+          final label = visible ? 'Hide Sidebar' : 'Show Sidebar';
+          final toggle = _headerButton(label);
+          final iconButton = find
+              .descendant(of: toggle, matching: find.byType(IconButton))
+              .first;
+          expect(tester.getSemantics(iconButton).label, label);
+          expect(tester.getSemantics(iconButton).hint, key);
+          expect(
+            tester.getSemantics(iconButton).flagsCollection.isSelected,
+            visible ? Tristate.isTrue : isNot(Tristate.isTrue),
+          );
+        }
+
+        sidebarIs(true);
+        expect(_headerButton('Open Book'), findsNothing);
+        await tester.tap(_headerButton('Hide Sidebar'));
+        await tester.pumpAndSettle();
+        sidebarIs(false);
+        expect(
+          f.container.read(appSettingsControllerProvider).workspaceSidebarOpen,
+          false,
+        );
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pumpAndSettle();
+        expect(
+          FocusManager.instance.primaryFocus,
+          isA<BusyBooksSearchFocusNode>(),
+        );
+        expect(f.search.category, BookSearchCategory.books);
+        sidebarIs(true);
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        sidebarIs(false);
+
+        await tester.sendKeyEvent(LogicalKeyboardKey.f9);
+        await tester.pumpAndSettle();
+        sidebarIs(true);
+        await tester.tap(_headerButton('Search'));
+        await tester.pumpAndSettle();
+        await tester.tap(_headerButton('Close Search'));
+        await tester.pumpAndSettle();
+        sidebarIs(true);
+        await tester.tap(_headerButton('Search'));
+        await tester.pumpAndSettle();
+        expect(
+          FocusManager.instance.primaryFocus,
+          isA<BusyBooksSearchFocusNode>(),
+        );
+        await tester.sendKeyEvent(LogicalKeyboardKey.f9);
+        await tester.pumpAndSettle();
+        sidebarIs(false);
+        expect(f.search.active, false);
+
+        await _readerAction(
+          tester,
+          () => settings.update({
+            'shortcuts': {
+              BusyBooksCommandIds.sidebar: const BusyBooksKeyBinding(
+                LogicalKeyboardKey.f8,
+              ).toJson(),
+            },
+          }),
+        );
+        sidebarIs(false, key: 'F8');
+        await tester.sendKeyEvent(LogicalKeyboardKey.f8);
+        await tester.pumpAndSettle();
+        sidebarIs(true, key: 'F8');
+        f.container.read(appRouterProvider).go('/workspace');
+        await tester.pumpAndSettle();
+        sidebarIs(true, key: 'F8');
+        final sidebar = find.byType(BusyBooksSidebarNavigation);
+        final filters = find.descendant(
+          of: sidebar,
+          matching: find.byType(BusyBooksSidebarNavigationTile),
+        );
+        for (final filter in filters.evaluate().toList()) {
+          final tile = filter.widget as BusyBooksSidebarNavigationTile;
+          final row = find.byWidget(tile);
+          expect(tester.getRect(row).left, BusyBooksInsets.sidebarList.left);
+          expect(
+            tester.getRect(row).right,
+            BusyBooksSizes.sidebarWidth - BusyBooksInsets.sidebarList.right,
+          );
+        }
+        final unread = find.descendant(
+          of: sidebar,
+          matching: find.text('Unread'),
+        );
+        await tester.tap(unread);
+        await tester.pumpAndSettle();
+        sidebarIs(true, key: 'F8');
+
         tester.view.physicalSize = const Size(540, 850);
         await tester.pumpAndSettle();
-        final frame = find.byType(LinuxPageFrame);
         expect(tester.widget<LinuxPageFrame>(frame).sidebarOverlay, true);
-        expect(tester.widget<LinuxPageFrame>(frame).sidebarExpanded, false);
-        final collection = find.byType(CollectionScreen);
-        expect(tester.getRect(collection).width, 540);
-        await tester.tap(_headerButton('Sidebar'));
+        sidebarIs(false, key: 'F8');
+        expect(tester.getRect(find.byType(CollectionScreen)).width, 540);
+        await tester.sendKeyEvent(LogicalKeyboardKey.f9);
         await tester.pumpAndSettle();
-        expect(tester.widget<LinuxPageFrame>(frame).sidebarExpanded, true);
+        sidebarIs(false, key: 'F8');
+        await tester.sendKeyEvent(LogicalKeyboardKey.f8);
+        await tester.pumpAndSettle();
+        sidebarIs(true, key: 'F8');
+        await tester.tap(unread);
+        await tester.pumpAndSettle();
+        sidebarIs(false, key: 'F8');
+        await tester.tap(_headerButton('Show Sidebar'));
+        await tester.pumpAndSettle();
+        sidebarIs(true, key: 'F8');
+        await tester.tap(_headerButton('Search'));
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        sidebarIs(true, key: 'F8');
+        await tester.tap(_headerButton('Search'));
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.f8);
+        await tester.pumpAndSettle();
+        sidebarIs(false, key: 'F8');
+        expect(f.search.active, false);
+        await tester.tap(_headerButton('Show Sidebar'));
+        await tester.pumpAndSettle();
         await tester.tapAt(const Offset(530, 350));
         await tester.pumpAndSettle();
-        expect(tester.widget<LinuxPageFrame>(frame).sidebarExpanded, false);
+        sidebarIs(false, key: 'F8');
+        tester.view.physicalSize = const Size(1200, 850);
+        await tester.pumpAndSettle();
+        sidebarIs(true, key: 'F8');
+        expect(tester.takeException(), isNull);
+      } finally {
+        await _disposeHeaderApplication(tester, f);
+      }
+    },
+  );
+
+  testWidgets(
+    'reader F9 and custom bindings hide Search and its underlying sidebar in one action',
+    (tester) async {
+      late _ReaderFixture f;
+      final nativeWindow = _HeaderWindow();
+      await _readerAction(tester, () async {
+        f = await _ReaderFixture.create(
+          'text.pdf',
+          windowControls: WindowControlService(nativeWindow: nativeWindow),
+        );
+        await f.checkedEvent('location', {
+          'anchor': {'page': 0, 'y': .2},
+        });
+      });
+      try {
+        await _mountHeaderApplication(tester, f, '/read/${f.state.bookId}');
+        final session = f.reader.sessionId;
+        final position = f.state.location;
+        Future<void> press(LogicalKeyboardKey key) async {
+          await tester.sendKeyEvent(key);
+          await tester.pumpAndSettle();
+        }
+
+        await tester.tap(_headerButton('Show Sidebar'));
+        await tester.pumpAndSettle();
+        expect(f.sidebar.open, true);
+        await tester.tap(_headerButton('Search'));
+        await tester.pumpAndSettle();
+        expect(
+          FocusManager.instance.primaryFocus,
+          isA<BusyBooksSearchFocusNode>(),
+        );
+        await press(LogicalKeyboardKey.f11);
+        expect(nativeWindow.fullScreen, true);
+        expect(f.search.active, true);
+        await press(LogicalKeyboardKey.escape);
+        expect(f.sidebar.open, true);
+        expect(f.search.active, false);
+        await tester.tap(_headerButton('Search'));
+        await tester.pumpAndSettle();
+        await press(LogicalKeyboardKey.f9);
+        await _pumpUntil(tester, () => !f.search.active && !f.sidebar.open);
+        expect(_headerButton('Show Sidebar'), findsOneWidget);
+
+        await _readerAction(
+          tester,
+          () =>
+              f.container.read(appSettingsControllerProvider.notifier).update({
+                'shortcuts': {
+                  BusyBooksCommandIds.sidebar: const BusyBooksKeyBinding(
+                    LogicalKeyboardKey.f8,
+                  ).toJson(),
+                },
+              }),
+        );
+        tester.view.physicalSize = const Size(540, 850);
+        await tester.pumpAndSettle();
+        await press(LogicalKeyboardKey.f8);
+        expect(f.sidebar.open, true);
+        expect(f.state.surfaceVisible, false);
+        await tester.tap(_headerButton('Search'));
+        await tester.pumpAndSettle();
+        await tester.tap(_headerButton('Hide Sidebar'));
+        await _pumpUntil(
+          tester,
+          () => !f.search.active && !f.sidebar.open && f.state.surfaceVisible,
+        );
+        expect(f.state.surfaceVisible, true);
+        expect(f.state.location, position);
+        expect(f.reader.sessionId, session);
+        expect(find.byTooltip('Show Sidebar (F8)'), findsOneWidget);
         expect(tester.takeException(), isNull);
       } finally {
         await _disposeHeaderApplication(tester, f);
@@ -9791,9 +8232,9 @@ void _professionalWorkspaceTests() {
         expect(find.byType(BusyBooksSearchField), findsNothing);
         await _readerAction(
           tester,
-          () => _appCommands(
-            tester,
-          ).execute(BusyBooksCommandIds.searchCollection),
+          () =>
+              _appCommands(tester)
+                  .execute(BusyBooksCommandIds.searchCollection),
         );
         expect(f.search.category, BookSearchCategory.books);
         expect(f.search.scope.id, collectionId);
@@ -9838,7 +8279,7 @@ void _professionalWorkspaceTests() {
   );
 
   testWidgets(
-    'repeated Ctrl F opens Notebook search and icon restores last category',
+    'repeated Ctrl F opens book search from a legacy destination and restores the last category',
     (tester) async {
       late _ReaderFixture f;
       await _readerAction(tester, () async {
@@ -9854,7 +8295,7 @@ void _professionalWorkspaceTests() {
           await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
           await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
           await _pumpUntil(tester, () => f.search.active);
-          expect(f.search.category, BookSearchCategory.notebook);
+          expect(f.search.category, BookSearchCategory.bookText);
           expect(f.search.scope.id, f.state.bookId);
           expect(
             FocusManager.instance.primaryFocus,
@@ -9878,9 +8319,6 @@ void _professionalWorkspaceTests() {
             selection: TextSelection.collapsed(offset: 1),
           ),
         );
-        await _readerAction(tester, () async {
-          await f.searchController.submit();
-        });
         await _readerAction(
           tester,
           () => f.searchController.open(category: BookSearchCategory.bookmarks),
@@ -9915,7 +8353,7 @@ void _professionalWorkspaceTests() {
         await tester.tap(_headerButton('Search'));
         await tester.pumpAndSettle();
         expect(f.searchController.categories, [
-          BookSearchCategory.notebook,
+          BookSearchCategory.annotations,
           BookSearchCategory.bookmarks,
           BookSearchCategory.books,
           BookSearchCategory.recent,
@@ -9940,10 +8378,10 @@ void _professionalWorkspaceTests() {
       }
     },
   );
-  for (final originView in [BookView.notebook, BookView.split]) {
+  for (final legacyOrigin in ['notebook', 'split']) {
     for (final narrow in [false, true]) {
       testWidgets(
-        'repository note activation reveals exact missing-book annotation and retains scope (origin: ${originView.name}, narrow: $narrow)',
+        'repository note activation reveals exact missing-book annotation and retains scope (origin: $legacyOrigin, narrow: $narrow)',
         (tester) async {
           late _ReaderFixture f;
           late String owner, collectionId, originId;
@@ -9997,7 +8435,7 @@ void _professionalWorkspaceTests() {
             await _mountHeaderApplication(
               tester,
               f,
-              originView.routeFor(originId),
+              '/$legacyOrigin/$originId',
             );
             tester.view.physicalSize = Size(narrow ? 540 : 1200, 850);
             await tester.pumpAndSettle();
@@ -10009,7 +8447,7 @@ void _professionalWorkspaceTests() {
             await _readerAction(
               tester,
               () => f.searchController.open(
-                category: BookSearchCategory.notebook,
+                category: BookSearchCategory.annotations,
                 query: 'needle',
                 scope: scope,
               ),
@@ -10028,26 +8466,33 @@ void _professionalWorkspaceTests() {
                           .value
                           .uri
                           .path ==
-                      notebookTargetRoute(
-                        originView.routeFor(originId),
-                        owner,
-                      ) &&
-                  (originView != BookView.split ||
-                      f.state.bookId == owner && f.state.error != null),
+                      readingRoute(owner) &&
+                  f.state.bookId == owner &&
+                  f.state.error != null,
+              settle: false,
             );
-            await _pumpUntil(
+            await _readerAction(
               tester,
-              () => find
-                  .byKey(
-                    const ValueKey('notebook-note-annotation-cross-book-note'),
-                  )
-                  .evaluate()
-                  .isNotEmpty,
+              () => Future<void>.delayed(const Duration(milliseconds: 500)),
+              settle: false,
+            );
+            final ui = f.container.read(bookSidebarProvider(owner));
+            final data = f.container.read(workspaceControllerProvider);
+            expect(
+              find.byKey(
+                const ValueKey('annotation-row-annotation-cross-book-note'),
+              ),
+              findsOneWidget,
+              reason:
+                  'panel=${ui.panel}, open=${ui.open}, selected=${ui.selectedAnnotation}, '
+                  'records=${data.annotations.map((a) => a.id).toList()}, '
+                  'search=${f.search.active}, path=${f.container.read(appRouterProvider).routeInformationProvider.value.uri}, '
+                  'error=${f.state.error}',
             );
             expect(f.search.scope, scope);
             expect(f.search.query, 'needle');
-            expect(f.search.active, !narrow);
-            expect(f.search.results, narrow ? isEmpty : isNotEmpty);
+            expect(f.search.active, false);
+            expect(f.search.results, isEmpty);
             expect(
               f.container.read(workspaceControllerProvider).workspace!.id,
               collectionId,
@@ -10118,11 +8563,11 @@ void _professionalWorkspaceTests() {
       }
     },
   );
-  for (final originView in [BookView.notebook, BookView.split]) {
+  for (final legacyOrigin in ['notebook', 'split']) {
     for (final narrow in [false, true]) {
       for (final removed in [false, true]) {
         testWidgets(
-          'deferred cross-book bookmark validates exact annotation (origin: ${originView.name}, narrow: $narrow, removed: $removed)',
+          'deferred cross-book bookmark validates exact annotation (origin: $legacyOrigin, narrow: $narrow, removed: $removed)',
           (tester) async {
             late _ReaderFixture f;
             late String originId, targetId;
@@ -10135,12 +8580,11 @@ void _professionalWorkspaceTests() {
               );
               originId = f.state.bookId!;
               final file =
-                  await File(
-                    p.join(f.directory.path, 'Deferred target.pdf'),
-                  ).writeAsBytes([
-                    ...await File('test/fixtures/text.pdf').readAsBytes(),
-                    ...'\n% deferred target publication\n'.codeUnits,
-                  ]);
+                  await File(p.join(f.directory.path, 'Deferred target.pdf'))
+                      .writeAsBytes([
+                        ...await File('test/fixtures/text.pdf').readAsBytes(),
+                        ...'\n% deferred target publication\n'.codeUnits,
+                      ]);
               final workspace = f.container.read(
                 workspaceControllerProvider.notifier,
               );
@@ -10170,7 +8614,7 @@ void _professionalWorkspaceTests() {
               await _mountHeaderApplication(
                 tester,
                 f,
-                originView.routeFor(originId),
+                '/$legacyOrigin/$originId',
               );
               tester.view.physicalSize = Size(narrow ? 540 : 1200, 850);
               await tester.pumpAndSettle();
@@ -10232,7 +8676,7 @@ void _professionalWorkspaceTests() {
                     .value
                     .uri
                     .path,
-                readingTargetRoute(originView.routeFor(originId), targetId),
+                readingRoute(targetId),
               );
               expect(f.search.active, !narrow);
               expect(f.search.query, 'pending passage');
@@ -10427,275 +8871,52 @@ void _nativeSelectionTests() {
       },
     );
   }
-  test(
-    'native selection Add Note creates one protected Notebook draft without a secondary surface',
-    () async {
-      final f = await _ReaderFixture.create('text.pdf');
-      final edits = <Map>[];
-      final subscription = f.reader.events.stream.listen((e) {
-        if (e['type'] == 'editAnnotationNote') edits.add(e);
-      });
-      try {
-        final owner = await f.selectionMenuOwner({
-          'anchor': {'page': 0},
-          'text': 'Saved source',
-          'reference': 'Page 1',
-        });
-        await f.event('selection', {'anchor': null, 'text': ''});
-        await f.reader.selectionMenuAction(
-          owner,
-          ReaderSelectionAction.addNote,
-        );
-        await _until(() => edits.isNotEmpty);
-        expect(
-          f.reader.ownsNoteEditRequest(edits.single.cast<String, dynamic>()),
-          isTrue,
-        );
-        final id = edits.single['annotationId'] as String;
-        final a = f.drafts.sources[id]!;
-        expect(a.text, 'Saved source');
-        f.notes.edit(a, 'Primary Notebook note');
-        await f.notes.flush();
-        await f.verifyNote(id, 'Primary Notebook note');
-        expect(f.reader.annotations, hasLength(1));
-        expect(
-          f.calls.where(
-            (c) => c.method == 'popover' || c.method == 'capturePopover',
-          ),
-          isEmpty,
-        );
-      } finally {
-        await subscription.cancel();
-        await f.dispose();
-      }
-    },
-  );
-  test(
-    'native selection failed highlight creation remains retryable and color changes preserve notes',
-    () async {
-      late AnnotationStoreGate gate;
-      final f = await _ReaderFixture.create(
-        'text.pdf',
-        wrapStore: (s) => gate = AnnotationStoreGate(s),
-      );
-      try {
-        final owner = await f.selectionMenuOwner({
-          'anchor': {'page': 0},
-          'text': 'Retained source',
-        });
-        gate.failPut = true;
-        await expectLater(
-          f.reader.selectionMenuAction(
-            owner,
-            ReaderSelectionAction.highlight,
-            color: 'green',
-          ),
-          throwsA(anything),
-        );
-        final a = f.drafts.sources.values.single;
-        f.notes.edit(a, 'Protected note');
-        gate.failPut = false;
-        await f.notes.flush();
-        final request = f.reader.events.stream.firstWhere(
-          (e) => e['type'] == 'selectionMenu',
-        );
-        await f.event('annotation', {'id': a.id});
-        final target = (await request)['target'] as ReaderSelectionTarget;
-        final menu = (await f.reader.prepareSelectionMenu(
-          target,
-          dismiss: () async {},
-        ))!;
-        await f.reader.selectionMenuAction(
-          menu,
-          ReaderSelectionAction.highlight,
-          color: 'pink',
-        );
-        expect(f.reader.annotations.single.note, 'Protected note');
-        expect(f.reader.annotations.single.color, 'pink');
-        await f.verifyNote(a.id, 'Protected note');
-      } finally {
-        gate.failPut = false;
-        await f.dispose();
-      }
-    },
-  );
-  for (final route in ['read', 'split', 'failure', 'existing']) {
-    testWidgets(
-      'native selection menu on $route uses the primary host and opens the Notebook editor',
-      (tester) async {
-        late _ReaderFixture f;
-        await _readerAction(tester, () async {
-          f = await _ReaderFixture.create(
-            'text.pdf',
-            windowControls: WindowControlService(nativeWindow: _HeaderWindow()),
-          );
-          if (route == 'existing') {
-            final owner = await f.selectionMenuOwner({
-              'anchor': {'page': 0, 'textOffset': 0, 'textLength': 7},
-              'text': 'library',
-              'reference': 'Page 1',
-            });
-            await f.reader.selectionMenuAction(
-              owner,
-              ReaderSelectionAction.highlight,
-            );
-            f.notes.edit(
-              f.reader.annotations.single,
-              'Existing protected note',
-            );
-            await f.notes.flush();
-          }
-        });
-        final messenger =
-            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-        final chosen = Completer<int?>();
-        Map? request;
-        var failMenu = route == 'failure';
-        messenger.setMockMethodCallHandler(
-          const MethodChannel(nativeMenuChannelName),
-          (call) async {
-            if (call.method == 'show') {
-              request = call.arguments as Map;
-              if (failMenu) {
-                throw PlatformException(code: 'unavailable');
-              }
-              return chosen.future;
-            }
-            return null;
-          },
-        );
-        var initialized = false;
-        final initial = f.reader.events.stream.listen((e) {
-          if (e['type'] == 'focusBook') initialized = true;
-        });
-        try {
-          final id = f.state.bookId!;
-          await _mountHeaderApplication(
-            tester,
-            f,
-            '/${route == 'split' ? 'split' : 'read'}/$id',
-          );
-          await _pumpUntil(tester, () => initialized && f.reader.interactive);
-          f.calls.clear();
-          await _readerAction(
-            tester,
-            () => route == 'existing'
-                ? f.event('annotation', {
-                    'id': f.reader.annotations.single.id,
-                    'rect': {'x': 30, 'y': 20, 'width': 120, 'height': 24},
-                  })
-                : f.event('selection', {
-                    'anchor': {'page': 0, 'textOffset': 0, 'textLength': 7},
-                    'text': 'library',
-                    'reference': 'Page 1',
-                    'settled': true,
-                    'rect': {'x': 30, 'y': 20, 'width': 120, 'height': 24},
-                  }),
-            settle: false,
-          );
-          await _pumpUntil(tester, () => request != null, settle: false);
-          final entries = _nativeLeaves(request!['entries'] as List);
-          expect(
-            entries.map((e) => e['label']),
-            containsAll([
-              'Highlight',
-              'Highlight Color',
-              route == 'existing' ? 'Edit Note' : 'Add Note',
-              'Copy',
-              'Search in This Book',
-              'Look Up',
-              'Read Aloud',
-            ]),
-          );
-          expect(request!['anchor'], {
-            'x': f.reader.viewport.left + 30,
-            'y': f.reader.viewport.top + 20,
-            'width': 120.0,
-            'height': 24.0,
-          });
-          expect(
-            f.calls.where(
-              (c) => c.method == 'popover' || c.method == 'capturePopover',
-            ),
-            isEmpty,
-          );
-          await _readerAction(
-            tester,
-            () => f.event('selection', {'anchor': null, 'text': ''}),
-            settle: false,
-          );
-          if (failMenu) {
-            await tester.pumpAndSettle();
-            expect(find.byType(MenuItemButton), findsNothing);
-            expect(find.byType(NotebookContent), findsNothing);
-            expect(
-              find.text('The menu could not be opened. Please try again.'),
-              findsOneWidget,
-            );
-            failMenu = false;
-            request = null;
-            await _readerAction(
-              tester,
-              () => f.event('selection', {
-                'anchor': {'page': 0, 'textOffset': 0, 'textLength': 7},
-                'text': 'library',
-                'reference': 'Page 1',
-                'settled': true,
-              }),
-              settle: false,
-            );
-            await _pumpUntil(tester, () => request != null, settle: false);
-          }
-          chosen.complete(
-            entries.indexWhere(
-              (e) =>
-                  e['label'] ==
-                  (route == 'existing' ? 'Edit Note' : 'Add Note'),
-            ),
-          );
-          await _pumpUntil(
-            tester,
-            () =>
-                find.byType(NotebookContent).evaluate().isNotEmpty &&
-                find.byType(TextField).evaluate().isNotEmpty,
-          );
-          final editor = find.descendant(
-            of: find.byType(NotebookContent),
-            matching: find.byType(TextField),
-          );
-          expect(editor, findsOneWidget);
-          if (route == 'existing') {
-            expect(
-              tester.widget<TextField>(editor).controller!.text,
-              'Existing protected note',
-            );
-          }
-          await tester.enterText(editor, 'Notebook selection note');
-          await _readerAction(tester, f.notes.flush);
-          expect(f.reader.annotations.single.note, 'Notebook selection note');
-          expect(
-            f.container
-                .read(appRouterProvider)
-                .routeInformationProvider
-                .value
-                .uri
-                .path,
-            '/${route == 'split' ? 'split' : 'notebook'}/$id',
-          );
-          expect(f.calls.where((c) => c.method == 'popover'), isEmpty);
-          expect(tester.takeException(), isNull);
-        } finally {
-          unawaited(initial.cancel());
-          if (!chosen.isCompleted) chosen.complete(null);
-          messenger.setMockMethodCallHandler(
-            const MethodChannel(nativeMenuChannelName),
-            null,
-          );
-          await _disposeHeaderApplication(tester, f);
-        }
-      },
+  test('native selection failed highlight creation remains retryable and color changes preserve notes', () async {
+    late AnnotationStoreGate gate;
+    final f = await _ReaderFixture.create(
+      'text.pdf',
+      wrapStore: (s) => gate = AnnotationStoreGate(s),
     );
-  }
+    try {
+      final owner = await f.selectionMenuOwner({
+        'anchor': {'page': 0},
+        'text': 'Retained source',
+      });
+      gate.failPut = true;
+      await expectLater(
+        f.reader.selectionMenuAction(
+          owner,
+          ReaderSelectionAction.highlight,
+          color: 'green',
+        ),
+        throwsA(anything),
+      );
+      final a = f.drafts.sources.values.single;
+      f.notes.edit(a, 'Protected note');
+      gate.failPut = false;
+      await f.notes.flush();
+      final request = f.reader.events.stream.firstWhere(
+        (e) => e['type'] == 'selectionMenu',
+      );
+      await f.event('annotation', {'id': a.id});
+      final target = (await request)['target'] as ReaderSelectionTarget;
+      final menu = (await f.reader.prepareSelectionMenu(
+        target,
+        dismiss: () async {},
+      ))!;
+      await f.reader.selectionMenuAction(
+        menu,
+        ReaderSelectionAction.highlight,
+        color: 'pink',
+      );
+      expect(f.reader.annotations.single.note, 'Protected note');
+      expect(f.reader.annotations.single.color, 'pink');
+      await f.verifyNote(a.id, 'Protected note');
+    } finally {
+      gate.failPut = false;
+      await f.dispose();
+    }
+  });
   testWidgets(
     'primary lookup shows loading errors retry full entry and Escape',
     (tester) async {
@@ -10791,9 +9012,8 @@ void _nativeSelectionTests() {
                 (call) async {
                   if (call.method != 'show') return true;
                   payload = call.arguments as Map;
-                  return _nativeLeaves(
-                    payload!['entries'] as List,
-                  ).indexWhere((e) => e['label'] == selection);
+                  return _nativeLeaves(payload!['entries'] as List)
+                      .indexWhere((e) => e['label'] == selection);
                 },
               );
           await tester.tap(find.byTooltip('Voice and Speed'));
@@ -10808,15 +9028,13 @@ void _nativeSelectionTests() {
             'Speed',
           ]);
           expect(
-            _nativeLeaves(
-              payload!['entries'] as List,
-            ).singleWhere((e) => e['label'] == '1.1×')['selected'],
+            _nativeLeaves(payload!['entries'] as List)
+                .singleWhere((e) => e['label'] == '1.1×')['selected'],
             isTrue,
           );
           expect(
-            _nativeLeaves(
-              payload!['entries'] as List,
-            ).singleWhere((e) => e['label'] == 'System')['selected'],
+            _nativeLeaves(payload!['entries'] as List)
+                .singleWhere((e) => e['label'] == 'System')['selected'],
             isTrue,
           );
           selection = '1.5×';

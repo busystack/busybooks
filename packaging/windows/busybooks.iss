@@ -1,4 +1,4 @@
-#define MyAppVersion "0.1.0"
+#define MyAppVersion "0.1.1"
 [Setup]
 AppId=io.busystack.busybooks
 AppName=BusyBooks

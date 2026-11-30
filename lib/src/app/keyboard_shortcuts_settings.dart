@@ -1,7 +1,7 @@
 // Adapted from BusyMark keyboard_shortcuts_settings.dart (Apache-2.0).
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
 import 'package:yaru/yaru.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 

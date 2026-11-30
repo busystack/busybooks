@@ -1,5 +1,6 @@
 import 'package:busybooks/src/app/busybooks_search_field.dart';
 import 'package:busybooks/src/search/book_search_session.dart';
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -23,7 +24,7 @@ import 'package:busybooks/src/library/application/collection_view_controller.dar
 import 'package:busybooks/src/library/data/library_store.dart';
 import 'package:busybooks/src/library/domain/book.dart';
 import 'package:busybooks/src/library/presentation/collection_screen.dart';
-import 'package:busybooks/src/notebook/application/notebook_controller.dart';
+import 'package:busybooks/src/annotations/application/annotation_drafts.dart';
 import 'package:busybooks/src/reading/application/reader_controller.dart';
 import 'package:busybooks/src/reading/presentation/reader_screen.dart';
 import 'package:busybooks/src/workspace/presentation/welcome_screen.dart';
@@ -99,7 +100,7 @@ class _UiReader extends ReaderController {
   }
 }
 
-class _NotebookFlushGate extends NotebookController {
+class _NotebookFlushGate extends AnnotationDraftController {
   bool armed = false;
   final entered = Completer<void>(), proceed = Completer<void>();
   @override
@@ -200,7 +201,7 @@ Widget _app(
     ),
     readerControllerProvider.overrideWith(_UiReader.new),
     if (gateNotebookFlush)
-      notebookControllerProvider.overrideWith(_NotebookFlushGate.new),
+      annotationDraftsProvider.overrideWith(_NotebookFlushGate.new),
   ],
   child: Consumer(
     builder: (context, ref, _) => MaterialApp.router(
@@ -217,6 +218,20 @@ Widget _app(
             BusyBooksCommandIds.backToCollection: () =>
                 returnToWorkspace(c, ref),
             BusyBooksCommandIds.welcome: () => closeWorkspace(c, ref),
+            BusyBooksCommandIds.sidebar: () async {
+              final path = ref
+                  .read(appRouterProvider)
+                  .routeInformationProvider
+                  .value
+                  .uri
+                  .path;
+              final bookId = bookIdForRoute(path);
+              if (bookId != null) {
+                await ref
+                    .read(bookSidebarProvider(bookId).notifier)
+                    .toggleOpen();
+              }
+            },
           },
         ),
         child: BusyBooksToastOverlay(child: child!),
@@ -305,7 +320,7 @@ void main() {
   for (final recent in [false, true]) {
     for (final excursion in [false, true]) {
       testWidgets(
-        '${recent ? 'Recent' : 'Books'} opening ${excursion ? 'rejects a retained-route excursion' : 'preserves its originating Split target'}',
+        '${recent ? 'Recent' : 'Books'} opening ${excursion ? 'rejects a retained-route excursion' : 'preserves its originating reader target'}',
         (tester) async {
           tester.view.devicePixelRatio = 1;
           tester.view.physicalSize = const Size(1500, 900);
@@ -319,11 +334,9 @@ void main() {
               'busybooks-split-open-',
             );
             store = await ReadingDataStore.open(p.join(owned.path, 'profile'));
-            final data =
-                await store.call('openPath', {
-                      'path': p.absolute('test/fixtures/reflowable.epub'),
-                    })
-                    as Map;
+            final data = await store.call('openPath', {
+              'path': p.absolute('test/fixtures/reflowable.epub'),
+            }) as Map;
             target = Book(
               ((data['books'] as List).single as Map).cast<String, dynamic>(),
             );
@@ -359,7 +372,7 @@ void main() {
             );
             final router = container.read(appRouterProvider);
             final original = container.read(readerControllerProvider).bookId!;
-            router.go(BookView.split.routeFor(original));
+            router.go(readingRoute(original));
             await tester.pumpAndSettle();
             final header = tester.element(find.byType(BookHeader));
             await tester.runAsync(() async {
@@ -378,15 +391,14 @@ void main() {
             });
             await _until(tester, () => gated.entered.isCompleted);
             if (excursion) {
-              router.go(BookView.reading.routeFor(original));
+              router.go('${readingRoute(original)}?excursion=1');
               await tester.pumpAndSettle();
-              router.go(BookView.split.routeFor(original));
+              router.go(readingRoute(original));
               await tester.pumpAndSettle();
               expect(
                 header.mounted,
                 isTrue,
-                reason:
-                    'the guard must reject excursions even when the shell survives',
+                reason: 'the guard must reject excursions even when the shell survives',
               );
             }
             gated.proceed.complete();
@@ -399,7 +411,7 @@ void main() {
             await tester.pumpAndSettle();
             expect(
               router.routeInformationProvider.value.uri.path,
-              BookView.split.routeFor(excursion ? original : target.id),
+              readingRoute(excursion ? original : target.id),
             );
             expect(
               container.read(workspaceControllerProvider).openedBook!.id,
@@ -423,7 +435,7 @@ void main() {
 
   for (final invalidation in ['none', 'query', 'source']) {
     testWidgets(
-      'missing book recovery ${invalidation == 'none' ? 'retains Split and saved notes' : 'revalidates $invalidation after its dialog'}',
+      'missing book recovery ${invalidation == 'none' ? 'retains the reader and saved notes' : 'revalidates $invalidation after its dialog'}',
       (tester) async {
         tester.view.devicePixelRatio = 1;
         tester.view.physicalSize = const Size(1500, 900);
@@ -437,9 +449,8 @@ void main() {
             'busybooks-split-recovery-',
           );
           store = await ReadingDataStore.open(p.join(owned.path, 'profile'));
-          final original = await File(
-            'test/fixtures/reflowable.epub',
-          ).copy(p.join(owned.path, 'missing.epub'));
+          final original = await File('test/fixtures/reflowable.epub')
+              .copy(p.join(owned.path, 'missing.epub'));
           final data =
               await store.call('openPath', {'path': original.path}) as Map;
           target = Book(
@@ -484,7 +495,7 @@ void main() {
           );
           final router = container.read(appRouterProvider);
           final original = container.read(readerControllerProvider).bookId!;
-          router.go(BookView.split.routeFor(original));
+          router.go(readingRoute(original));
           await tester.pumpAndSettle();
           final header = tester.element(find.byType(BookHeader));
           late Future<void> pending;
@@ -509,7 +520,10 @@ void main() {
           await tester.tap(
             find.descendant(
               of: find.byType(BusyBooksDialogShell),
-              matching: find.widgetWithText(BusyBooksDialogButton, 'Notebook'),
+              matching: find.widgetWithText(
+                BusyBooksDialogButton,
+                'Annotations',
+              ),
             ),
           );
           await _action(tester, () => pending);
@@ -522,12 +536,21 @@ void main() {
           await tester.pumpAndSettle();
           expect(
             router.routeInformationProvider.value.uri.path,
-            BookView.split.routeFor(
-              invalidation == 'none' ? target.id : original,
-            ),
+            readingRoute(invalidation == 'none' ? target.id : original),
           );
           if (invalidation == 'none') {
-            expect(find.text('Saved target note'), findsOneWidget);
+            expect(find.text('Saved target note'), findsNothing);
+            expect(
+              container
+                  .read(workspaceControllerProvider)
+                  .annotations
+                  .any(
+                    (item) =>
+                        item.bookId == target.id &&
+                        item.note == 'Saved target note',
+                  ),
+              isTrue,
+            );
           } else {
             expect(
               container.read(workspaceControllerProvider).openedBook!.id,
@@ -551,7 +574,7 @@ void main() {
     );
   }
   for (final handoff in ['owned', 'queued book', 'note flush']) {
-    testWidgets('Split move preserves reader ownership during $handoff', (
+    testWidgets('Move preserves reader ownership during $handoff', (
       tester,
     ) async {
       tester.view.devicePixelRatio = 1;
@@ -566,17 +589,13 @@ void main() {
       await tester.runAsync(() async {
         owned = await Directory.systemTemp.createTemp('busybooks-split-move-');
         store = await ReadingDataStore.open(p.join(owned.path, 'profile'));
-        original = await File(
-          'test/fixtures/text.pdf',
-        ).copy(p.join(owned.path, 'source.pdf'));
-        destination = await Directory(
-          p.join(owned.path, 'destination'),
-        ).create();
-        final data =
-            await store.call('openPath', {
-                  'path': p.absolute('test/fixtures/reflowable.epub'),
-                })
-                as Map;
+        original = await File('test/fixtures/text.pdf')
+            .copy(p.join(owned.path, 'source.pdf'));
+        destination = await Directory(p.join(owned.path, 'destination'))
+            .create();
+        final data = await store.call('openPath', {
+          'path': p.absolute('test/fixtures/reflowable.epub'),
+        }) as Map;
         other = Book(
           ((data['books'] as List).single as Map).cast<String, dynamic>(),
         );
@@ -616,7 +635,7 @@ void main() {
         );
         final book = container.read(workspaceControllerProvider).openedBook!;
         final router = container.read(appRouterProvider);
-        router.go(BookView.split.routeFor(book.id));
+        router.go(readingRoute(book.id));
         await tester.pumpAndSettle();
         final header = tester.element(find.byType(BookHeader));
         final note = ReadingAnnotation({
@@ -641,15 +660,15 @@ void main() {
               await reader.close();
               await workspace.activateBook(prepared);
               await reader.open(other.id);
-              router.go(BookView.split.routeFor(other.id));
+              router.go(readingRoute(other.id));
               await finishOther.future;
             });
           });
           await _until(tester, () => queueEntered.isCompleted);
         } else if (handoff == 'note flush') {
-          flushGate =
-              container.read(notebookControllerProvider.notifier)
-                  as _NotebookFlushGate;
+          flushGate = container.read(
+            annotationDraftsProvider.notifier,
+          ) as _NotebookFlushGate;
           flushGate.armed = true;
         }
         late Future<void> moving;
@@ -677,7 +696,7 @@ void main() {
             tester,
             () =>
                 router.routeInformationProvider.value.uri.path ==
-                    BookView.split.routeFor(other.id) &&
+                    readingRoute(other.id) &&
                 container.read(readerControllerProvider).ready,
           );
           await tester.pumpAndSettle();
@@ -687,14 +706,14 @@ void main() {
         } else if (handoff == 'note flush') {
           await _until(tester, () => flushGate!.entered.isCompleted);
           container
-              .read(notebookControllerProvider.notifier)
+              .read(annotationDraftsProvider.notifier)
               .edit(note, 'Saved during moving handoff');
           await _action(tester, () async {
             final prepared = await workspace.prepareBook(other);
             await reader.close();
             await workspace.activateBook(prepared);
             await reader.open(other.id);
-            router.go(BookView.split.routeFor(other.id));
+            router.go(readingRoute(other.id));
           });
           await tester.pumpAndSettle();
           closedBooks.clear();
@@ -706,7 +725,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(
           router.routeInformationProvider.value.uri.path,
-          BookView.split.routeFor(handoff == 'owned' ? book.id : other.id),
+          readingRoute(handoff == 'owned' ? book.id : other.id),
         );
         expect(reader.stateBookId, handoff == 'owned' ? book.id : other.id);
         expect(container.read(readerControllerProvider).ready, isTrue);
@@ -791,10 +810,11 @@ void main() {
             });
             await workspace.saveAnnotation(item);
           });
-          (container.read(readerControllerProvider.notifier) as _UiReader)
-              .beforeFlush = () async {
+          (container.read(
+            readerControllerProvider.notifier,
+          ) as _UiReader).beforeFlush = () async {
             container
-                .read(notebookControllerProvider.notifier)
+                .read(annotationDraftsProvider.notifier)
                 .edit(item, 'Delivered during renderer flush');
           };
           await _action(
@@ -811,17 +831,15 @@ void main() {
           );
           await tester.runAsync(() async {
             if (operation == 'backup') {
-              final manifest =
-                  jsonDecode(
-                        utf8.decode(
-                          ZipDecoder()
-                              .decodeBytes(await File(backup).readAsBytes())
-                              .files
-                              .single
-                              .content,
-                        ),
-                      )
-                      as Map;
+              final manifest = jsonDecode(
+                utf8.decode(
+                  ZipDecoder()
+                      .decodeBytes(await File(backup).readAsBytes())
+                      .files
+                      .single
+                      .content,
+                ),
+              ) as Map;
               expect(
                 (manifest['records'] as List).singleWhere(
                   (r) => r['kind'] == 'annotation',
@@ -835,8 +853,10 @@ void main() {
               );
             }
             expect(
-              (await store.call('annotations', item.bookId) as List)
-                  .single['note'],
+              (await store.call(
+                'annotations',
+                item.bookId,
+              ) as List).single['note'],
               'Delivered during renderer flush',
             );
           });
@@ -895,7 +915,7 @@ void main() {
               p.absolute('test/fixtures/text.pdf'),
             )).books.single.id;
           });
-          final notes = container.read(notebookControllerProvider.notifier);
+          final notes = container.read(annotationDraftsProvider.notifier);
           notes.create(
             ReadingAnnotation({
               'id': 'annotation-pending-output',
@@ -933,12 +953,7 @@ void main() {
             findsNothing,
           );
           expect(
-            container
-                .read(notebookControllerProvider)
-                .drafts
-                .values
-                .single
-                .text,
+            container.read(annotationDraftsProvider).drafts.values.single.text,
             'Protected output note',
           );
           await tester.runAsync(() async {
@@ -962,8 +977,10 @@ void main() {
               try {
                 await restored.call('restore', output);
                 expect(
-                  (await restored.call('annotations', bookId) as List)
-                      .single['note'],
+                  (await restored.call(
+                    'annotations',
+                    bookId,
+                  ) as List).single['note'],
                   'Protected output note',
                 );
               } finally {
@@ -1137,9 +1154,8 @@ void main() {
           'busybooks-surface-reopen-',
         );
         store = await ReadingDataStore.open(p.join(owned.path, 'profile'));
-        book = await File(
-          'test/fixtures/text.pdf',
-        ).copy(p.join(owned.path, 'book.pdf'));
+        book = await File('test/fixtures/text.pdf')
+            .copy(p.join(owned.path, 'book.pdf'));
       });
       var visible = false, opens = 0, bounds = 0;
       final calls = <String>[];
@@ -1198,8 +1214,7 @@ void main() {
         expect(
           visible,
           isTrue,
-          reason:
-              'close/open on a retained reader route must restore native visibility',
+          reason: 'close/open on a retained reader route must restore native visibility',
         );
 
         // This fixture isolates routing without the production native cover.

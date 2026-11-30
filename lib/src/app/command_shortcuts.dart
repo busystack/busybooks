@@ -106,9 +106,11 @@ class _CommandShortcutManager extends ShortcutManager {
         (composing != null && composing.isValid && !composing.isCollapsed)) {
       return KeyEventResult.ignored;
     }
-    if (editable &&
-        ((!modified && event.logicalKey != LogicalKeyboardKey.f3) ||
-            editingCombination)) {
+    final keyId = event.logicalKey.keyId;
+    final functionKey =
+        keyId >= LogicalKeyboardKey.f1.keyId &&
+        keyId <= LogicalKeyboardKey.f24.keyId;
+    if (editable && ((!modified && !functionKey) || editingCombination)) {
       return KeyEventResult.ignored;
     }
     if (!modified &&

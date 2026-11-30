@@ -6,7 +6,7 @@ import '../../workspace/workspace_controller.dart';
 /// Retain presentation state for the open book, including its Settings round
 /// trip. Closing/replacing that book releases the lease; ordinary widget
 /// listeners then determine when the auto-disposing provider is destroyed.
-/// Protected drafts belong to NotebookController and do not need this lease.
+/// Protected drafts belong to AnnotationDraftController and do not need this lease.
 void retainActiveBookSession(Ref ref, String bookId) {
   KeepAliveLink? lease;
   ref.listen(

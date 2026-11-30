@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+
 import 'package:busybooks/src/app/app_settings.dart';
 import 'package:busybooks/src/core/reading_preferences.dart';
 import 'package:busybooks/src/core/typography.dart';
@@ -34,64 +35,61 @@ void main() {
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   tearDown(() => messenger.setMockMethodCallHandler(readingFontChannel, null));
-  test(
-    'native resolution retains actual weights, italic faces and bounded face lists',
-    () async {
-      messenger.setMockMethodCallHandler(readingFontChannel, (call) async {
-        if (call.method == 'catalogue') {
-          return [
-            {'id': 'Weights', 'label': 'Weights'},
-          ];
-        }
-        return {
-          'family': 'Weights',
-          'faces': [
-            for (final weight in [100, 200, 300, 400, 500, 600, 700, 800, 900])
-              for (final italic in [false, true])
-                {
-                  'sources': ['Weight$weight${italic ? 'Italic' : ''}'],
-                  'weight': weight,
-                  'italic': italic,
-                },
-          ],
-        };
-      });
-      final result = await ReadingFontService().resolve(
-        const FontChoice.named('Weights'),
-      );
-      expect(result.availability, FontAvailability.available);
-      expect(result.faces.length, 18);
-      expect(result.faces.where((f) => !f.italic).map((f) => f.weight), [
-        100,
-        200,
-        300,
-        400,
-        500,
-        600,
-        700,
-        800,
-        900,
-      ]);
-      expect(
-        LocalFontFace.fromJson({
-          'sources': ['ActualBookFace'],
-          'weight': 380,
-          'italic': false,
-        }).weight,
-        380,
-      );
-      for (final weight in [0, 1001, 400.5, '500']) {
-        expect(
-          () => LocalFontFace.fromJson({
-            'sources': ['Face'],
-            'weight': weight,
-            'italic': false,
-          }),
-          throwsFormatException,
-        );
+  test('native resolution retains actual weights, italic faces and bounded face lists', () async {
+    messenger.setMockMethodCallHandler(readingFontChannel, (call) async {
+      if (call.method == 'catalogue') {
+        return [
+          {'id': 'Weights', 'label': 'Weights'},
+        ];
       }
-    },
-  );
+      return {
+        'family': 'Weights',
+        'faces': [
+          for (final weight in [100, 200, 300, 400, 500, 600, 700, 800, 900])
+            for (final italic in [false, true])
+              {
+                'sources': ['Weight$weight${italic ? 'Italic' : ''}'],
+                'weight': weight,
+                'italic': italic,
+              },
+        ],
+      };
+    });
+    final result = await ReadingFontService().resolve(
+      const FontChoice.named('Weights'),
+    );
+    expect(result.availability, FontAvailability.available);
+    expect(result.faces.length, 18);
+    expect(result.faces.where((f) => !f.italic).map((f) => f.weight), [
+      100,
+      200,
+      300,
+      400,
+      500,
+      600,
+      700,
+      800,
+      900,
+    ]);
+    expect(
+      LocalFontFace.fromJson({
+        'sources': ['ActualBookFace'],
+        'weight': 380,
+        'italic': false,
+      }).weight,
+      380,
+    );
+    for (final weight in [0, 1001, 400.5, '500']) {
+      expect(
+        () => LocalFontFace.fromJson({
+          'sources': ['Face'],
+          'weight': weight,
+          'italic': false,
+        }),
+        throwsFormatException,
+      );
+    }
+  });
   test(
     'named choices are bounded Unicode data, distinct from CSS generics',
     () {
@@ -149,151 +147,139 @@ void main() {
       true,
     );
   });
-  test(
-    'book, restart, settings and backup retain named identity without font binaries',
-    () async {
-      final directory = await Directory.systemTemp.createTemp(
-        'busybooks-font-storage-',
-      );
-      addTearDown(() => directory.delete(recursive: true));
-      final profile = '${directory.path}/profile';
-      var store = await ReadingDataStore.open(profile);
-      final opened = await store.call('openPath', {
-        'path': File('test/fixtures/reflowable.epub').absolute.path,
-      });
-      // The existing open-book worker returns its direct-file book record.
-      final record = ((opened as Map)['books'] as List).single as Map;
-      final id = record['id'] as String;
-      final appearance = {
-        ...defaultReadingAppearance,
-        'publisher': false,
-        'font': FontChoice.named(_names[2]).toJson(),
-      };
-      await store.call('updateBook', {
-        'id': id,
-        'changes': {'appearance': appearance},
-      });
-      final backup = '${directory.path}/reading.zip';
-      await store.call('backup', {
-        'path': backup,
-        'preferences': AppSettings({'reading': appearance}).data,
-      });
+  test('book, restart, settings and backup retain named identity without font binaries', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'busybooks-font-storage-',
+    );
+    addTearDown(() => directory.delete(recursive: true));
+    final profile = '${directory.path}/profile';
+    var store = await ReadingDataStore.open(profile);
+    final opened = await store.call('openPath', {
+      'path': File('test/fixtures/reflowable.epub').absolute.path,
+    });
+    // The existing open-book worker returns its direct-file book record.
+    final record = ((opened as Map)['books'] as List).single as Map;
+    final id = record['id'] as String;
+    final appearance = {
+      ...defaultReadingAppearance,
+      'publisher': false,
+      'font': FontChoice.named(_names[2]).toJson(),
+    };
+    await store.call('updateBook', {
+      'id': id,
+      'changes': {'appearance': appearance},
+    });
+    final backup = '${directory.path}/reading.zip';
+    await store.call('backup', {
+      'path': backup,
+      'preferences': AppSettings({'reading': appearance}).data,
+    });
+    await store.close();
+    store = await ReadingDataStore.open(profile);
+    try {
+      expect((await store.call('book', id) as Map)['appearance'], appearance);
+    } finally {
       await store.close();
-      store = await ReadingDataStore.open(profile);
-      try {
-        expect((await store.call('book', id) as Map)['appearance'], appearance);
-      } finally {
-        await store.close();
-      }
-      final restored = await ReadingDataStore.open('${directory.path}/restore');
-      try {
-        await restored.call('restore', backup);
-        expect(
-          (await restored.call('book', id) as Map)['appearance'],
-          appearance,
-        );
-        expect(
-          (await restored.call('pendingPreferences') as Map)['reading'],
-          appearance,
-        );
-      } finally {
-        await restored.close();
-      }
-      final settings = JsonFileLocalSettingsStore(
-        '${directory.path}/settings.json',
-      );
-      await settings.save(AppSettings({'reading': appearance}).data);
+    }
+    final restored = await ReadingDataStore.open('${directory.path}/restore');
+    try {
+      await restored.call('restore', backup);
       expect(
-        (await StartupAppSettings.load(settings)).settings.reading,
+        (await restored.call('book', id) as Map)['appearance'],
         appearance,
       );
-      expect((await File(backup).length()), lessThan(10000));
-    },
-  );
-  test(
-    'catalogue coalesces, groups identities, keeps localized aliases, expires and refreshes',
-    () async {
-      final gate = Completer<List<dynamic>>();
-      int requests = 0;
-      var now = DateTime(2026);
-      messenger.setMockMethodCallHandler(readingFontChannel, (call) async {
-        if (call.method != 'catalogue') return null;
-        requests++;
-        if (requests == 1) return gate.future;
-        return [
-          {'id': 'New', 'label': 'Neu'},
-        ];
-      });
-      final service = ReadingFontService(now: () => now);
-      final a = service.catalogue(), b = service.catalogue();
-      await Future<void>.delayed(Duration.zero);
-      expect(requests, 1);
-      gate.complete([
-        {'id': 'Family', 'label': 'Familie'},
-        {'id': 'Family', 'label': 'Alias'},
-        {'id': 'Other', 'label': 'Familie'},
-      ]);
-      expect((await a).families.length, 2);
-      expect(identical(await a, await b), true);
-      expect((await service.catalogue()).families.first.label, 'Familie');
-      expect(requests, 1);
-      now = now.add(const Duration(minutes: 2));
-      expect((await service.catalogue()).families.single.id, 'New');
-      expect(requests, 2);
-    },
-  );
-  test(
-    'stale catalogue results cannot replace a newer refresh; failures can retry',
-    () async {
-      final old = Completer<List<dynamic>>();
-      var calls = 0;
-      messenger.setMockMethodCallHandler(readingFontChannel, (call) async {
-        calls++;
-        if (calls == 1) return old.future;
-        if (calls == 2) throw PlatformException(code: 'local-fonts');
-        return [
-          {'id': 'Fresh', 'label': 'Fresh'},
-        ];
-      });
-      final service = ReadingFontService();
-      final pending = service.catalogue();
-      await expectLater(
-        service.catalogue(refresh: true),
-        throwsA(isA<PlatformException>()),
+      expect(
+        (await restored.call('pendingPreferences') as Map)['reading'],
+        appearance,
       );
-      await service.catalogue(refresh: true);
-      old.complete([
-        {'id': 'Obsolete', 'label': 'Obsolete'},
-      ]);
-      await pending;
-      expect((await service.catalogue()).families.single.id, 'Fresh');
-    },
-  );
-  test(
-    'unavailable and discovery-failed are distinct and never rewrite the saved family',
-    () async {
-      var failed = false;
-      messenger.setMockMethodCallHandler(readingFontChannel, (call) async {
-        if (call.method == 'catalogue') {
-          if (failed) throw PlatformException(code: 'local-fonts');
-          return <dynamic>[];
-        }
-        return _nativeResolution('Fallback Serif');
-      });
-      final service = ReadingFontService();
-      const choice = FontChoice.named('Temporarily Missing');
-      final missing = await service.resolve(choice);
-      expect(missing.choice, choice);
-      expect(missing.availability, FontAvailability.unavailable);
-      expect(missing.family, 'Fallback Serif');
-      failed = true;
-      await expectLater(
-        service.catalogue(refresh: true),
-        throwsA(isA<PlatformException>()),
-      );
-      final unavailable = await ReadingFontService().resolve(choice);
-      expect(unavailable.availability, FontAvailability.discoveryFailed);
-      expect(unavailable.choice, choice);
-    },
-  );
+    } finally {
+      await restored.close();
+    }
+    final settings = JsonFileLocalSettingsStore(
+      '${directory.path}/settings.json',
+    );
+    await settings.save(AppSettings({'reading': appearance}).data);
+    expect(
+      (await StartupAppSettings.load(settings)).settings.reading,
+      appearance,
+    );
+    expect((await File(backup).length()), lessThan(10000));
+  });
+  test('catalogue coalesces, groups identities, keeps localized aliases, expires and refreshes', () async {
+    final gate = Completer<List<dynamic>>();
+    int requests = 0;
+    var now = DateTime(2026);
+    messenger.setMockMethodCallHandler(readingFontChannel, (call) async {
+      if (call.method != 'catalogue') return null;
+      requests++;
+      if (requests == 1) return gate.future;
+      return [
+        {'id': 'New', 'label': 'Neu'},
+      ];
+    });
+    final service = ReadingFontService(now: () => now);
+    final a = service.catalogue(), b = service.catalogue();
+    await Future<void>.delayed(Duration.zero);
+    expect(requests, 1);
+    gate.complete([
+      {'id': 'Family', 'label': 'Familie'},
+      {'id': 'Family', 'label': 'Alias'},
+      {'id': 'Other', 'label': 'Familie'},
+    ]);
+    expect((await a).families.length, 2);
+    expect(identical(await a, await b), true);
+    expect((await service.catalogue()).families.first.label, 'Familie');
+    expect(requests, 1);
+    now = now.add(const Duration(minutes: 2));
+    expect((await service.catalogue()).families.single.id, 'New');
+    expect(requests, 2);
+  });
+  test('stale catalogue results cannot replace a newer refresh; failures can retry', () async {
+    final old = Completer<List<dynamic>>();
+    var calls = 0;
+    messenger.setMockMethodCallHandler(readingFontChannel, (call) async {
+      calls++;
+      if (calls == 1) return old.future;
+      if (calls == 2) throw PlatformException(code: 'local-fonts');
+      return [
+        {'id': 'Fresh', 'label': 'Fresh'},
+      ];
+    });
+    final service = ReadingFontService();
+    final pending = service.catalogue();
+    await expectLater(
+      service.catalogue(refresh: true),
+      throwsA(isA<PlatformException>()),
+    );
+    await service.catalogue(refresh: true);
+    old.complete([
+      {'id': 'Obsolete', 'label': 'Obsolete'},
+    ]);
+    await pending;
+    expect((await service.catalogue()).families.single.id, 'Fresh');
+  });
+  test('unavailable and discovery-failed are distinct and never rewrite the saved family', () async {
+    var failed = false;
+    messenger.setMockMethodCallHandler(readingFontChannel, (call) async {
+      if (call.method == 'catalogue') {
+        if (failed) throw PlatformException(code: 'local-fonts');
+        return <dynamic>[];
+      }
+      return _nativeResolution('Fallback Serif');
+    });
+    final service = ReadingFontService();
+    const choice = FontChoice.named('Temporarily Missing');
+    final missing = await service.resolve(choice);
+    expect(missing.choice, choice);
+    expect(missing.availability, FontAvailability.unavailable);
+    expect(missing.family, 'Fallback Serif');
+    failed = true;
+    await expectLater(
+      service.catalogue(refresh: true),
+      throwsA(isA<PlatformException>()),
+    );
+    final unavailable = await ReadingFontService().resolve(choice);
+    expect(unavailable.availability, FontAvailability.discoveryFailed);
+    expect(unavailable.choice, choice);
+  });
 }

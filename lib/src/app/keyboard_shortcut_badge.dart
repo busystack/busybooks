@@ -1,5 +1,6 @@
 // Adapted from BusyMark keyboard_shortcut_badge.dart (Apache-2.0).
 import 'package:flutter/material.dart';
+
 import 'busybooks_design.dart';
 
 class BusyBooksKeyboardShortcutBadge extends StatelessWidget {

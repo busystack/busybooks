@@ -1,8 +1,10 @@
 import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import '../library/data/library_store.dart';
 import '../library/domain/book.dart';
-import '../notebook/application/notebook_controller.dart';
+import '../annotations/application/annotation_drafts.dart';
 import 'workspace_model.dart';
 import 'workspace_service.dart';
 
@@ -35,6 +37,8 @@ class WorkspaceState {
   final bool loading;
   final String? error;
   final Map<String, dynamic> progress;
+  String recentTitle(RecentResource resource) =>
+      readingData[resource.bookId]?.title ?? resource.title;
   Book merge(Book book) => Book({
     ...book.data,
     ...?readingData[book.id]?.data,
@@ -354,13 +358,11 @@ class WorkspaceController extends Notifier<WorkspaceState> {
         String? moveStatus;
         late Book book;
         try {
-          final result =
-              await store.call('moveBook', {
-                    'id': selected.id,
-                    'source': selected.path,
-                    'destination': destination,
-                  })
-                  as Map;
+          final result = await store.call('moveBook', {
+            'id': selected.id,
+            'source': selected.path,
+            'destination': destination,
+          }) as Map;
           moveStatus = result['status'] as String;
         } finally {
           await _refresh();
@@ -394,10 +396,10 @@ class WorkspaceController extends Notifier<WorkspaceState> {
   });
   Future<void> updateBook(String id, Map<String, dynamic> changes) =>
       _perform(() async {
-        final value =
-            (await store.call('updateBook', {'id': id, 'changes': changes})
-                    as Map)
-                .cast<String, dynamic>();
+        final value = (await store.call('updateBook', {
+          'id': id,
+          'changes': changes,
+        }) as Map).cast<String, dynamic>();
         _cacheBooks([
           Book({...?state.bookById(id)?.data, ...value}),
         ]);
@@ -434,12 +436,10 @@ class WorkspaceController extends Notifier<WorkspaceState> {
   }) => _perform(() async {
     final value = ReadingAnnotation(
       (await store.call('updateAnnotation', {
-                'id': id,
-                'bookId': bookId,
-                'changes': changes,
-              })
-              as Map)
-          .cast<String, dynamic>(),
+        'id': id,
+        'bookId': bookId,
+        'changes': changes,
+      }) as Map).cast<String, dynamic>(),
     );
     state = state.copy(
       annotations: [
@@ -453,7 +453,7 @@ class WorkspaceController extends Notifier<WorkspaceState> {
     Future<bool> Function()? confirm,
     int? discardedCreationRevision,
   }) => ref
-      .read(notebookControllerProvider.notifier)
+      .read(annotationDraftsProvider.notifier)
       .delete(
         id,
         () => _perform(() async {
@@ -470,6 +470,20 @@ class WorkspaceController extends Notifier<WorkspaceState> {
     await store.call('flush');
   }
 }
+
+/// The Welcome overlay lasts only as long as its route. Desktop visibility
+/// uses the shared workspace sidebar preference.
+class WelcomeSidebarOverlay extends Notifier<bool> {
+  @override
+  bool build() => false;
+
+  void setOpen(bool open) => state = open;
+}
+
+final welcomeSidebarOverlayProvider =
+    NotifierProvider.autoDispose<WelcomeSidebarOverlay, bool>(
+      WelcomeSidebarOverlay.new,
+    );
 
 final workspaceControllerProvider =
     NotifierProvider<WorkspaceController, WorkspaceState>(

@@ -16,7 +16,7 @@ class Node {
 const text = value => new Node(value), element = (...children) => new Node(null, ...children)
 function fixture() {
     const content = {scrollLeft: 18, scrollTop: 42}, state = {owner: {publication: {}, session: 'first'}, pages: [], restored: []}
-    const document = {activeElement: {name: 'Notebook editor'}, root: element()}
+    const document = {activeElement: {name: 'annotation editor'}, root: element()}
     function positions() {
         const points = new Map(), raw = new Map(); let order = 0, offset = 0
         function walk(node) {
@@ -103,7 +103,7 @@ for (const backwards of [false, true]) {
     assert.deepEqual([...f.memory.pinnedPages], [0, 1]); assert(f.memory.ownsPending)
     f.layout()
     f.content.scrollLeft = 66
-    const active = f.document.activeElement = {name: 'Newly focused Notebook editor'}, ensured = []
+    const active = f.document.activeElement = {name: 'Newly focused annotation editor'}, ensured = []
     assert(await f.memory.restore(work, {ensurePage: async index => { ensured.push(index); assert(f.memory.pinnedPages.has(index)); f.content.scrollTop = 77 }}))
     assert.deepEqual(ensured, [0, 1]); assert.equal(f.selected.toString(), data.text)
     assert.equal(f.selected.anchorNode, backwards ? f.state.pages[1].rest : f.state.pages[0].first)

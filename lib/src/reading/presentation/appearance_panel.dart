@@ -431,7 +431,7 @@ class _AppearancePanelState extends ConsumerState<AppearancePanel> {
             : reader.book?.format == 'pdf',
         comic = widget.defaults
             ? defaultsKey == 'comicReading'
-            : reader.regionNotes;
+            : reader.capabilities.comicPresentation;
     final key = widget.defaults ? defaultsKey : reader.appearanceDefaultsKey;
     final p = widget.defaults
         ? (settings.data[key] as Map).cast<String, dynamic>()

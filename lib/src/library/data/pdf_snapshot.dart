@@ -1,5 +1,7 @@
 import 'dart:io';
+
 import 'package:path/path.dart' as p;
+
 import '../../import_export/data/archive_guard.dart';
 import 'file_identity.dart';
 
@@ -61,9 +63,8 @@ Future<String> preparePdfSnapshot(
     return target.path;
   }
   final stage = await parent.createTemp('.busybooks-pdf-');
-  final output = await File(
-    p.join(stage.path, 'publication.pdf'),
-  ).open(mode: FileMode.write);
+  final output = await File(p.join(stage.path, 'publication.pdf'))
+      .open(mode: FileMode.write);
   var size = 0;
   var closed = false;
   try {

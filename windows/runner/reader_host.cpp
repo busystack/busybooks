@@ -1,4 +1,5 @@
 #include "reader_host.h"
+#include "annotation_popover.h"
 #include "reading_font_channel.h"
 #include "native_menu_host.h"
 #include <flutter/standard_method_codec.h>
@@ -41,6 +42,11 @@ ReaderHost::ReaderHost(HWND parent,flutter::BinaryMessenger* messenger):parent_(
   });
   fonts_=std::make_unique<ReadingFontChannel>(messenger);
   menus_=std::make_unique<NativeMenuHost>(parent_,messenger);
+  annotation_popover_ = std::make_unique<AnnotationPopover>(parent_, messenger, [this] {
+    HWND owner = GetAncestor(parent_, GA_ROOT);
+    if (controller_ && visible_ && GetForegroundWindow() == owner)
+      controller_->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+  });
   channel_->SetMethodCallHandler([this](const auto& call,auto result){
     const auto& name=call.method_name();
     if(name=="capture"){
@@ -126,6 +132,7 @@ ReaderHost::ReaderHost(HWND parent,flutter::BinaryMessenger* messenger):parent_(
       Microsoft::WRL::ComPtr<ICoreWebView2Controller2> themed;
       if(controller_&&SUCCEEDED(controller_.As(&themed)))themed->put_DefaultBackgroundColor({255,static_cast<BYTE>(background_>>16),static_cast<BYTE>(background_>>8),static_cast<BYTE>(background_)});
     }else if(name=="open"){
+      annotation_popover_->Dismiss(false);
       if(capture_){capture_->Error("reader-replaced","Reader replaced");capture_.reset();}
       auto map=call.arguments()?std::get_if<EncodableMap>(call.arguments()):nullptr;
       auto string_arg=[map](const char* key)->const std::string* { if(!map)return nullptr;auto it=map->find(EncodableValue(key));return it==map->end()?nullptr:std::get_if<std::string>(&it->second); };
@@ -162,17 +169,18 @@ ReaderHost::ReaderHost(HWND parent,flutter::BinaryMessenger* messenger):parent_(
       const auto* session=value?std::get_if<std::string>(value):nullptr;
       if(!session){result->Error("reader-focus","Missing focus owner");return;}
       HWND owner=GetAncestor(parent_,GA_ROOT);
-      if(*session==session_&&controller_&&visible_&&!IsIconic(owner)&&GetForegroundWindow()==owner)controller_->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+      if(!annotation_popover_->visible()&&*session==session_&&controller_&&visible_&&!IsIconic(owner)&&GetForegroundWindow()==owner)controller_->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
     }else if(name=="visible"){
       auto value=call.arguments()?std::get_if<bool>(call.arguments()):nullptr;visible_=value&&*value;if(!visible_){focused_=false;}if(controller_)controller_->put_IsVisible(visible_);
-      // A hidden publication must not retain keyboard ownership in Notebook.
+      // Leave an open note editor in control while the reader's bounds settle.
       HWND owner=GetAncestor(parent_,GA_ROOT);
-      if(!visible_&&IsWindowVisible(parent_)&&!IsIconic(owner)&&GetForegroundWindow()==owner)SetFocus(parent_);
+      if(!visible_&&!annotation_popover_->visible()&&IsWindowVisible(parent_)&&!IsIconic(owner)&&GetForegroundWindow()==owner)SetFocus(parent_);
     }else if(name=="dispatch"){
       auto json=call.arguments()?std::get_if<std::string>(call.arguments()):nullptr;if(!web_||!json){result->Error("reader-unavailable","Reader is unavailable");return;}
       if(json->size()>1048576){Event("{\"type\":\"bridgeError\",\"session\":\""+session_+"\",\"direction\":\"command\",\"message\":\"Reader bridge frame limit exceeded\"}");result->Error("reader-bridge-limit","Reader bridge frame limit exceeded");return;}
       auto script=wide("window.busybooks?.dispatch("+*json+")");web_->ExecuteScript(script.c_str(),nullptr);
     }else if(name=="close"){
+      annotation_popover_->Dismiss(false);
       if(capture_){capture_->Error("reader-closed","Reader closed");capture_.reset();}
       if(pending_){pending_->Error("reader-closed","Reader was closed");pending_.reset();}
       // A completed close must release WebView2 response/file-stream handles
@@ -272,9 +280,13 @@ void ReaderHost::FileOpened(const wchar_t* path){if(!path||!*path)return;std::ws
 void ReaderHost::FilesDropped(HDROP drop){EncodableList paths;UINT count=DragQueryFileW(drop,0xffffffff,nullptr,0);for(UINT i=0;i<count;i++){UINT n=DragQueryFileW(drop,i,nullptr,0);std::wstring path(n+1,0);DragQueryFileW(drop,i,path.data(),n+1);if(input_ready_)paths.emplace_back(utf8(path.c_str()));else pending_files_.push_back(utf8(path.c_str()));}DragFinish(drop);if(!paths.empty())input_->InvokeMethod("assetFilesDropped",std::make_unique<EncodableValue>(paths));}
 void ReaderHost::AppearanceChanged(){DWORD color=0;BOOL opaque=FALSE;if(SUCCEEDED(DwmGetColorizationColor(&color,&opaque)))desktop_->InvokeMethod("accentChanged",std::make_unique<EncodableValue>(static_cast<int64_t>(color|0xff000000)));}
 void ReaderHost::SpeechEvents(){if(!voice_)return;SPEVENT event{};ULONG fetched=0;while(voice_->GetEvents(1,&event,&fetched)==S_OK&&fetched){if(event.eEventId==SPEI_END_INPUT_STREAM&&event.ulStreamNum==speech_stream_)speech_->InvokeMethod("event",std::make_unique<EncodableValue>("stopped"));SpClearEvent(&event);}}
-ReaderHost::~ReaderHost(){*alive_=false;if(capture_){capture_->Error("reader-closed","Reader closed");capture_.reset();}if(hint_)DestroyWindow(hint_);if(hint_memory_)DeleteDC(hint_memory_);if(hint_bitmap_)DeleteObject(hint_bitmap_);menus_.reset();input_->SetMethodCallHandler(nullptr);desktop_->SetMethodCallHandler(nullptr);channel_->SetMethodCallHandler(nullptr);speech_->SetMethodCallHandler(nullptr);if(voice_)voice_->Speak(nullptr,SPF_PURGEBEFORESPEAK,nullptr);if(controller_)controller_->Close();web_.Reset();controller_.Reset();environment_.Reset();std::error_code error;std::filesystem::remove_all(profile_,error);}
+ReaderHost::~ReaderHost(){*alive_=false;annotation_popover_.reset();if(capture_){capture_->Error("reader-closed","Reader closed");capture_.reset();}if(hint_)DestroyWindow(hint_);if(hint_memory_)DeleteDC(hint_memory_);if(hint_bitmap_)DeleteObject(hint_bitmap_);menus_.reset();input_->SetMethodCallHandler(nullptr);desktop_->SetMethodCallHandler(nullptr);channel_->SetMethodCallHandler(nullptr);speech_->SetMethodCallHandler(nullptr);if(voice_)voice_->Speak(nullptr,SPF_PURGEBEFORESPEAK,nullptr);if(controller_)controller_->Close();web_.Reset();controller_.Reset();environment_.Reset();std::error_code error;std::filesystem::remove_all(profile_,error);}
 
 void ReaderHost::DismissHeaderHint(){if(hint_)ShowWindow(hint_,SW_HIDE);}
+
+void ReaderHost::RepositionAnnotation() {
+  if (annotation_popover_) annotation_popover_->Reposition();
+}
 
 void ReaderHost::PaintHeaderHint(double opacity){
   if(!hint_||!hint_memory_||!hint_bitmap_)return;
