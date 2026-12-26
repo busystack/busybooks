@@ -10,7 +10,7 @@ metadata=(python3 tools/release_metadata.py)
 if [[ ${GITHUB_ACTIONS:-} == true || -n ${GITHUB_EVENT_NAME:-} ]]; then
   metadata+=(--check-event)
 fi
-version=$(python3 tools/release_metadata.py | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')
+version=$(python3 tools/release_metadata.py | python3 -c 'import json,sys; print(json.load(sys.stdin)["releaseVersion"])')
 "${metadata[@]}" --evidence build/release/snap
 expected="busybooks_${version}_amd64.snap"
 test "$(basename "$package")" = "$expected"

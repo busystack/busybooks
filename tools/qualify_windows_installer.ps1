@@ -14,14 +14,14 @@ Invoke-Installer $Installer @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/SP-', '/NORE
 $metadata = python tools/release_metadata.py | ConvertFrom-Json
 if ($LASTEXITCODE) { throw 'Invalid release version' }
 $version = (Get-Item "$destination/busybooks.exe").VersionInfo.ProductVersion
-if ($version -ne "$($metadata.version)+$($metadata.buildNumber)") { throw "Installed executable version differs: $version" }
+if ($version -ne $metadata.flutterVersion) { throw "Installed executable version differs: $version" }
 $uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\io.busystack.busybooks_is1'
 $registration = Get-ItemProperty $uninstallKey
 # Inno 6's English NameAndVersion default includes the word "version".
 # Keep the existing installer behavior and verify its exact registration.
 $registration | Select-Object DisplayName, DisplayVersion, Publisher, InstallLocation, UninstallString |
     ConvertTo-Json | Set-Content "$evidence/uninstall-registration.json"
-if ($registration.DisplayName -ne "BusyBooks version $($metadata.version)" -or $registration.DisplayVersion -ne $metadata.version) {
+if ($registration.DisplayName -ne "BusyBooks version $($metadata.releaseVersion)" -or $registration.DisplayVersion -ne $metadata.releaseVersion) {
     throw "Invalid per-user uninstall registration: name='$($registration.DisplayName)', version='$($registration.DisplayVersion)'"
 }
 $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'BusyBooks\BusyBooks.lnk'

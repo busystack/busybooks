@@ -3,6 +3,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -28,9 +29,11 @@ class ReleaseMetadataTest(unittest.TestCase):
             target = self.root / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(REPO / name, target)
-            if name in {'pubspec.yaml', 'lib/src/app/app_metadata.dart',
-                        'snap/snapcraft.yaml', 'packaging/windows/busybooks.iss',
-                        'linux/io.busystack.busybooks.metainfo.xml'}:
+            if name == 'pubspec.yaml':
+                target.write_text(re.sub(r'^version: .+$', 'version: 2.3.4', target.read_text(), flags=re.M))
+            elif name in {'lib/src/app/app_metadata.dart',
+                          'snap/snapcraft.yaml', 'packaging/windows/busybooks.iss',
+                          'linux/io.busystack.busybooks.metainfo.xml'}:
                 target.write_text(target.read_text().replace(current_version, '2.3.4'))
         self.patch = mock.patch.object(release, 'ROOT', self.root)
         self.patch.start()
@@ -60,7 +63,18 @@ class ReleaseMetadataTest(unittest.TestCase):
         result = release.context(check_event=True)
         self.assertEqual(result['sourceRevision'], self.revision)
         self.assertEqual(result['artifactPrefix'], 'v2.3.4')
+        self.assertEqual(result['releaseVersion'], 'v2.3.4')
+        self.assertEqual(result['flutterVersion'], '2.3.4')
+        self.assertIsNone(result['buildNumber'])
         self.assertFalse(result['approved'])
+
+    def test_flutter_build_number_stays_out_of_the_release_version(self):
+        pubspec = self.root / 'pubspec.yaml'
+        pubspec.write_text(pubspec.read_text().replace('version: 2.3.4', 'version: 2.3.4+7'))
+        result = release.context(check_event=True)
+        self.assertEqual(result['releaseVersion'], 'v2.3.4')
+        self.assertEqual(result['flutterVersion'], '2.3.4+7')
+        self.assertEqual(result['buildNumber'], '7')
 
     def test_nonfinal_or_malformed_tags_are_rejected(self):
         for tag in ['v2.3.4-rc.1', 'v2.3.4+1', 'v02.3.4', 'v0.01.0',
@@ -115,13 +129,14 @@ class ReleaseMetadataTest(unittest.TestCase):
     def test_every_packaging_version_must_agree(self):
         for filename in ['lib/src/app/app_metadata.dart', 'snap/snapcraft.yaml',
                          'packaging/windows/busybooks.iss', 'linux/io.busystack.busybooks.metainfo.xml']:
-            with self.subTest(filename=filename):
-                path = self.root / filename
-                before = path.read_text()
-                path.write_text(before.replace('2.3.4', '2.4.0'))
-                with self.assertRaisesRegex(ValueError, 'differs from pubspec'):
-                    release.versions()
-                path.write_text(before)
+            path = self.root / filename
+            before = path.read_text()
+            for invalid_version in ['v2.4.0', '2.3.4']:
+                with self.subTest(filename=filename, version=invalid_version):
+                    path.write_text(before.replace('v2.3.4', invalid_version))
+                    with self.assertRaisesRegex(ValueError, 'differs from pubspec'):
+                        release.versions()
+            path.write_text(before)
 
 
 class ToolchainMetadataTest(unittest.TestCase):

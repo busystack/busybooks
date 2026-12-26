@@ -128,7 +128,7 @@ def verify(root, platform, *, snap_launcher=None, installed_snap=False):
         if snap_launcher is not None:
             launchers.append(verify_linux_launcher(
                 root, snap_launcher, snap=True, installed=installed_snap))
-        if appstream_version(root / 'share/metainfo/io.busystack.busybooks.metainfo.xml') != version:
+        if appstream_version(root / 'share/metainfo/io.busystack.busybooks.metainfo.xml') != f'v{version}':
             raise ValueError('Bundled Linux AppStream identity/version differs')
         metadata = json.loads((root / 'data/flutter_assets/version.json').read_text(encoding='utf-8'))
         if (metadata.get('version'), metadata.get('build_number'), metadata.get('app_name')) != (version, build, 'busybooks'):

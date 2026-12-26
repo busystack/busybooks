@@ -18,7 +18,7 @@ receipt=build/linux/x64/release/bundle/share/busybooks/flutter-toolchain.json
 mkdir -p "$(dirname "$receipt")"
 printf '%s\n' "$toolchain" > "$receipt"
 mkdir -p build/distributions
-app_version=$(python3 tools/release_metadata.py | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')
+app_version=$(python3 tools/release_metadata.py | python3 -c 'import json,sys; print(json.load(sys.stdin)["releaseVersion"])')
 artifact="build/distributions/busybooks-${app_version}-linux-x64.tar.gz"
 package_epoch=${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct)}
 tar --sort=name --mtime="@${package_epoch}" --owner=0 --group=0 --numeric-owner -C build/linux/x64/release/bundle -cf - . | gzip -n > "$artifact"

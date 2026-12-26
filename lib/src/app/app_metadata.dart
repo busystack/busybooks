@@ -1,2 +1,1 @@
-// Follows BusyMark's build metadata convention; keep in sync with pubspec.yaml.
-const busyBooksAppVersion = '0.1.1';
+const busyBooksAppVersion = 'v0.1.2';

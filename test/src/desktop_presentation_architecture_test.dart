@@ -12,7 +12,7 @@ void main() {
         r'^version:\s*([^+\s]+)',
         multiLine: true,
       ).firstMatch(File('pubspec.yaml').readAsStringSync())![1];
-      expect(busyBooksAppVersion, version);
+      expect(busyBooksAppVersion, 'v$version');
     },
   );
   test('visible primitive constructions have precise reviewed BusyMark owners', () {

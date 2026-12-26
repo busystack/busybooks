@@ -46,9 +46,9 @@ Copy-Item $WebViewRuntimeInstaller (Join-Path $staging 'MicrosoftEdgeWebView2Run
 Copy-Item $VisualCppRuntimeInstaller (Join-Path $staging 'VC_redist.x64.exe') -Force
 Copy-Item LICENSE,NOTICE,'docs/development/windows.md' $staging
 $nativeVersion = (Get-Item (Join-Path $staging 'busybooks.exe')).VersionInfo
-if ($nativeVersion.ProductVersion -ne "$($metadata.version)+$($metadata.buildNumber)" -or
+if ($nativeVersion.ProductVersion -ne $metadata.flutterVersion -or
     $nativeVersion.ProductName -ne 'BusyBooks' -or $nativeVersion.CompanyName -ne 'BusyStack') {
-    throw "Expected BusyBooks $($metadata.version)+$($metadata.buildNumber) from BusyStack; staged executable reports $($nativeVersion.ProductName) $($nativeVersion.ProductVersion) from $($nativeVersion.CompanyName)"
+    throw "Expected BusyBooks $($metadata.flutterVersion) from BusyStack; staged executable reports $($nativeVersion.ProductName) $($nativeVersion.ProductVersion) from $($nativeVersion.CompanyName)"
 }
 @{productName=$nativeVersion.ProductName; productVersion=$nativeVersion.ProductVersion; fileVersion=$nativeVersion.FileVersion; publisher=$nativeVersion.CompanyName} |
     ConvertTo-Json | Set-Content (Join-Path $QualificationDirectory 'windows-version.json')
@@ -56,13 +56,13 @@ python tools/verify_vendor.py --platform windows --bundle $staging
 if ($LASTEXITCODE) { throw 'Staged vendor verification failed' }
 python tools/verify_distribution.py --platform windows --bundle $staging --output (Join-Path $QualificationDirectory 'staged-distribution.json')
 if ($LASTEXITCODE) { throw 'Staged distribution verification failed' }
-$zip = Join-Path $PWD "build/distributions/busybooks-$($metadata.version)-windows-x64.zip"
+$zip = Join-Path $PWD "build/distributions/busybooks-$($metadata.releaseVersion)-windows-x64.zip"
 Compress-Archive -Path "$staging/*" -DestinationPath $zip -Force
 if (!(Test-Path $InnoCompiler)) { throw "Inno Setup compiler is missing: $InnoCompiler" }
 $output = Join-Path $PWD 'build/distributions'
 & $InnoCompiler "/O$output" 'packaging/windows/busybooks.iss' 2>&1 | Tee-Object -FilePath (Join-Path $QualificationDirectory 'inno-build.log')
 if ($LASTEXITCODE) { throw 'Inno Setup compilation failed' }
-$installer = Join-Path $output "BusyBooks-$($metadata.version)-windows-x64.exe"
+$installer = Join-Path $output "BusyBooks-$($metadata.releaseVersion)-windows-x64.exe"
 if (!(Test-Path $installer)) { throw "Required installer missing: $installer" }
 foreach ($package in @($zip, $installer)) {
     $hash = (Get-FileHash $package -Algorithm SHA256).Hash.ToLowerInvariant()
