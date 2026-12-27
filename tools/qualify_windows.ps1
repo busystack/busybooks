@@ -76,7 +76,7 @@ if (!(Invoke-Check 'dependencies' $flutter @('pub', 'get', '--enforce-lockfile')
 }
 $null = Invoke-Check 'localization' $flutter @('gen-l10n')
 $null = Invoke-Check 'format' $dart @('format', '--output=none', '--set-exit-if-changed', 'lib', 'test', 'tools')
-$null = Invoke-Check 'analysis' $flutter @('analyze', '--no-fatal-infos')
+$null = Invoke-Check 'analysis' 'python.exe' @('tools/check_analysis.py', $dart)
 $null = Invoke-Check 'tests' $flutter @('test', '--machine')
 foreach ($probe in 'storage', 'cache', 'annotation_order') {
     $null = Invoke-Check $probe $dart @('run', "tools/${probe}_probe.dart")

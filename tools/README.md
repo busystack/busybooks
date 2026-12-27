@@ -4,6 +4,15 @@ Run tools from the repository root with Flutter 3.50.1 (stable), its bundled
 Dart 3.14.0, and the checked-in lockfile. To verify the selected SDK, run
 `python3 tools/release_metadata.py --toolchain`.
 The desktop CI commands are in [desktop.yml](../.github/workflows/desktop.yml).
+Both desktop checks use `python3 tools/check_analysis.py /path/to/dart` to
+reject new diagnostics while the pinned SDK's Material migration is pending.
+Run `flutter test test/src/reader test/src/reader_workspace_test.dart` for
+reader behavior or select a single suite, such as `test/src/reader/lifecycle_test.dart`.
+Include `test/src/reading_state_consistency_test.dart` to exercise collection
+edits during a switch, failed availability checks and Recents with real SQLite
+profiles. The reader tests simulate renderer messages and native failures.
+Run `node tools/reader_logic_probe.mjs` to check the sending side of publication
+shortcuts, including Ctrl+Home.
 The [release procedure](../docs/development/releases.md) documents candidate and
 final artifacts, the required main ruleset and installed-package acceptance.
 `qualify_linux.sh` preserves the full Linux verification entry;
@@ -62,8 +71,8 @@ Native pane focus/clipboard acceptance still requires the actual desktop apps.
 Focused Flutter coverage lives in `book_presentation_test.dart`,
 `reader_focus_geometry_test.dart`,
 `deferred_reader_navigation_test.dart`,
-`book_search_session_test.dart`, `reader_workspace_test.dart` and the existing
-annotation suites under `test/src`. The full `flutter test` entry includes them.
+`book_search_session_test.dart`, `reader_workspace_test.dart`, the behavior suites
+under `test/src/reader` and the annotation suites under `test/src`.
 
 Build the application first for the bundled RAR decoder. Set
 `BUSYBOOKS_COMIC_DECODER` to its absolute path for Dart format/resource checks;
@@ -217,14 +226,21 @@ uses the committed resource-budget fixtures and checks retained output/RSS.
 its optional input outside committed fixtures with
 `python3 tools/make_hardening_fixtures.py --expansion /tmp/busybooks-expansion.epub`.
 `storage_benchmark.dart` measures store startup, file inspection, position commits
-and backup in a disposable profile. Compile/run it the same way and redirect JSON
+and backup in a disposable profile. Position samples use the production worker
+operation with a plain PDF, a cover, and a cover plus 2,500 outline entries.
+Compile/run it the same way and redirect JSON
 to `evidence/`; its timings exclude native rendering and Flutter frames.
 Standalone SQLite probes need their resolved native asset; use the pinned Dart
 native-asset build output appropriate to the platform.
 
-`book_session_memory_probe.dart` exercises 180 visits to 60 stored books with
-production controllers, checking provider/listener disposal and live allocation
-samples. Run from the repository root with
+`book_session_memory_probe.dart` revisits 60 stored books three times, then
+opens 60 new books with 100,000-character notes. It also visits 12 members
+of one collection with 512 chapter destinations and 512 page labels each.
+The regular `test/src/reader/session_lifetime_test.dart` suite uses the same
+collection fixture to check retained data after each visit and after close.
+It measures cached payloads, checks provider disposal and verifies that only
+the current member retains navigation data and that close releases all records.
+Run from the repository root with
 `flutter run -d linux --profile -t tools/book_session_memory_probe.dart` in a
 private desktop. Debug provider history intentionally retains development
 objects, so the probe rejects debug mode. It prints samples and the temporary

@@ -19,9 +19,7 @@ lock_before=$(sha256sum pubspec.lock)
 test "$(sha256sum pubspec.lock)" = "$lock_before"
 "$flutter_bin" gen-l10n
 "$dart_bin" format --output=none --set-exit-if-changed lib test tools
-# Flutter 3.50 deprecates its embedded Material and Cupertino libraries. The
-# locked desktop design system and generated localization still use those APIs.
-"$flutter_bin" analyze --no-fatal-infos
+python3 tools/check_analysis.py "$dart_bin"
 "$flutter_bin" test
 curl --fail --location --retry 3 https://github.com/w3c/epubcheck/releases/download/v5.4.0/epubcheck-5.4.0.zip --output "$RUNNER_TEMP/epubcheck.zip"
 printf '%s  %s\n' 33350c61038e71dfb3d45a76aed04bf5481e6d5500cb780f6e98db8bbd15a28c "$RUNNER_TEMP/epubcheck.zip" | sha256sum --check -
@@ -40,6 +38,9 @@ python3 tools/qualify_rar.py "$BUSYBOOKS_COMIC_DECODER"
 "$dart_bin" run tools/format_probe.dart
 "$dart_bin" run tools/format_resources_probe.dart
 node tools/reader_logic_probe.mjs
+# GTK can otherwise attach to the host Wayland compositor despite Xvfb.
+unset WAYLAND_DISPLAY
+export GDK_BACKEND=x11 XDG_SESSION_TYPE=x11
 xvfb-run -a dbus-run-session -- bash tools/probe_linux_input.sh
 xvfb-run -a dbus-run-session -- bash tools/probe_linux_engines.sh
 xvfb-run -a dbus-run-session -- bash tools/probe_linux_typography.sh

@@ -9,7 +9,7 @@ python3 -m unittest discover -s test/tools -p '*_test.py'
 "$flutter_bin" clean
 "$flutter_bin" pub get --enforce-lockfile
 "$flutter_bin" gen-l10n
-"$flutter_bin" analyze --no-fatal-infos
+python3 tools/check_analysis.py "$(dirname "$flutter_bin")/cache/dart-sdk/bin/dart"
 "$flutter_bin" test
 "$flutter_bin" build linux --release
 python3 tools/verify_vendor.py --platform linux --bundle build/linux/x64/release/bundle --build-tree build/linux/x64/release
