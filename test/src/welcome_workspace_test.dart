@@ -11,8 +11,10 @@ import 'package:busybooks/src/app/command_registry.dart';
 import 'package:busybooks/src/app/product_actions.dart';
 import 'package:busybooks/src/app/system_accent.dart';
 import 'package:busybooks/src/book_workspace/presentation/book_workspace_screen.dart';
+import 'package:busybooks/src/book_workspace/presentation/workspace_navigation.dart';
 import 'package:busybooks/src/library/data/library_store.dart';
 import 'package:busybooks/src/library/domain/book.dart';
+import 'package:busybooks/src/library/domain/book_edit.dart';
 import 'package:busybooks/src/platform/native_menu_service.dart';
 import 'package:busybooks/src/reading/application/reader_controller.dart';
 import 'package:busybooks/src/workspace/presentation/welcome_screen.dart';
@@ -67,7 +69,7 @@ class _PendingRecent extends WorkspaceController {
         }),
     ],
     readingData: {
-      'B': Book({'id': 'B', 'title': title, 'path': path}),
+      'B': Book({'id': 'B', 'format': 'pdf', 'title': title, 'path': path}),
     },
   );
 
@@ -86,17 +88,17 @@ class _PendingRecent extends WorkspaceController {
 class _NavigationState extends WorkspaceController {
   final first = Completer<void>(), second = Completer<void>();
   @override
-  WorkspaceState build() => const WorkspaceState();
+  WorkspaceState build() => const WorkspaceState.empty();
   @override
   Future<Workspace> preparePath(
     String path, {
     String? expectedId,
-    String? expectedKind,
     bool acceptChanged = false,
   }) async {
     final a = path.endsWith('a.epub');
     await (a ? first : second).future;
     return Workspace({
+      'id': (a ? 'a' : 'b').padRight(64, a ? 'a' : 'b'),
       'path': path,
       'kind': 'book',
       'name': a ? 'A' : 'B',
@@ -112,11 +114,19 @@ class _NavigationState extends WorkspaceController {
   }
 
   @override
-  Future<void> activateWorkspace(Workspace workspace) async {
+  Future<bool> activateWorkspace(
+    Workspace workspace, {
+    Future<bool> Function()? validate,
+    bool keepCollection = false,
+    bool Function()? accept,
+  }) async {
+    if (validate != null && !await validate()) return false;
+    if (accept != null && !accept()) return false;
     state = state.copy(
       workspace: workspace,
       openedBook: workspace.books.single,
     );
+    return true;
   }
 
   @override
@@ -136,7 +146,7 @@ class _NavigationReader extends ReaderController {
   }
 
   @override
-  Future<void> close() async {
+  Future<void> close({AnnotationOpenRequest? incomingAnnotation}) async {
     state = const ReaderState();
   }
 
@@ -156,14 +166,15 @@ class _SettingsStore implements LocalSettingsStore {
 class _RecoveryState extends _WelcomeState {
   @override
   WorkspaceState build() => super.build().copy(
-    error: 'Current reading-data failure',
+    error: FailureKind.database,
     moves: [
-      {
-        'id': 'move-fixture',
-        'source': '/fixtures/source.epub',
-        'destination': '/fixtures/destination.epub',
-        'stage': 'verified',
-      },
+      const PendingMove(
+        id: 'move-fixture',
+        bookId: 'owner',
+        source: '/fixtures/source.epub',
+        destination: '/fixtures/destination.epub',
+        stage: 'verified',
+      ),
     ],
   );
 }
@@ -224,6 +235,7 @@ Future<void> _profileHome(WidgetTester tester, bool historical) async {
   const anchor = {'cfi': 'epubcfi(/6/2!/4/2/1:6)', 'index': 0};
   ProviderContainer providers() => ProviderContainer(
     overrides: [
+      busyBooksRouting,
       readingDataStoreProvider.overrideWithValue(store),
       startupAppSettingsProvider.overrideWithValue(
         StartupAppSettings(AppSettings(), _SettingsStore()),
@@ -266,19 +278,17 @@ Future<void> _profileHome(WidgetTester tester, bool historical) async {
       findsOneWidget,
     );
     await _workspaceAction(tester, () async {
-      final snapshot = await store.call('snapshot') as Map;
-      expectSync(
-        snapshot.keys,
-        unorderedEquals(['recent', 'collections', 'moves']),
-      );
-      expectSync(
-        snapshot.values.every((value) => (value as List).isEmpty),
-        isTrue,
-      );
+      final snapshot = await store.execute(const LoadSnapshot());
+      expectSync(snapshot.collections, isEmpty);
+      expectSync(snapshot.moves, isEmpty);
+      expectSync(snapshot.recent, isEmpty);
       final original = await File('test/fixtures/reflowable.epub')
           .copy(p.join(owned.path, 'original.epub'));
       id = (await controller().openPath(original.path)).books.single.id;
-      await controller().updateBook(id, {'anchor': anchor, 'progress': .37});
+      await controller().savePosition(
+        id,
+        ReadingPosition(anchor: anchor, progress: .37),
+      );
       await controller().saveAnnotation(
         ReadingAnnotation({
           'id': 'annotation-profile-home',
@@ -364,12 +374,12 @@ Future<void> _profileHome(WidgetTester tester, bool historical) async {
     await home();
     await _workspaceAction(tester, () async {
       final backup = p.join(owned.path, 'reading-data.busybooks');
-      await store.call('backup', {'path': backup, 'preferences': {}});
-      await store.call('restore', backup);
+      await store.execute(CreateBackup(backup, preferences: {}));
+      await store.execute(RestoreBackup(backup));
       await controller().afterRestore();
       await controller().loadBook(id);
       final state = container.read(workspaceControllerProvider);
-      expectSync(state.collections.single['id'], collectionId);
+      expectSync(state.collections.single.id, collectionId);
       expectSync(state.annotations.single.note, note);
       expectSync(state.bookById(id)!.anchor, anchor);
       expectSync(state.recent.length, 2);
@@ -378,6 +388,24 @@ Future<void> _profileHome(WidgetTester tester, bool historical) async {
     await home();
     expect(find.text(title), findsOneWidget);
     expect(find.text('Profile collection'), findsOneWidget);
+    // No intervening refresh or reopen should be needed to fix the Home row.
+    await _workspaceAction(tester, () async {
+      await controller().updateBook(
+        id,
+        const BookProperties(
+          title: 'Updated on Home',
+          author: '',
+          series: '',
+          seriesOrder: 0,
+          cover: null,
+          coverEdited: false,
+        ),
+      );
+      await controller().closeWorkspace();
+    });
+    await tester.pumpAndSettle();
+    expect(find.text('Updated on Home'), findsOneWidget);
+    expect(find.text(title), findsNothing);
     await _workspaceAction(tester, () async {
       Object? failure;
       try {
@@ -390,9 +418,12 @@ Future<void> _profileHome(WidgetTester tester, bool historical) async {
     });
     await tester.pumpAndSettle();
     final error = container.read(workspaceControllerProvider).error;
-    expect(error, isNotNull);
+    expect(error, FailureKind.missing);
     expect(find.byType(BusyBooksStatusBox), findsOneWidget);
-    expect(find.text(error!), findsOneWidget);
+    expect(
+      find.textContaining('Book not found at its saved location'),
+      findsOneWidget,
+    );
     _expectHomeActions();
     expect(tester.takeException(), isNull);
   } finally {
@@ -441,6 +472,7 @@ void main() {
         await tester.pumpWidget(
           ProviderScope(
             overrides: [
+              busyBooksRouting,
               workspaceControllerProvider.overrideWith(() => model),
               startupAppSettingsProvider.overrideWithValue(
                 StartupAppSettings(AppSettings(), _SettingsStore()),
@@ -553,6 +585,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          busyBooksRouting,
           workspaceControllerProvider.overrideWith(_RecoveryState.new),
           startupAppSettingsProvider.overrideWithValue(
             StartupAppSettings(AppSettings(), _SettingsStore()),
@@ -568,7 +601,7 @@ void main() {
     await tester.pumpAndSettle();
     _expectHomeActions();
     expect(find.byType(BusyBooksStatusBox), findsOneWidget);
-    expect(find.text('Current reading-data failure'), findsOneWidget);
+    expect(find.textContaining('Reading data is unavailable'), findsOneWidget);
     expect(
       find.text(
         '/fixtures/source.epub → /fixtures/destination.epub · verified',
@@ -648,15 +681,13 @@ void main() {
           current.close();
         }
         store = await ReadingDataStore.open(profile);
-        final snapshot = await store.call('snapshot') as Map;
+        final snapshot = await store.execute(const LoadSnapshot());
+        expect(snapshot.collections, isEmpty);
+        expect(snapshot.moves, isEmpty);
+        expect(snapshot.recent.single.resourceId, id);
+        expect((await store.execute(LoadBook(id))).anchor, anchor);
         expect(
-          snapshot.keys,
-          unorderedEquals(['recent', 'collections', 'moves']),
-        );
-        expect((snapshot['recent'] as List).single['resourceId'], id);
-        expect((await store.call('book', id) as Map)['anchor'], anchor);
-        expect(
-          (await store.call('annotations', id) as List).single['note'],
+          (await store.execute(LoadAnnotations(id))).single.note,
           'Current schema note',
         );
         await store.close();
@@ -693,6 +724,7 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
+            busyBooksRouting,
             workspaceControllerProvider.overrideWith(_WelcomeState.new),
             startupAppSettingsProvider.overrideWithValue(
               StartupAppSettings(AppSettings(), _SettingsStore()),
@@ -738,6 +770,45 @@ void main() {
       }
     },
   );
+  testWidgets('a result invalidated by close restores the original reader', (
+    tester,
+  ) async {
+    final model = _NavigationState();
+    final scope = ProviderContainer.test(
+      overrides: [
+        busyBooksRouting,
+        workspaceControllerProvider.overrideWith(() => model),
+        readerControllerProvider.overrideWith(_NavigationReader.new),
+      ],
+    );
+    final router = scope.read(appRouterProvider);
+    final reader = scope.read(readerControllerProvider.notifier);
+    final workspace = scope.read(workspaceControllerProvider.notifier);
+    model.first.complete();
+    model.second.complete();
+    final source = await workspace.openPath('/fixtures/a.epub');
+    final id = source.books.single.id;
+    await reader.open(id);
+    router.go('/read/$id');
+    final guard = NavigationGuard(
+      router,
+      canActivate: () => reader.stateBookId == id,
+    );
+    try {
+      final result = await WorkspaceNavigation(
+        scope,
+        guard,
+      ).open(() => workspace.preparePath('/fixtures/b.epub'));
+      expect(result, isFalse);
+      expect(router.routeInformationProvider.value.uri.path, '/read/$id');
+      expect(scope.read(workspaceControllerProvider).openedBook!.id, id);
+      expect(scope.read(readerControllerProvider).bookId, id);
+      expect(scope.read(readerControllerProvider).ready, isTrue);
+    } finally {
+      guard.dispose();
+    }
+  });
+
   testWidgets(
     'queued opens finish after their originating Welcome route is disposed',
     (tester) async {
@@ -751,6 +822,7 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
+            busyBooksRouting,
             workspaceControllerProvider.overrideWith(() => model),
             readerControllerProvider.overrideWith(_NavigationReader.new),
             startupAppSettingsProvider.overrideWithValue(
@@ -825,6 +897,7 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
+            busyBooksRouting,
             workspaceControllerProvider.overrideWith(() => model),
             readerControllerProvider.overrideWith(_NavigationReader.new),
             startupAppSettingsProvider.overrideWithValue(

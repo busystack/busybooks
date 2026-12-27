@@ -3,9 +3,10 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:archive/archive_io.dart';
+import 'package:busybooks/src/annotations/application/annotation_drafts.dart';
 import 'package:busybooks/src/library/data/library_store.dart';
 import 'package:busybooks/src/library/domain/book.dart';
-import 'package:busybooks/src/annotations/application/annotation_drafts.dart';
+import 'package:busybooks/src/library/domain/book_edit.dart';
 import 'package:busybooks/src/workspace/workspace_controller.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -21,7 +22,10 @@ void main() {
       try {
         f.notebook.edit(f.item, 'Retained draft');
         f.gate.failDelete = true;
-        final deleting = f.workspace.deleteAnnotation(f.item.id);
+        final deleting = f.notebook.deleteAnnotation(
+          f.item.id,
+          confirm: () async => true,
+        );
         final saving = f.notebook.save(f.item.id);
         final deletion = expectLater(
           deleting,
@@ -35,7 +39,7 @@ void main() {
           'Retained draft',
         );
         expect(
-          (await f.store.call('annotations', f.id) as List).single['note'],
+          (await f.store.execute(LoadAnnotations(f.id))).single.note,
           'Saved baseline',
         );
         f.gate.failDelete = false;
@@ -51,9 +55,11 @@ void main() {
   test('Discard uses a stored baseline even with a stale widget and an inactive book', () async {
     final f = await _NoteFixture.open();
     try {
-      await f.workspace.updateAnnotation(f.item.id, {
-        'note': 'New saved baseline',
-      }, bookId: f.id);
+      await f.workspace.updateAnnotation(
+        f.item.id,
+        NoteEdit('New saved baseline'),
+        bookId: f.id,
+      );
       f.container.invalidate(workspaceControllerProvider);
       await f.workspace.openPath(p.absolute('test/fixtures/reflowable.epub'));
       f.notebook.edit(f.item, 'Pending edit from stale widget');
@@ -82,9 +88,9 @@ void main() {
             confirm: () => decision.future,
           );
           await Future<void>.delayed(const Duration(milliseconds: 750));
-          expect(f.gate.calls.where((c) => c == 'updateAnnotation'), isEmpty);
+          expect(f.gate.calls.where((c) => c == UpdateAnnotation), isEmpty);
           expect(
-            (await f.store.call('annotations', f.id) as List).single['note'],
+            (await f.store.execute(LoadAnnotations(f.id))).single.note,
             'Saved baseline',
           );
           if (outcome == 'later edit') {
@@ -122,10 +128,7 @@ void main() {
                 'Later valid edit',
               );
               expect(
-                (await f.store.call(
-                  'annotations',
-                  f.id,
-                ) as List).single['note'],
+                (await f.store.execute(LoadAnnotations(f.id))).single.note,
                 'Saved baseline',
               );
               await f.notebook.flush();
@@ -167,7 +170,10 @@ void main() {
             await f.gate.entered!.future;
           }
           if (mode == 'failed delete') f.gate.failDelete = true;
-          final deleting = f.workspace.deleteAnnotation(f.item.id);
+          final deleting = f.notebook.deleteAnnotation(
+            f.item.id,
+            confirm: () async => true,
+          );
           if (saving != null) {
             f.gate.proceed!.complete();
             await saving;
@@ -182,11 +188,14 @@ void main() {
               'Pending draft',
             );
             expect(
-              (await f.store.call('annotations', f.id) as List).single['note'],
+              (await f.store.execute(LoadAnnotations(f.id))).single.note,
               'Saved baseline',
             );
             f.gate.failDelete = false;
-            await f.workspace.deleteAnnotation(f.item.id);
+            await f.notebook.deleteAnnotation(
+              f.item.id,
+              confirm: () async => true,
+            );
           } else {
             await deleting;
           }
@@ -195,9 +204,11 @@ void main() {
           await f.verify(null);
           // Even an obsolete repository update cannot insert after deletion.
           await expectLater(
-            f.workspace.updateAnnotation(f.item.id, {
-              'note': 'Obsolete callback',
-            }, bookId: f.id),
+            f.workspace.updateAnnotation(
+              f.item.id,
+              NoteEdit('Obsolete callback'),
+              bookId: f.id,
+            ),
             throwsA(
               isA<StateError>().having(
                 (e) => e.message,
@@ -206,7 +217,7 @@ void main() {
               ),
             ),
           );
-          expect(await f.store.call('annotations', f.id), isEmpty);
+          expect(await f.store.execute(LoadAnnotations(f.id)), isEmpty);
         } finally {
           await f.close();
         }
@@ -233,9 +244,11 @@ void main() {
       );
       await f.verify('Inactive book note');
       await expectLater(
-        f.workspace.updateAnnotation(f.item.id, {
-          'note': 'Wrong parent',
-        }, bookId: other),
+        f.workspace.updateAnnotation(
+          f.item.id,
+          NoteEdit('Wrong parent'),
+          bookId: other,
+        ),
         throwsA(
           isA<StateError>().having(
             (e) => e.message,
@@ -306,9 +319,9 @@ void main() {
           throwsA(isA<FileSystemException>()),
         );
         gate.fail = false;
-        await workspace.deleteAnnotation(item.id);
+        await notebook.deleteAnnotation(item.id, confirm: () async => true);
         await notebook.flush();
-        expect(await store.call('annotations', id), isEmpty);
+        expect(await store.execute(LoadAnnotations(id)), isEmpty);
       } finally {
         container.dispose();
         await store.close();
@@ -373,10 +386,10 @@ void main() {
       gate.fail = false;
       gate.calls.clear();
       await notebook.flush();
-      expect(gate.calls, ['updateAnnotation']);
+      expect(gate.calls, [UpdateAnnotation]);
       expect(container.read(annotationDraftsProvider).drafts, isEmpty);
       expect(
-        (await store.call('annotations', id) as List).single['note'],
+        (await store.execute(LoadAnnotations(id))).single.note,
         'Unsaved\nmultiline draft',
       );
     } finally {
@@ -427,10 +440,7 @@ void main() {
       gate.entered = null;
       gate.proceed = null;
       await notebook.flush();
-      expect(
-        (await store.call('annotations', id) as List).single['note'],
-        'Latest',
-      );
+      expect((await store.execute(LoadAnnotations(id))).single.note, 'Latest');
     } finally {
       container.dispose();
       await store.close();
@@ -491,9 +501,9 @@ class _NoteFixture {
   }
 
   Future<void> verify(String? note) async {
-    final records = await store.call('annotations', id) as List;
+    final records = await store.execute(LoadAnnotations(id));
     expect(
-      records.map((a) => a['note']).toList(),
+      records.map((a) => a.note).toList(),
       note == null ? isEmpty : equals([note]),
     );
     await workspace.loadBook(id, activate: true);
@@ -506,11 +516,7 @@ class _NoteFixture {
       note == null ? isEmpty : equals([note]),
     );
     final markdown = p.join(dir.path, 'notes.md');
-    await store.call('exportMarkdown', {
-      'id': id,
-      'path': markdown,
-      'overwrite': true,
-    });
+    await store.execute(ExportMarkdown(id, markdown, overwrite: true));
     final text = await File(markdown).readAsString();
     if (note != null) {
       expect(text, contains(note));
@@ -518,11 +524,9 @@ class _NoteFixture {
       expect(text, isNot(contains('Saved baseline')));
     }
     final archive = p.join(dir.path, 'backup.busybooks');
-    await store.call('backup', {
-      'path': archive,
-      'preferences': {},
-      'overwrite': true,
-    });
+    await store.execute(
+      CreateBackup(archive, preferences: {}, overwrite: true),
+    );
     final manifest = jsonDecode(
       utf8.decode(
         ZipDecoder()
@@ -541,10 +545,10 @@ class _NoteFixture {
     );
     final restored = await ReadingDataStore.open(p.join(dir.path, 'restored'));
     try {
-      await restored.call('restore', archive);
+      await restored.execute(RestoreBackup(archive));
       expect(
-        (await restored.call('annotations', id) as List)
-            .map((a) => a['note'])
+        (await restored.execute(LoadAnnotations(id)))
+            .map((a) => a.note)
             .toList(),
         note == null ? isEmpty : equals([note]),
       );
@@ -562,8 +566,8 @@ class _NoteFixture {
     try {
       if (_verified) {
         expect(
-          (await reopened.call('annotations', id) as List)
-              .map((a) => a['note'])
+          (await reopened.execute(LoadAnnotations(id)))
+              .map((a) => a.note)
               .toList(),
           _expected == null ? isEmpty : equals([_expected]),
         );

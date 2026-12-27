@@ -10,6 +10,111 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test(
+    'native chords use logical keys and preserve keypad and Unicode input',
+    () {
+      for (final (key, code, logical) in [
+        ('Home', 'Home', LogicalKeyboardKey.home),
+        ('End', 'End', LogicalKeyboardKey.end),
+        ('Tab', 'Tab', LogicalKeyboardKey.tab),
+        ('ArrowUp', 'ArrowUp', LogicalKeyboardKey.arrowUp),
+        ('ArrowDown', 'ArrowDown', LogicalKeyboardKey.arrowDown),
+        ('Backspace', 'Backspace', LogicalKeyboardKey.backspace),
+        ('Delete', 'Delete', LogicalKeyboardKey.delete),
+        ('Enter', 'Enter', LogicalKeyboardKey.enter),
+        ('Enter', 'NumpadEnter', LogicalKeyboardKey.numpadEnter),
+        ('4', 'Numpad4', LogicalKeyboardKey.numpad4),
+        ('+', 'NumpadAdd', LogicalKeyboardKey.numpadAdd),
+        ('+', 'Equal', LogicalKeyboardKey.equal),
+        ('?', 'Slash', LogicalKeyboardKey.slash),
+        ('F24', 'F24', LogicalKeyboardKey.f24),
+        ('Z', 'KeyY', LogicalKeyboardKey.keyZ),
+        ('Ä', 'Quote', const LogicalKeyboardKey(0xe4)),
+        ('𐐀', '', const LogicalKeyboardKey(0x10428)),
+      ]) {
+        expect(
+          BusyBooksKeyBinding.fromNativeEvent({
+            'key': key,
+            'code': code,
+            'alt': true,
+            'shift': true,
+          }),
+          BusyBooksKeyBinding(logical, alt: true, shift: true),
+          reason: code,
+        );
+      }
+      for (final event in <Map<String, dynamic>>[
+        {},
+        {'key': 1},
+        {'key': 'F25'},
+        {'key': 'Dead'},
+        {'key': 'Control'},
+        {'key': 'x', 'control': 'yes'},
+        {'key': 'z', 'code': 4},
+        {'key': 'a', 'isComposing': true},
+        {'key': 'a', 'altGraph': true},
+      ]) {
+        expect(BusyBooksKeyBinding.fromNativeEvent(event), isNull);
+      }
+    },
+  );
+
+  test(
+    'native repeat follows the effective Flutter activator, including aliases',
+    () {
+      const next = BusyBooksCommandIds.next;
+      final defaults = BusyBooksCommandCatalog.create(
+        executions: {next: () {}},
+      );
+      const arrow = BusyBooksKeyBinding(LogicalKeyboardKey.arrowRight);
+      const page = BusyBooksKeyBinding(LogicalKeyboardKey.pageDown);
+      const custom = BusyBooksKeyBinding(LogicalKeyboardKey.home, alt: true);
+      expect(defaults.commandForNativeBinding(arrow, repeat: true)?.id, next);
+      expect(defaults.commandForNativeBinding(page, repeat: true), isNull);
+      final mapped = defaults.withOverrides({next: custom});
+      expect(mapped.commandForNativeBinding(arrow), isNull);
+      expect(mapped.commandForNativeBinding(custom)?.id, next);
+      expect(mapped.commandForNativeBinding(custom, repeat: true), isNull);
+    },
+  );
+
+  test(
+    'a remapped command uses live availability for every dispatch path',
+    () async {
+      const id = BusyBooksCommandIds.open;
+      const binding = BusyBooksKeyBinding(LogicalKeyboardKey.f8);
+      var availability = CommandAvailability.hidden;
+      var calls = 0;
+      final registry = BusyBooksCommandCatalog.create(
+        executions: {id: () => calls++},
+        policy: (command, _) =>
+            command == id ? availability : CommandAvailability.enabled,
+      ).withOverrides({id: binding});
+      bool ownsKey() => registry
+          .shortcutIntents(
+            scopes: {BusyBooksCommandScope.application},
+            intentFor: BusyBooksCommandIntent.new,
+          )
+          .values
+          .whereType<BusyBooksCommandIntent>()
+          .any((intent) => intent.commandId == id);
+
+      expect(ownsKey(), isFalse);
+      expect(registry.visibleCommands(), isNot(contains(registry[id])));
+      expect(registry.commandForNativeBinding(binding), isNull);
+      expect(await registry.execute(id), isFalse);
+      availability = CommandAvailability.disabled;
+      expect(ownsKey(), isTrue);
+      expect(registry.visibleCommands(), contains(registry[id]));
+      expect(registry.commandForNativeBinding(binding), isNull);
+      expect(await registry.execute(id), isFalse);
+      availability = CommandAvailability.enabled;
+      expect(registry.commandForNativeBinding(binding)?.id, id);
+      expect(await registry.execute(id), isTrue);
+      expect(calls, 1);
+    },
+  );
+
   test('new category defaults yield to saved assignments and Marks keeps its binding', () {
     final catalog = BusyBooksCommandCatalog.metadata;
     final marks = catalog[BusyBooksCommandIds.annotations]!.shortcut!.label;
@@ -131,11 +236,14 @@ void main() {
           BusyBooksCommandIds.search: () => bookSearches++,
           BusyBooksCommandIds.searchCollection: () => collectionSearches++,
         },
-        visible: {
-          BusyBooksCommandIds.searchHome: () => false,
-          BusyBooksCommandIds.searchCollection: () => false,
+        policy: (id, _) => switch (id) {
+          BusyBooksCommandIds.searchHome ||
+          BusyBooksCommandIds.searchCollection => CommandAvailability.hidden,
+          BusyBooksCommandIds.search => CommandAvailability.enableIf(
+            bookEnabled,
+          ),
+          _ => CommandAvailability.enabled,
         },
-        enabled: {BusyBooksCommandIds.search: () => bookEnabled},
       );
       await tester.pumpWidget(
         MaterialApp(

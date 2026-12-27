@@ -7,6 +7,7 @@ import 'dart:typed_data';
 
 import 'package:xml/xml.dart';
 
+import '../../core/operation_failure.dart';
 import '../../import_export/data/archive_guard.dart';
 import 'book_xml.dart';
 import 'cover_image.dart';
@@ -104,7 +105,10 @@ PreparedFb2 prepareFb2Document(XmlDocument doc) {
   var binaryTotal = 0, binaries = 0;
   for (final binary in children(root, 'binary')) {
     if (++binaries > 2048) {
-      throw const FormatException('FB2 binary resource limit exceeded');
+      throw const PublicationException(
+        FailureKind.limit,
+        'FB2 binary resource limit exceeded',
+      );
     }
     final id = binary.getAttribute('id'),
         type = binary.getAttribute('content-type');
@@ -113,11 +117,17 @@ PreparedFb2 prepareFb2Document(XmlDocument doc) {
     }
     final encoded = binary.innerText.replaceAll(RegExp(r'\s'), '');
     if (encoded.length > 8 * 1024 * 1024) {
-      throw const FormatException('FB2 image resource limit exceeded');
+      throw const PublicationException(
+        FailureKind.limit,
+        'FB2 image resource limit exceeded',
+      );
     }
     binaryTotal += encoded.length;
     if (binaryTotal > 16 * 1024 * 1024) {
-      throw const FormatException('FB2 aggregate image limit exceeded');
+      throw const PublicationException(
+        FailureKind.limit,
+        'FB2 aggregate image limit exceeded',
+      );
     }
     if (![
       'image/png',
@@ -173,7 +183,10 @@ PreparedFb2 prepareFb2Document(XmlDocument doc) {
     for (var s = 0; s < parts.length; s++) {
       final section = parts[s];
       if (++sectionCount > 10000) {
-        throw const FormatException('FB2 section limit exceeded');
+        throw const PublicationException(
+          FailureKind.limit,
+          'FB2 section limit exceeded',
+        );
       }
       final identity = 'body:$b/part:$s';
       final path = 'sections/${sections.length}.xhtml';
@@ -342,7 +355,8 @@ PreparedFb2 prepareFb2Document(XmlDocument doc) {
     ).toXmlString();
     final encoded = utf8.encode(html);
     if (encoded.length > epubTextBytes) {
-      throw const FormatException(
+      throw const PublicationException(
+        FailureKind.limit,
         'FB2 section resource limit exceeded (4 MiB)',
       );
     }
@@ -435,12 +449,16 @@ Future<PreparedFb2> prepareFb2File(
 Future<void> validateFb2SourceFile(String path, String suffix) async {
   final file = File(path), length = await File(path).length();
   if (length > fb2XmlBytes) {
-    throw const FormatException('FB2 source exceeds 64 MiB');
+    throw const PublicationException(
+      FailureKind.limit,
+      'FB2 source exceeds 64 MiB',
+    );
   }
   if (suffix == 'fb2' && length > 0) {
     final prefix = await file.openRead(0, length.clamp(0, 512)).first;
     if (length > fb2EncodedByteLimit(prefix)) {
-      throw const FormatException(
+      throw const PublicationException(
+        FailureKind.limit,
         'FB2 document exceeds the supported text size',
       );
     }

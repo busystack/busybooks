@@ -2,6 +2,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+
+import '../../core/operation_failure.dart';
+
 import 'package:path/path.dart' as p;
 
 import 'file_identity.dart';
@@ -67,7 +70,8 @@ Future<String> preparePublicationCache(
         before.modified != after.modified ||
         before.changed != after.changed ||
         fileInstance(sourcePath) != instance) {
-      throw const FileSystemException(
+      throw const PublicationFileException(
+        FailureKind.changed,
         'Original changed during cache preparation',
       );
     }
@@ -75,14 +79,22 @@ Future<String> preparePublicationCache(
 
   if (before.type != FileSystemEntityType.file ||
       before.size > maximumBookBytes(format)) {
-    throw const FileSystemException(
+    throw PublicationFileException(
+      before.type != FileSystemEntityType.file
+          ? FailureKind.missing
+          : before.size < 5
+          ? FailureKind.damaged
+          : FailureKind.limit,
       'Missing original or book resource limit exceeded',
     );
   }
   if (verifiedFb2 == null &&
       verifiedComic == null &&
       (await sha256.bind(original.openRead()).first).toString() != id) {
-    throw const FileSystemException('Original book changed during preparation');
+    throw const PublicationFileException(
+      FailureKind.changed,
+      'Original book changed during preparation',
+    );
   }
   final target = Directory(publicationCachePath(root, format, id));
   final parent = target.parent, index = File('${target.path}.json');
@@ -141,9 +153,7 @@ Future<String> preparePublicationCache(
           );
       final resources = <String, Map<String, dynamic>>{};
       for (final entry in book.resources.entries) {
-        if (cancelled()) {
-          throw const FormatException('FB2 preparation cancelled');
-        }
+        if (cancelled()) throw const PublicationException.cancelled();
         final filename = sha256.convert(utf8.encode(entry.key)).toString();
         await File(p.join(staging.path, filename)).writeAsBytes(entry.value);
         resources[entry.key] = {
@@ -165,7 +175,7 @@ Future<String> preparePublicationCache(
       descriptor = Map<String, dynamic>.of(descriptor)..remove('directory');
     }
     await checkOriginal();
-    if (cancelled()) throw const FormatException('Book preparation cancelled');
+    if (cancelled()) throw const PublicationException.cancelled();
     descriptor = {...descriptor, 'version': 3, 'id': id, 'format': format};
     await validatePreparedClosure(descriptor, staging);
     if (await target.exists()) await target.delete(recursive: true);

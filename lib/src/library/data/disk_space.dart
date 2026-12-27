@@ -4,6 +4,8 @@ import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 
+import '../../core/operation_failure.dart';
+
 const comicDiskReserveBytes = 64 * 1024 * 1024;
 
 int availableDiskBytes(String directory) {
@@ -59,7 +61,8 @@ void requireComicDiskSpace(String directory, int bytes, {int? available}) {
   if (bytes < 0 ||
       (available ?? availableDiskBytes(directory)) <
           bytes + comicDiskReserveBytes) {
-    throw FileSystemException(
+    throw PublicationFileException(
+      FailureKind.diskFull,
       'Insufficient free disk space for comic pages and cache reserve',
       directory,
     );

@@ -1,11 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import 'app_router.dart';
+import 'app_navigation.dart';
 import 'busybooks_design.dart';
 import 'busybooks_about_dialog.dart';
 import 'busybooks_glyphs.dart';
 import 'busybooks_toast.dart';
+import 'command_menu.dart';
 import 'command_registry.dart';
 import 'localization.dart';
 import 'window_control_service.dart';
@@ -32,21 +33,6 @@ class BusyBooksMainMenuButton extends ConsumerWidget {
     bool current() =>
         ref.read(appRouterProvider).routeInformationProvider.value.uri.path ==
         path;
-    PopupMenuEntry<String> item(String id, IconData icon, {bool? selected}) {
-      final command = registry[id]!;
-      return BusyBooksPopupMenuItem(
-        value: id,
-        label: command.label(context),
-        icon: icon,
-        shortcut: registry[id]!.shortcut?.label,
-        gtkAccelerator: registry[id]!.shortcut?.gtkAccelerator,
-        enabled: registry[id]!.canExecute,
-        checked: selected ?? false,
-        trailingCheck: selected != null,
-        mutuallyExclusive: id != BusyBooksCommandIds.fullScreen,
-      );
-    }
-
     return BusyBooksHeaderPopupMenuButton<String>(
       tooltip: l.mainMenu,
       icon: BusyBooksGlyphs.mainMenu,
@@ -57,17 +43,34 @@ class BusyBooksMainMenuButton extends ConsumerWidget {
         }
       },
       itemBuilder: (_) => [
-        item(BusyBooksCommandIds.open, BusyBooksGlyphs.documentOpen),
-        item(BusyBooksCommandIds.openCollection, BusyBooksGlyphs.folderOpen),
-        item(BusyBooksCommandIds.createCollection, BusyBooksGlyphs.add),
-        const PopupMenuDivider(),
-        item(
-          BusyBooksCommandIds.fullScreen,
-          BusyBooksGlyphs.fullScreen,
-          selected: fullScreen,
+        registry.menuItem(
+          context,
+          BusyBooksCommandIds.open,
+          icon: BusyBooksGlyphs.documentOpen,
+        ),
+        registry.menuItem(
+          context,
+          BusyBooksCommandIds.openCollection,
+          icon: BusyBooksGlyphs.folderOpen,
+        ),
+        registry.menuItem(
+          context,
+          BusyBooksCommandIds.createCollection,
+          icon: BusyBooksGlyphs.add,
         ),
         const PopupMenuDivider(),
-        item(BusyBooksCommandIds.settings, BusyBooksGlyphs.settings),
+        registry.menuItem(
+          context,
+          BusyBooksCommandIds.fullScreen,
+          icon: BusyBooksGlyphs.fullScreen,
+          checked: fullScreen,
+        ),
+        const PopupMenuDivider(),
+        registry.menuItem(
+          context,
+          BusyBooksCommandIds.settings,
+          icon: BusyBooksGlyphs.settings,
+        ),
         BusyBooksPopupMenuItem(
           value: 'about',
           label: l.aboutBusyBooks,

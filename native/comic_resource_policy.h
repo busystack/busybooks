@@ -4,9 +4,20 @@
 #include <cstdint>
 #include <set>
 #include <string>
+#include <stdexcept>
 
 namespace busybooks {
 constexpr uint64_t kMiB = 1024 * 1024;
+// Process exit codes shared with the CBR adapter in comic_book.dart.
+enum class ComicError { damaged = 2, limit = 3, encrypted = 4, unsupported = 5,
+                        diskFull = 6, storage = 7 };
+
+struct ComicFailure final : std::runtime_error {
+  ComicFailure(ComicError reason, const std::string& diagnostic)
+      : std::runtime_error(diagnostic), reason(reason) {}
+  const ComicError reason;
+};
+
 enum class ComicResource { page, info, discard };
 
 inline ComicResource comic_resource(const std::string& name) {
@@ -37,7 +48,7 @@ inline ComicResource comic_resource(const std::string& name) {
       ".wdp", ".hdp", ".dds", ".tga", ".psd"};
   if (pages.count(extension)) return ComicResource::page;
   if (unsupported.count(extension)) {
-    throw std::string("Unsupported comic page image: ") + name;
+    throw ComicFailure(ComicError::unsupported, "Unsupported comic page image: " + name);
   }
   return base == "comicinfo.xml" ? ComicResource::info : ComicResource::discard;
 }
@@ -49,25 +60,25 @@ struct ComicResourceBudget {
   ComicResource add(const std::string& name, uint64_t size) {
     const auto kind = comic_resource(name);
     if (kind == ComicResource::page && ++pages > 10000) {
-      throw std::string("A comic must contain 1 to 10000 supported pages");
+      throw ComicFailure(ComicError::limit, "A comic must contain 1 to 10000 supported pages");
     }
     if (size > 64 * kMiB) {
-      throw std::string("Comic entry resource limit exceeded (64 MiB)");
+      throw ComicFailure(ComicError::limit, "Comic entry resource limit exceeded (64 MiB)");
     }
     if (kind == ComicResource::discard) {
       discarded += size;
       if (discarded > 128 * kMiB) {
-        throw std::string(
+        throw ComicFailure(ComicError::limit,
             "Discarded comic resources exceed the 128 MiB verification budget");
       }
     } else {
       if (kind == ComicResource::info &&
           (size > kMiB || ++metadata > 1)) {
-        throw std::string("ComicInfo.xml must be unique and at most 1 MiB");
+        throw ComicFailure(ComicError::limit, "ComicInfo.xml must be unique and at most 1 MiB");
       }
       retained += size;
       if (retained > 4096 * kMiB) {
-        throw std::string("Comic page resource limit exceeded");
+        throw ComicFailure(ComicError::limit, "Comic page resource limit exceeded");
       }
     }
     return kind;

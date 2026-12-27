@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:path/path.dart' as p;
 import 'package:crypto/crypto.dart';
 
+import '../../core/operation_failure.dart';
 import '../../import_export/data/archive_guard.dart';
 import 'cache_resources.dart';
 import 'file_identity.dart';
@@ -50,17 +51,22 @@ Future<void> prepareEpubCache(
         before.modified != after.modified ||
         before.changed != after.changed ||
         fileInstance(sourcePath) != instance) {
-      throw const FileSystemException(
+      throw const PublicationFileException(
+        FailureKind.changed,
         'Original EPUB changed during cache preparation',
       );
     }
   }
 
   if (before.size > 256 * 1024 * 1024) {
-    throw const FormatException('EPUB exceeds resource limit');
+    throw const PublicationException(
+      FailureKind.limit,
+      'EPUB exceeds resource limit',
+    );
   }
   if (await fileSha256(file, cancelled) != id) {
-    throw const FileSystemException(
+    throw const PublicationFileException(
+      FailureKind.changed,
       'Original EPUB changed during cache preparation',
     );
   }
@@ -117,9 +123,7 @@ Future<void> prepareEpubCache(
     }, (name, maximum) async => archive.read(name, maximumBytes: maximum));
     final resources = <String, Map<String, Object>>{};
     for (final entry in archive.entries.values) {
-      if (cancelled()) {
-        throw const FormatException('EPUB preparation cancelled');
-      }
+      if (cancelled()) throw const PublicationException.cancelled();
       if (entry.filename.endsWith('/')) continue;
       // Case-sensitive logical paths never become filesystem paths.
       final filename = sha256.convert(utf8.encode(entry.filename)).toString();
@@ -171,7 +175,8 @@ Future<void> prepareEpubCache(
         maximum = epubFontBytes;
       }
       if (entry.uncompressedSize > maximum) {
-        throw FormatException(
+        throw PublicationException(
+          FailureKind.limit,
           'EPUB resource exceeds its media limit: ${entry.filename}',
         );
       }
@@ -201,7 +206,7 @@ Future<void> prepareEpubCache(
       };
     }
     await checkOriginal();
-    if (cancelled()) throw const FormatException('EPUB preparation cancelled');
+    if (cancelled()) throw const PublicationException.cancelled();
     if (await target.exists()) await target.delete(recursive: true);
     await staging.rename(target.path);
     await writeSealedCacheIndex(index, {

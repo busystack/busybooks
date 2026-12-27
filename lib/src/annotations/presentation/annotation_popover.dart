@@ -11,6 +11,7 @@ import '../../library/domain/annotation_limits.dart';
 import '../../library/domain/book.dart';
 import '../../reading/application/reader_controller.dart';
 import '../../workspace/workspace_controller.dart';
+import '../application/annotation_commands.dart';
 import '../application/annotation_drafts.dart';
 import 'annotation_actions.dart';
 import 'annotation_presentation.dart';
@@ -264,15 +265,10 @@ final class AnnotationPopoverPresentation {
         await _discard(annotation, notes);
       case final String action when action.startsWith('color:'):
         final color = action.substring('color:'.length);
-        if (!const {'yellow', 'green', 'blue', 'pink'}.contains(color)) return;
-        await ref.read(workspaceControllerProvider.notifier).updateAnnotation(
-          annotation.id,
-          {'color': color},
-          bookId: annotation.bookId,
-        );
-        if (reader.stateBookId == annotation.bookId) {
-          await reader.syncAnnotations();
-        }
+        if (!AnnotationColor.supports(color)) return;
+        await ref
+            .read(annotationCommandsProvider)
+            .changeColor(annotation, color);
     }
   }
 

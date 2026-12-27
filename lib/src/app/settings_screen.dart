@@ -7,7 +7,7 @@ import '../reading/application/reader_controller.dart';
 import '../reading/presentation/appearance_panel.dart';
 import '../search/book_search_session.dart';
 import '../search/book_search_widgets.dart';
-import 'app_router.dart';
+import 'app_navigation.dart';
 import 'app_settings.dart';
 import 'busybooks_design.dart';
 import 'busybooks_glyphs.dart';

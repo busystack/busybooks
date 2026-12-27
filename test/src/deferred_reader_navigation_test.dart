@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:busybooks/src/app/app_settings.dart';
 import 'package:busybooks/src/library/data/library_store.dart';
+import 'package:busybooks/src/library/domain/book.dart';
 import 'package:busybooks/src/reading/application/reader_controller.dart';
 import 'package:busybooks/src/reading/domain/reader_bridge.dart';
 import 'package:busybooks/src/workspace/workspace_controller.dart';
@@ -12,6 +13,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
+import '../support/forwarding_store.dart';
+
 class _Settings implements LocalSettingsStore {
   @override
   Future<Map<String, dynamic>> load() async => {};
@@ -19,28 +22,14 @@ class _Settings implements LocalSettingsStore {
   Future<void> save(Map<String, dynamic> value) async {}
 }
 
-class _GatedStore implements ReadingDataStore {
-  _GatedStore(this.delegate);
-  final ReadingDataStore delegate;
+class _GatedStore extends ForwardingStore {
+  _GatedStore(super.inner);
   Future<void> Function()? beforePrepare;
   @override
-  String get root => delegate.root;
-  @override
-  int get searchRevision => delegate.searchRevision;
-  @override
-  Stream<int> get changes => delegate.changes;
-  @override
-  Stream<Map<String, dynamic>> get progress => delegate.progress;
-  @override
-  Future<dynamic> call(String action, [Object? argument]) async {
-    if (action == 'prepare') await beforePrepare?.call();
-    return delegate.call(action, argument);
+  Future<T> execute<T>(StoreRequest<T> request) async {
+    if (request is PreparePublication) await beforePrepare?.call();
+    return super.execute(request);
   }
-
-  @override
-  void cancel() => delegate.cancel();
-  @override
-  Future<void> close() => delegate.close();
 }
 
 class _Fixture {
@@ -192,17 +181,21 @@ void main() {
     await f.reader.open(f.first);
     await f.ready();
     expect(f.reader.interactive, isTrue);
-    await f.store.call('putAnnotation', {
-      'id': 'annotation-visible',
-      'bookId': f.first,
-      'annotationKind': 'bookmark',
-      'text': '',
-      'note': 'saved',
-      'reference': 'Page 3',
-      'anchor': {'page': 2},
-      'color': 'yellow',
-      'created': 1,
-    });
+    await f.store.execute(
+      InsertAnnotation(
+        ReadingAnnotation({
+          'id': 'annotation-visible',
+          'bookId': f.first,
+          'annotationKind': 'bookmark',
+          'text': '',
+          'note': 'saved',
+          'reference': 'Page 3',
+          'anchor': {'page': 2},
+          'color': 'yellow',
+          'created': 1,
+        }),
+      ),
+    );
     final transferEntered = Completer<void>(),
         transferProceed = Completer<void>();
     f.dispatch = (command) async {
@@ -225,10 +218,9 @@ void main() {
       validateNavigation: () async {
         validations++;
         try {
-          await f.store.call('annotation', {
-            'id': 'annotation-visible',
-            'bookId': f.first,
-          });
+          await f.store.execute(
+            LoadAnnotation('annotation-visible', bookId: f.first),
+          );
           if (!validated.isCompleted) validated.complete();
           return true;
         } on Object {
@@ -237,7 +229,7 @@ void main() {
       },
     );
     await validated.future.timeout(const Duration(seconds: 5));
-    await f.store.call('deleteAnnotation', 'annotation-visible');
+    await f.store.execute(DeleteAnnotation('annotation-visible'));
     transferProceed.complete();
     await transfer;
     await jump;
@@ -261,6 +253,56 @@ void main() {
       expect(f.jumps, isEmpty);
     },
   );
+  test('direct replacement drains the source session and keeps it on dispatch failure', () async {
+    final f = await _Fixture.create();
+    addTearDown(f.dispose);
+    await f.reader.open(f.first);
+    await f.ready();
+    final source = f.reader.sessionId;
+    f.dispatch = (command) async {
+      if (command['action'] == 'cancelAppearance') {
+        throw PlatformException(code: 'rejected');
+      }
+    };
+    final pending = f.reader.deferJump(bookId: f.second, anchor: {'page': 1});
+    await f.reader.open(f.second);
+    await pending.finished;
+    expect(f.reader.sessionId, source);
+    expect(f.state.bookId, f.first);
+    final rejected = f.state.failures[ReaderOperation.open]!;
+    expect(rejected.session, source);
+    expect(rejected.destination, f.second);
+    expect(f.state.failuresFor(f.first), isEmpty);
+    expect(f.state.failuresFor(f.second).single, same(rejected));
+    expect(f.reader.interactive, isTrue);
+
+    // A delayed Retry from the destination cannot reopen it after the
+    // workspace has returned to the source, even with the same renderer.
+    final workspace = f.container.read(workspaceControllerProvider.notifier);
+    workspace.activateLoadedBook(f.first);
+    f.dispatch = null;
+    await f.reader.recover(rejected);
+    expect(f.reader.sessionId, source);
+    expect(f.state.bookId, f.first);
+    expect(f.sessions, [source]);
+
+    workspace.activateLoadedBook(f.second);
+    f.dispatch = (command) async {
+      if (command['action'] != 'flush') return;
+      expect(command['session'], source);
+      await f.event('location', {
+        'anchor': {'page': 0, 'y': 0.7},
+        'progress': 0.3,
+      }, source);
+    };
+    await f.reader.open(f.second);
+    expect(f.state.bookId, f.second);
+    final stored = await f.store.execute(LoadBook(f.first));
+    expect(stored.anchor, {'page': 0, 'y': 0.7});
+    await f.ready();
+    expect(f.jumps, isEmpty);
+  });
+
   test(
     'switch before readiness rejects late opened and target anchor',
     () async {
@@ -406,17 +448,21 @@ void main() {
     () async {
       final f = await _Fixture.create();
       addTearDown(f.dispose);
-      await f.store.call('putAnnotation', {
-        'id': 'annotation-deferred',
-        'bookId': f.first,
-        'annotationKind': 'bookmark',
-        'text': '',
-        'note': 'saved',
-        'reference': 'Page 3',
-        'anchor': {'page': 2},
-        'color': 'yellow',
-        'created': 1,
-      });
+      await f.store.execute(
+        InsertAnnotation(
+          ReadingAnnotation({
+            'id': 'annotation-deferred',
+            'bookId': f.first,
+            'annotationKind': 'bookmark',
+            'text': '',
+            'note': 'saved',
+            'reference': 'Page 3',
+            'anchor': {'page': 2},
+            'color': 'yellow',
+            'created': 1,
+          }),
+        ),
+      );
       final validated = Completer<void>();
       var validations = 0;
       final pending = f.reader.deferJump(
@@ -426,10 +472,9 @@ void main() {
           validations++;
           if (!validated.isCompleted) validated.complete();
           try {
-            await f.store.call('annotation', {
-              'id': 'annotation-deferred',
-              'bookId': f.first,
-            });
+            await f.store.execute(
+              LoadAnnotation('annotation-deferred', bookId: f.first),
+            );
             return true;
           } on Object {
             return false;
@@ -454,7 +499,7 @@ void main() {
       await transferEntered.future;
       final opening = f.event('opened');
       await validated.future;
-      await f.store.call('deleteAnnotation', 'annotation-deferred');
+      await f.store.execute(DeleteAnnotation('annotation-deferred'));
       transferProceed.complete();
       await transfer;
       await opening;

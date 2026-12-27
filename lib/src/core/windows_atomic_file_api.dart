@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'package:ffi/ffi.dart';
 
-import 'atomic_file_writer.dart';
+import 'atomic_file_exceptions.dart';
 
 typedef _MoveNative = Int32 Function(Pointer<Utf16>, Pointer<Utf16>, Uint32);
 typedef _MoveDart = int Function(Pointer<Utf16>, Pointer<Utf16>, int);

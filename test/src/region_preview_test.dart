@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:busybooks/src/library/data/library_store.dart';
 import 'package:busybooks/src/library/data/region_preview.dart';
+import 'package:busybooks/src/library/domain/book.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as image;
 import 'package:path/path.dart' as p;
@@ -18,13 +19,12 @@ void main() {
     try {
       final original = await File('test/fixtures/formats/comic-codecs.cbz')
           .copy(p.join(directory.path, 'original.cbz'));
-      final workspace =
-          await store.call('openPath', {'path': original.path}) as Map;
-      final book = (workspace['books'] as List).single as Map,
-          id = book['id'] as String;
-      final prepared =
-          await store.call('prepare', {'id': id, 'path': original.path}) as Map;
-      final cache = prepared['cacheDirectory'] as String;
+      final workspace = await store.execute(OpenPath(original.path));
+      final book = workspace.books.single, id = book.id;
+      final prepared = await store.execute(
+        PreparePublication(id, original.path),
+      );
+      final cache = prepared.cacheDirectory;
       final index = jsonDecode(await File('$cache.json').readAsString()) as Map;
       await original.delete();
       for (var page = 0; page < (index['pages'] as List).length; page++) {
@@ -37,12 +37,9 @@ void main() {
           'pageId': descriptor['file'],
           'region': [.25, .25, .5, .5],
         };
-        final bytes = await store.call('regionPreview', {
-          'bookId': id,
-          'anchor': anchor,
-        });
+        final bytes = await store.execute(RegionPreview(id, anchor));
         expect(bytes, isNotNull);
-        final thumbnail = image.decodePng(bytes)!;
+        final thumbnail = image.decodePng(bytes!)!;
         expect(thumbnail.width, lessThanOrEqualTo(640));
         expect(thumbnail.height, lessThanOrEqualTo(360));
         expect(bytes.length, lessThanOrEqualTo(1024 * 1024));
@@ -82,13 +79,12 @@ void main() {
           'reference': 'Page ${page + 1}',
           'created': page,
         };
-        await store.call('putAnnotation', annotation);
-        await store.call('regionPreview', {'bookId': id, 'anchor': anchor});
+        await store.execute(InsertAnnotation(ReadingAnnotation(annotation)));
+        await store.execute(RegionPreview(id, anchor));
         expect(
-          (await store.call('annotation', {
-            'id': annotation['id'],
-            'bookId': id,
-          }) as Map)['note'],
+          (await store.execute(
+            LoadAnnotation(annotation['id'] as String, bookId: id),
+          )).note,
           note,
         );
       }
@@ -102,22 +98,16 @@ void main() {
         'region': [.1, .1, .3, .3],
       };
       expect(
-        await store.call('regionPreview', {
-          'bookId': id,
-          'anchor': {...anchor, 'page': 1},
-        }),
+        await store.execute(RegionPreview(id, {...anchor, 'page': 1})),
         isNull,
       );
       final file = File(p.join(cache, first['file'] as String));
       final tampered = await file.readAsBytes();
       tampered[tampered.length ~/ 2] ^= 1;
       await file.writeAsBytes(tampered);
+      expect(await store.execute(RegionPreview(id, anchor)), isNull);
       expect(
-        await store.call('regionPreview', {'bookId': id, 'anchor': anchor}),
-        isNull,
-      );
-      expect(
-        (await store.call('annotations', id) as List).length,
+        (await store.execute(LoadAnnotations(id))).length,
         (index['pages'] as List).length,
       );
       await expectLater(

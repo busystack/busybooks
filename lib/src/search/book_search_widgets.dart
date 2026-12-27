@@ -7,29 +7,19 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../app/busybooks_design.dart';
-import '../app/app_router.dart';
+import '../app/app_navigation.dart';
 import '../app/busybooks_glyphs.dart';
 import '../app/busybooks_search_field.dart';
 import '../app/busybooks_toast.dart';
 import '../app/command_registry.dart';
 import '../app/localization.dart';
 import '../app/product_actions.dart';
-import '../book_workspace/application/book_sidebar_controller.dart';
 import '../book_workspace/application/book_presentation.dart';
 import '../library/application/collection_view_controller.dart';
+import '../library/domain/book.dart';
 import '../book_workspace/presentation/book_navigation.dart';
 import '../reading/application/reader_controller.dart';
 import 'book_search_session.dart';
-
-const searchCategoryCommands = {
-  BusyBooksCommandIds.searchBookText: BookSearchCategory.bookText,
-  BusyBooksCommandIds.searchAnnotations: BookSearchCategory.annotations,
-  BusyBooksCommandIds.searchBookmarks: BookSearchCategory.bookmarks,
-  BusyBooksCommandIds.searchChapters: BookSearchCategory.chapters,
-  BusyBooksCommandIds.searchBooks: BookSearchCategory.books,
-  BusyBooksCommandIds.searchRecent: BookSearchCategory.recent,
-  BusyBooksCommandIds.commandPalette: BookSearchCategory.actions,
-};
 
 String bookSearchCategoryLabel(
   BuildContext context,
@@ -136,7 +126,7 @@ Future<void> _activate(
       wantsPassage =
           (passage ?? state.category == BookSearchCategory.bookmarks) &&
           (result.book?.available == true ||
-              result.book?.status == 'unverified');
+              result.book?.source.status == BookAvailability.unverified);
       targetRoute = readingRoute(targetBookId);
     case BookMetadataSearchResult():
       targetBookId = result.book.id;
@@ -165,8 +155,9 @@ Future<void> _activate(
   }
   bool current() =>
       operationContext.mounted && search.accepts(result, generation);
+  Future<bool> validate() => search.validateResult(result, generation);
   try {
-    if (!await search.validateResult(result, generation) || !current()) {
+    if (!await validate() || !current()) {
       if (context.mounted) {
         BusyBooksToastOverlay.show(
           context,
@@ -178,6 +169,21 @@ Future<void> _activate(
     }
     if (!context.mounted) return;
     await runAppAction(operationContext, () async {
+      Future<bool> openPassage(
+        String id,
+        Map<String, dynamic> anchor, {
+        String? annotationId,
+      }) => openReading(
+        operationContext,
+        ref,
+        id,
+        anchor: anchor,
+        annotationId: annotationId,
+        canActivate: current,
+        validateActivation: validate,
+        onDeferred: search.retainDeferredActivation,
+      );
+
       switch (result) {
         case BookTextSearchResult():
           final reader = container.read(readerControllerProvider.notifier);
@@ -186,41 +192,20 @@ Future<void> _activate(
             search.retry();
             return;
           }
-          await openReading(
-            operationContext,
-            ref,
-            result.bookId,
-            anchor: result.anchor,
-            canActivate: current,
-            validateActivation: () => search.validateResult(result, generation),
-            onDeferred: search.retainDeferredActivation,
-          );
-          if (current()) search.didActivateResult(result);
+          if (await openPassage(result.bookId, result.anchor) && current()) {
+            search.didActivateResult(result);
+          }
         case ChapterSearchResult():
-          if (result.chapter.destination != null) {
-            await openReading(
-              operationContext,
-              ref,
-              result.bookId,
-              anchor: result.chapter.destination,
-              canActivate: current,
-              validateActivation: () =>
-                  search.validateResult(result, generation),
-              onDeferred: search.retainDeferredActivation,
-            );
+          final destination = result.chapter.destination;
+          if (destination != null) {
+            await openPassage(result.bookId, destination);
           }
         case AnnotationSearchResult():
           if (wantsPassage) {
-            await openReading(
-              operationContext,
-              ref,
-              targetBookId!,
-              anchor: result.annotation.anchor,
+            await openPassage(
+              result.annotation.bookId,
+              result.annotation.anchor,
               annotationId: result.annotation.id,
-              canActivate: current,
-              validateActivation: () =>
-                  search.validateResult(result, generation),
-              onDeferred: search.retainDeferredActivation,
             );
           } else {
             await showAnnotations(
@@ -231,10 +216,9 @@ Future<void> _activate(
               capturedAnnotation: result.annotation,
               originalUnavailable:
                   result.book?.available == false &&
-                  result.book?.status != 'unverified',
+                  result.book?.source.status != BookAvailability.unverified,
               canActivate: current,
-              validateActivation: () =>
-                  search.validateResult(result, generation),
+              validateActivation: validate,
               onDeferred: search.retainDeferredActivation,
             );
           }
@@ -245,7 +229,7 @@ Future<void> _activate(
             ref,
             result.book,
             canActivate: current,
-            validateActivation: () => search.validateResult(result, generation),
+            validateActivation: validate,
           );
           if (narrow && current()) {
             await container
@@ -259,7 +243,7 @@ Future<void> _activate(
             ref,
             result.resource,
             canActivate: current,
-            validateActivation: () => search.validateResult(result, generation),
+            validateActivation: validate,
           );
           if (narrow && current()) {
             final id = result.resource.bookId;
@@ -280,8 +264,8 @@ Future<void> _activate(
           final command = registry?[result.command.id];
           if (current() &&
               result.available &&
-              command?.visible() == true &&
-              command!.canExecute) {
+              command != null &&
+              command.canExecute) {
             search.close(restoreFocus: false);
             await registry!.execute(command.id);
           }
@@ -562,7 +546,7 @@ String bookMetadataSearchContext(
     result.book.referencePath,
   ].where((s) => s.isNotEmpty).toList();
   final visible = [result.book.title, ...fields].join('\n');
-  final excerpt = result.match?['text'] as String?;
+  final excerpt = result.excerpt;
   if (query.isNotEmpty &&
       excerpt != null &&
       !RegExp(
@@ -697,7 +681,7 @@ class _BookSearchResultListState extends ConsumerState<BookSearchResultList> {
             result.book?.referencePath ?? '',
             result.annotation.reference,
           ].where((s) => s.isNotEmpty).join(' · '),
-          result.annotation.kind == 'bookmark'
+          result.annotation.kind == AnnotationKind.bookmark
               ? BusyBooksGlyphs.bookmark
               : BusyBooksGlyphs.annotations,
           true,
@@ -796,7 +780,7 @@ class _BookSearchResultListState extends ConsumerState<BookSearchResultList> {
                   label: l.reading,
                   enabled:
                       result.book?.available == true ||
-                      result.book?.status == 'unverified',
+                      result.book?.source.status == BookAvailability.unverified,
                 ),
                 if (result.book?.available != true)
                   BusyBooksPopupMenuItem(value: 'locate', label: l.locateBook),

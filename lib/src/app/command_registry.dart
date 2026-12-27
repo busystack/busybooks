@@ -9,7 +9,22 @@ import 'localization.dart';
 import 'shortcut_binding.dart';
 
 typedef BusyBooksCommandCallback = FutureOr<void> Function();
-typedef BusyBooksCommandPredicate = bool Function();
+
+enum CommandAvailability {
+  hidden,
+  disabled,
+  enabled;
+
+  static CommandAvailability showIf(bool condition) =>
+      condition ? enabled : hidden;
+  static CommandAvailability enableIf(bool condition) =>
+      condition ? enabled : disabled;
+}
+
+typedef CommandPolicy = CommandAvailability Function(
+  String id,
+  BusyBooksCommandScope scope,
+);
 typedef BusyBooksCommandLabel = String Function(BuildContext context);
 typedef BusyBooksCommandDescription = String? Function(BuildContext context);
 
@@ -19,7 +34,7 @@ class BusyBooksCommandIntent extends Intent {
   final String commandId;
 }
 
-enum BusyBooksCommandScope { application, documentView, sidebar, textEditing }
+enum BusyBooksCommandScope { application, documentView }
 
 @immutable
 class BusyBooksCommand {
@@ -33,8 +48,7 @@ class BusyBooksCommand {
     this.description,
     this.disabledReason,
     this.execute,
-    this.enabled = _always,
-    this.visible = _always,
+    this.policy,
   });
 
   final String id;
@@ -55,18 +69,19 @@ class BusyBooksCommand {
         description: description,
         disabledReason: disabledReason,
         execute: execute,
-        enabled: enabled,
-        visible: visible,
+        policy: policy,
       );
   final BusyBooksCommandDescription? description;
   final BusyBooksCommandDescription? disabledReason;
   final BusyBooksCommandCallback? execute;
-  final BusyBooksCommandPredicate enabled;
-  final BusyBooksCommandPredicate visible;
+  final CommandPolicy? policy;
 
-  bool get canExecute => execute != null && enabled();
+  CommandAvailability get availability =>
+      policy?.call(id, scope) ?? CommandAvailability.enabled;
 
-  static bool _always() => true;
+  bool visible() => availability != CommandAvailability.hidden;
+  bool get canExecute =>
+      execute != null && availability == CommandAvailability.enabled;
 }
 
 class BusyBooksCommandRegistryScope extends InheritedWidget {
@@ -188,17 +203,23 @@ class BusyBooksCommandRegistry {
 
   /// Native content has document focus. Prefer its enabled effective command
   /// over an application binding, and never stop at a disabled scope.
-  BusyBooksCommand? commandForNativeBinding(BusyBooksKeyBinding binding) {
-    final candidates = commands.where((c) => c.canExecute).toList()
-      ..sort((a, b) => b.scope.index.compareTo(a.scope.index));
-    for (final command in candidates) {
-      if (activators(command.id)
-          .whereType<SingleActivator>()
-          .any((a) => BusyBooksKeyBinding.fromActivator(a) == binding)) {
-        return command;
+  BusyBooksCommand? commandForNativeBinding(
+    BusyBooksKeyBinding binding, {
+    bool repeat = false,
+  }) {
+    BusyBooksCommand? best;
+    for (final command in commands) {
+      if (best != null && command.scope.index <= best.scope.index) continue;
+      if (activators(command.id).whereType<SingleActivator>().any(
+            (a) =>
+                (!repeat || a.includeRepeats) &&
+                BusyBooksKeyBinding.fromActivator(a) == binding,
+          ) &&
+          command.canExecute) {
+        best = command;
       }
     }
-    return null;
+    return best;
   }
 
   Future<bool> execute(String id) async {
@@ -218,9 +239,9 @@ class BusyBooksCommandRegistry {
     return {
       for (final command in commands)
         if (scopes.contains(command.scope) &&
-            command.visible() &&
             command.shortcut != null &&
-            !excludedIds.contains(command.id))
+            !excludedIds.contains(command.id) &&
+            command.visible())
           for (final activator in activators(command.id))
             activator: intentFor(command.id),
     };
@@ -329,29 +350,26 @@ abstract final class BusyBooksCommandCatalog {
   static BusyBooksCommandRegistry create({
     Map<String, BusyBooksCommandCallback> executions = const {},
     Map<String, BusyBooksCommandLabel> labels = const {},
-    Map<String, BusyBooksCommandPredicate> enabled = const {},
-    Map<String, BusyBooksCommandPredicate> visible = const {},
+    CommandPolicy? policy,
     Map<String, BusyBooksCommandDescription> disabledReasons = const {},
   }) {
     BusyBooksCommand command(
       String id,
       String Function(BuildContext) label,
-      LogicalKeyboardKey key, {
+      LogicalKeyboardKey? key, {
       bool control = false,
       bool alt = false,
       bool shift = false,
       bool reader = true,
+      BusyBooksCommandLabel? category,
     }) {
-      final binding = BusyBooksKeyBinding(
-        key,
-        control: control,
-        alt: alt,
-        shift: shift,
-      );
+      final binding = key == null
+          ? null
+          : BusyBooksKeyBinding(key, control: control, alt: alt, shift: shift);
       return BusyBooksCommand(
         id: id,
         label: labels[id] ?? label,
-        category: (c) => reader ? c.l10n.reader : c.l10n.workspace,
+        category: category ?? (c) => reader ? c.l10n.reader : c.l10n.workspace,
         scope: reader
             ? BusyBooksCommandScope.documentView
             : BusyBooksCommandScope.application,
@@ -361,27 +379,23 @@ abstract final class BusyBooksCommandCatalog {
           BusyBooksCommandIds.searchRecent,
         }.contains(id),
         disabledReason: disabledReasons[id],
-        shortcut: BusyBooksShortcutDefinition(
-          label: binding.label,
-          activator: binding.activator,
-        ),
+        shortcut: binding == null
+            ? null
+            : BusyBooksShortcutDefinition(
+                label: binding.label,
+                activator: binding.activator,
+              ),
         execute: executions[id],
-        enabled: enabled[id] ?? () => true,
-        visible: visible[id] ?? () => true,
+        policy: policy,
       );
     }
 
     return BusyBooksCommandRegistry([
-      BusyBooksCommand(
-        id: BusyBooksCommandIds.bookProperties,
-        label:
-            labels[BusyBooksCommandIds.bookProperties] ??
-            (c) => c.l10n.properties,
+      command(
+        BusyBooksCommandIds.bookProperties,
+        (c) => c.l10n.properties,
+        null,
         category: (c) => c.l10n.book,
-        scope: BusyBooksCommandScope.documentView,
-        execute: executions[BusyBooksCommandIds.bookProperties],
-        enabled: enabled[BusyBooksCommandIds.bookProperties] ?? () => true,
-        visible: visible[BusyBooksCommandIds.bookProperties] ?? () => true,
       ),
       command(
         BusyBooksCommandIds.moveBook,
@@ -442,15 +456,7 @@ abstract final class BusyBooksCommandCatalog {
           (BuildContext c) => c.l10n.searchChapters,
         ),
       ])
-        BusyBooksCommand(
-          id: id,
-          label: labels[id] ?? label,
-          category: (c) => c.l10n.search,
-          scope: BusyBooksCommandScope.application,
-          execute: executions[id],
-          enabled: enabled[id] ?? () => true,
-          visible: visible[id] ?? () => true,
-        ),
+        command(id, label, null, reader: false, category: (c) => c.l10n.search),
       command(
         BusyBooksCommandIds.sidebar,
         (c) => c.l10n.sidebar,
@@ -468,14 +474,11 @@ abstract final class BusyBooksCommandCatalog {
         LogicalKeyboardKey.f3,
         shift: true,
       ),
-      BusyBooksCommand(
-        id: BusyBooksCommandIds.addRegion,
-        label: (c) => c.l10n.addRegion,
+      command(
+        BusyBooksCommandIds.addRegion,
+        (c) => c.l10n.addRegion,
+        null,
         category: (c) => c.l10n.book,
-        scope: BusyBooksCommandScope.documentView,
-        execute: executions[BusyBooksCommandIds.addRegion],
-        enabled: enabled[BusyBooksCommandIds.addRegion] ?? () => true,
-        visible: visible[BusyBooksCommandIds.addRegion] ?? () => true,
       ),
       command(
         BusyBooksCommandIds.open,
@@ -496,17 +499,7 @@ abstract final class BusyBooksCommandCatalog {
           true,
         ),
       ])
-        BusyBooksCommand(
-          id: id,
-          label: labels[id] ?? label,
-          category: (c) => reader ? c.l10n.reader : c.l10n.workspace,
-          scope: reader
-              ? BusyBooksCommandScope.documentView
-              : BusyBooksCommandScope.application,
-          execute: executions[id],
-          enabled: enabled[id] ?? () => true,
-          visible: visible[id] ?? () => true,
-        ),
+        command(id, label, null, reader: reader),
       command(
         BusyBooksCommandIds.welcome,
         (c) => c.l10n.welcome,
@@ -556,35 +549,24 @@ abstract final class BusyBooksCommandCatalog {
         (c) => c.l10n.searchBook,
         LogicalKeyboardKey.keyF,
         control: true,
-        reader: true,
       ),
       command(
         BusyBooksCommandIds.outline,
         (c) => c.l10n.outline,
         LogicalKeyboardKey.keyT,
         control: true,
-        reader: true,
       ),
       for (final (id, label) in [
         (BusyBooksCommandIds.thumbnails, (BuildContext c) => c.l10n.thumbnails),
         (BusyBooksCommandIds.readerBooks, (BuildContext c) => c.l10n.books),
       ])
-        BusyBooksCommand(
-          id: id,
-          label: labels[id] ?? label,
-          category: (c) => c.l10n.reader,
-          scope: BusyBooksCommandScope.documentView,
-          execute: executions[id],
-          enabled: enabled[id] ?? () => true,
-          visible: visible[id] ?? () => true,
-        ),
+        command(id, label, null),
       command(
         BusyBooksCommandIds.annotations,
         (c) => c.l10n.annotations,
         LogicalKeyboardKey.keyH,
         control: true,
         shift: true,
-        reader: true,
       ),
       command(
         BusyBooksCommandIds.appearance,
@@ -592,28 +574,24 @@ abstract final class BusyBooksCommandCatalog {
         LogicalKeyboardKey.keyA,
         control: true,
         shift: true,
-        reader: true,
       ),
       command(
         BusyBooksCommandIds.bookmark,
         (c) => c.l10n.bookmark,
         LogicalKeyboardKey.keyB,
         control: true,
-        reader: true,
       ),
       command(
         BusyBooksCommandIds.highlight,
         (c) => c.l10n.highlight,
         LogicalKeyboardKey.keyH,
         control: true,
-        reader: true,
       ),
       command(
         BusyBooksCommandIds.dictionary,
         (c) => c.l10n.dictionary,
         LogicalKeyboardKey.keyD,
         control: true,
-        reader: true,
       ),
       command(
         BusyBooksCommandIds.readAloud,
@@ -621,33 +599,28 @@ abstract final class BusyBooksCommandCatalog {
         LogicalKeyboardKey.keyS,
         control: true,
         shift: true,
-        reader: true,
       ),
       command(
         BusyBooksCommandIds.next,
         (c) => c.l10n.nextPage,
         LogicalKeyboardKey.pageDown,
-        reader: true,
       ),
       command(
         BusyBooksCommandIds.previous,
         (c) => c.l10n.previousPage,
         LogicalKeyboardKey.pageUp,
-        reader: true,
       ),
       command(
         BusyBooksCommandIds.back,
         (c) => c.l10n.readingBack,
         LogicalKeyboardKey.arrowLeft,
         alt: true,
-        reader: true,
       ),
       command(
         BusyBooksCommandIds.forward,
         (c) => c.l10n.readingForward,
         LogicalKeyboardKey.arrowRight,
         alt: true,
-        reader: true,
       ),
       command(
         BusyBooksCommandIds.fullScreen,
@@ -677,7 +650,6 @@ abstract final class BusyBooksCommandCatalog {
         LogicalKeyboardKey.keyE,
         control: true,
         shift: true,
-        reader: true,
       ),
     ]);
   }

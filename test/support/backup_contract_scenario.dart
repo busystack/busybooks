@@ -3,11 +3,13 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:archive/archive_io.dart';
+import 'package:busybooks/src/core/reading_preferences.dart';
+import 'package:busybooks/src/library/data/library_store.dart';
+import 'package:busybooks/src/library/domain/book.dart';
+import 'package:busybooks/src/library/domain/book_edit.dart';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
-import 'package:busybooks/src/library/data/library_store.dart';
-import 'package:busybooks/src/core/reading_preferences.dart';
 
 Future<Map<String, dynamic>> runBackupContractScenario() async {
   const recordLimit = 100000, byteLimit = 128 * 1024 * 1024;
@@ -54,14 +56,12 @@ Future<Map<String, dynamic>> runBackupContractScenario() async {
   Future<void> rejected(ReadingDataStore store, String path) async {
     final before = await sha256.bind(File(path).openRead()).first;
     final sourceBefore = logicalReadingDigest(store.root);
-    final pending = await store.call('pendingPreferences');
+    final pending = await store.execute(const PendingPreferences());
     var failed = false;
     try {
-      await store.call('backup', {
-        'path': path,
-        'preferences': {'theme': 'dark'},
-        'overwrite': true,
-      });
+      await store.execute(
+        CreateBackup(path, preferences: {'theme': 'dark'}, overwrite: true),
+      );
     } on StateError catch (error) {
       if (!error.message.toString().contains('Reading-data backup exceeds')) {
         rethrow;
@@ -78,7 +78,8 @@ Future<Map<String, dynamic>> runBackupContractScenario() async {
       'previous backup preserved',
     );
     check(
-      jsonEncode(await store.call('pendingPreferences')) == jsonEncode(pending),
+      jsonEncode((await store.execute(const PendingPreferences()))?.values) ==
+          jsonEncode(pending?.values),
       'settings replay unchanged',
     );
   }
@@ -87,27 +88,18 @@ Future<Map<String, dynamic>> runBackupContractScenario() async {
     final file = await File('test/fixtures/text.pdf')
         .copy(p.join(owned.path, '${p.basename(root)}.pdf'));
     final store = await ReadingDataStore.open(root);
-    final id =
-        (((await store.call('openPath', {'path': file.path})) as Map)['books']
-                    as List)
-                .single['id']
-            as String;
-    final collection = await store.call('createCollection', {
-      'name': 'Contract collection',
-    }) as Map;
-    await store.call('addBooks', {
-      'collectionId': collection['id'],
-      'paths': [file.path],
-    });
-    await store.call('updateBook', {
-      'id': id,
-      'changes': {
-        'read': 123,
-        'progress': .25,
-        'state': 'reading',
-        'anchor': {'page': 0},
-      },
-    });
+    final id = ((await store.execute(OpenPath(file.path))).books).single.id;
+    final collection = await store.execute(
+      CreateCollection('Contract collection'),
+    );
+    await store.execute(AddBooks(collection.id, [file.path]));
+    await store.execute(
+      SaveReading.position(
+        id,
+        ReadingPosition(anchor: {'page': 0}, progress: .25),
+        at: 123,
+      ),
+    );
     await file.delete();
     return (store, id);
   }
@@ -121,40 +113,36 @@ Future<Map<String, dynamic>> runBackupContractScenario() async {
   ) async {
     final restored = await ReadingDataStore.open(root);
     try {
-      final prefs = await restored.call('restore', archive) as Map;
+      final prefs = await restored.execute(RestoreBackup(archive));
       check(
-        jsonEncode(prefs) ==
+        jsonEncode(prefs.values) ==
             jsonEncode(normalizeAppPreferences({'theme': 'dark'})),
         'all preferences round trip',
       );
       check(
-        (await restored.call('pendingPreferences') as Map)['theme'] == 'dark',
+        (await restored.execute(const PendingPreferences()))!.values['theme'] ==
+            'dark',
         'replay awaits acknowledgement',
       );
-      final book = await restored.call('book', id) as Map;
+      final book = await restored.execute(LoadBook(id));
       check(
-        book['read'] == 123 &&
-            book['progress'] == .25 &&
-            book['anchor']['page'] == 0,
+        book.read == 123 && book.progress == .25 && book.anchor!['page'] == 0,
         'reading state round trip',
       );
-      final collections = await restored.call('collections') as List;
+      final collections = await restored.execute(const ListCollections());
       final collection = collections.singleWhere(
-        (c) => c['name'] == 'Contract collection',
+        (c) => c.name == 'Contract collection',
       );
-      final members =
-          (await restored.call('openCollection', {
-                'id': collection['id'],
-                'recordRecent': false,
-              }) as Map)['books']
-              as List;
+      final members = (await restored.execute(
+        OpenCollection(collection.id, recordRecent: false),
+      )).books;
       check(
-        members.single['id'] == id && members.single['path'] == book['path'],
+        members.single.id == id && members.single.path == book.path,
         'membership and missing location references',
       );
-      await restored.call('acknowledgePreferences');
+      await restored.execute(const AcknowledgePreferences(null));
       check(
-        await restored.call('pendingPreferences') == null,
+        await restored.execute(const PendingPreferences()) == null,
         'acknowledgement',
       );
     } finally {
@@ -189,21 +177,22 @@ Future<Map<String, dynamic>> runBackupContractScenario() async {
     final initialValue = await initial(root);
     active = initialValue.$1;
     final id = initialValue.$2;
-    await active.call('putAnnotation', {
-      'id': 'annotation-contract',
-      'bookId': id,
-      'annotationKind': 'bookmark',
-      'anchor': {'page': 0},
-      'text': '',
-      'note': 'Private note',
-      'color': 'yellow',
-      'created': 1,
-    });
+    await active.execute(
+      InsertAnnotation(
+        ReadingAnnotation({
+          'id': 'annotation-contract',
+          'bookId': id,
+          'annotationKind': 'bookmark',
+          'anchor': {'page': 0},
+          'text': '',
+          'note': 'Private note',
+          'color': 'yellow',
+          'created': 1,
+        }),
+      ),
+    );
     final target = p.join(owned.path, 'counts.busybooks');
-    await active.call('backup', {
-      'path': target,
-      'preferences': {'theme': 'dark'},
-    });
+    await active.execute(CreateBackup(target, preferences: {'theme': 'dark'}));
     final base = (await manifest(target))['records'] as List;
     await active.close();
     active = null;
@@ -246,11 +235,9 @@ Future<Map<String, dynamic>> runBackupContractScenario() async {
       }
       active = await ReadingDataStore.open(root);
       if (size <= recordLimit) {
-        await active.call('backup', {
-          'path': target,
-          'preferences': {'theme': 'dark'},
-          'overwrite': true,
-        });
+        await active.execute(
+          CreateBackup(target, preferences: {'theme': 'dark'}, overwrite: true),
+        );
         check(
           ((await manifest(target))['records'] as List).length == size,
           'combined record boundary $size',
@@ -265,7 +252,7 @@ Future<Map<String, dynamic>> runBackupContractScenario() async {
       } else {
         await rejected(active, target);
         check(
-          (await active.call('collections') as List).length ==
+          (await active.execute(const ListCollections())).length ==
               size - (base.length - 1),
           'rejected export keeps source collections',
         );
@@ -278,10 +265,9 @@ Future<Map<String, dynamic>> runBackupContractScenario() async {
     active = byteInitial.$1;
     final byteId = byteInitial.$2;
     final byteTarget = p.join(owned.path, 'bytes.busybooks');
-    await active.call('backup', {
-      'path': byteTarget,
-      'preferences': {'theme': 'dark'},
-    });
+    await active.execute(
+      CreateBackup(byteTarget, preferences: {'theme': 'dark'}),
+    );
     final byteManifest = await manifest(byteTarget);
     final rows = List<Map<String, dynamic>>.generate(
       135,
@@ -332,19 +318,19 @@ Future<Map<String, dynamic>> runBackupContractScenario() async {
       if (size > byteLimit - 1) {
         final last = rows.last;
         last['note'] = '${last['note']}X';
-        await active.call('updateAnnotation', {
-          'id': last['id'],
-          'bookId': byteId,
-          'changes': {'note': last['note']},
-        });
+        await active.execute(
+          UpdateAnnotation(last['id'], NoteEdit(last['note']), bookId: byteId),
+        );
       }
       final sourceBefore = logicalReadingDigest(byteRoot);
       if (size <= byteLimit) {
-        await active.call('backup', {
-          'path': byteTarget,
-          'preferences': {'theme': 'dark'},
-          'overwrite': true,
-        });
+        await active.execute(
+          CreateBackup(
+            byteTarget,
+            preferences: {'theme': 'dark'},
+            overwrite: true,
+          ),
+        );
         check(await encodedSize(byteTarget) == size, 'encoded boundary $size');
         final restoredRoot = p.join(owned.path, 'byte-restored-$size');
         await restoreAndCheck(

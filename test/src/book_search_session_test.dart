@@ -4,27 +4,34 @@ import 'package:busybooks/l10n/generated/app_localizations.dart';
 import 'package:busybooks/src/app/app_router.dart';
 import 'package:busybooks/src/app/app_theme.dart';
 import 'package:busybooks/src/app/busybooks_design.dart';
-import 'package:busybooks/src/book_workspace/application/book_sidebar_controller.dart';
-import 'package:busybooks/src/book_workspace/application/book_presentation.dart';
 import 'package:busybooks/src/app/command_registry.dart';
+import 'package:busybooks/src/book_workspace/application/book_presentation.dart';
+import 'package:busybooks/src/book_workspace/application/book_sidebar_controller.dart';
 import 'package:busybooks/src/library/data/library_store.dart';
+import 'package:busybooks/src/library/data/reading_search.dart';
 import 'package:busybooks/src/library/domain/book.dart';
 import 'package:busybooks/src/reading/application/reader_controller.dart';
 import 'package:busybooks/src/reading/domain/publication_outline.dart';
 import 'package:busybooks/src/search/book_search_session.dart';
 import 'package:busybooks/src/search/book_search_widgets.dart';
+import 'package:busybooks/src/search/saved_search.dart';
 import 'package:busybooks/src/workspace/workspace_controller.dart';
 import 'package:busybooks/src/workspace/workspace_model.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 const _first =
     'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const _second =
     'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
-Book _book(String id) =>
-    Book({'id': id, 'title': 'Book $id', 'format': 'pdf', 'path': '/$id.pdf'});
+Map<String, dynamic> _bookRow(String id) => {
+  'id': id,
+  'title': 'Book $id',
+  'format': 'pdf',
+  'path': '/$id.pdf',
+};
+Book _book(String id) => Book({..._bookRow(id), 'status': 'available'});
 
 class _Workspace extends WorkspaceController {
   _Workspace(this.initial);
@@ -42,25 +49,37 @@ class _Reader extends ReaderController {
 }
 
 class _Sidebar extends BookSidebarController {
-  _Sidebar(super.bookId);
+  _Sidebar(super.bookId)
+    : super(reader: (ref) => ref.read(readerControllerProvider.notifier));
   @override
   BookSidebarState build() => const BookSidebarState();
   void replaceOutline(PublicationOutline outline) =>
       state = state.copy(outline: outline, outlineStatus: 'ready');
 }
 
-Map<String, dynamic> _passageRow({String id = 'target', int page = 1}) => {
-  'book': _book(_second).data,
-  'annotation': {
+SavedMatch _metadataRow(String id) => SavedMatch(
+  book: Book(_bookRow(id)),
+  sourceDigest: id,
+  match: readingSearchExcerpt('Book', (field: 'title', start: 0, end: 4)),
+);
+
+SavedMatch _passageRow({
+  String id = 'target',
+  int page = 1,
+  String kind = 'bookmark',
+}) => SavedMatch(
+  book: Book(_bookRow(_second)),
+  annotation: ReadingAnnotation({
     'id': id,
     'bookId': _second,
-    'annotationKind': 'bookmark',
+    'annotationKind': kind,
     'text': 'needle',
     'note': '',
     'anchor': {'page': page},
-  },
-  'sourceDigest': id,
-};
+  }),
+  sourceDigest: id,
+  match: readingSearchExcerpt('needle', (field: 'text', start: 0, end: 6)),
+);
 
 class _OccurrenceReader extends _Reader {
   int revision = 0, total = 1201;
@@ -80,19 +99,20 @@ class _OccurrenceReader extends _Reader {
     revision++;
     dispatched.add(query);
     state = state.copy(
-      query: query,
-      searching: false,
-      searchStatus: 'done',
-      searchTotal: total,
-      searchOffset: offset,
-      matches: [
-        for (var i = offset; i < offset + limit && i < total; i++)
-          {
-            'anchor': {'page': i},
-            'excerpt': query,
-            'index': i,
-          },
-      ],
+      search: PublicationSearchState(
+        query: query,
+        phase: SearchPhase.done,
+        total: total,
+        offset: offset,
+        matches: [
+          for (var i = offset; i < offset + limit && i < total; i++)
+            {
+              'anchor': {'page': i},
+              'excerpt': query,
+              'index': i,
+            },
+        ],
+      ),
     );
   }
 
@@ -142,17 +162,19 @@ class _SearchFailureReader extends _LoadingReader {
     }
     revision++;
     dispatched.add(query);
-    state = state.copy(query: query, searchStatus: 'error');
+    state = state.copy(
+      search: PublicationSearchState(query: query, phase: SearchPhase.error),
+    );
   }
 }
 
 class _SearchStore implements ReadingDataStore {
   final updates = StreamController<int>.broadcast(sync: true);
-  final requests = <Map<String, dynamic>>[];
+  final requests = <SearchRecords>[];
   final cancelled = <String>[];
-  List<Map<String, dynamic>> rows = [];
+  List<SavedMatch> rows = [];
   Completer<void>? gate;
-  final pages = <Object>[];
+  final pages = <SavedSearchPage Function()>[];
   @override
   int searchRevision = 0;
   @override
@@ -160,45 +182,48 @@ class _SearchStore implements ReadingDataStore {
   @override
   Stream<int> get changes => updates.stream;
   @override
-  Stream<Map<String, dynamic>> get progress => const Stream.empty();
+  Stream<WorkspaceProgress> get progress => const Stream.empty();
   void changed() => updates.add(++searchRevision);
   @override
-  Future<dynamic> call(String action, [Object? argument]) async {
-    if (action == 'cancelSearch') {
-      cancelled.add(argument as String);
-      return null;
+  Future<T> execute<T>(StoreRequest<T> request) async {
+    if (request is ValidateSearchResult) return rows.isNotEmpty as T;
+    if (request case SearchRecords search) {
+      requests.add(search);
+    } else {
+      throw StateError(request.name);
     }
-    if (action == 'validateSearchResult') return rows.firstOrNull;
-    if (action != 'searchRecords') throw StateError(action);
-    requests.add(Map<String, dynamic>.from(argument as Map));
     final pending = gate;
     if (pending != null) await pending.future;
-    if (pages.isNotEmpty) {
-      final page = pages.removeAt(0);
-      if (page is Map<String, dynamic>) return page;
-      throw page;
-    }
-    return {
-      'results': List.of(rows),
-      'hasMore': false,
-      'cursor': null,
-      'sourceRevision': searchRevision,
-    };
+    if (pages.isNotEmpty) return pages.removeAt(0)() as T;
+    final SavedSearchPage response = (
+      results: List<SavedMatch>.unmodifiable(rows),
+      scanned: rows.length,
+      hasMore: false,
+      cursor: null,
+      sourceRevision: searchRevision,
+    );
+    return response as T;
   }
 
   @override
   void cancel() => throw StateError('Search must not cancel unrelated work');
+  @override
+  Future<void> cancelPreparation() async => cancel();
+  @override
+  Future<void> cancelRecordSearch(String token) async => cancelled.add(token);
+
   @override
   Future<void> close() => updates.close();
 }
 
 class _Fixture {
   _Fixture({
-    WorkspaceState state = const WorkspaceState(),
+    WorkspaceState state = const WorkspaceState.empty(),
     ReaderController? reader,
   }) {
     container = ProviderContainer(
       overrides: [
+        busyBooksRouting,
         readingDataStoreProvider.overrideWithValue(store),
         workspaceControllerProvider.overrideWith(() => _Workspace(state)),
         readerControllerProvider.overrideWith(() => reader ?? _Reader()),
@@ -255,7 +280,7 @@ BookActionSearchResult _action(
     category: (_) => category,
     scope: BusyBooksCommandScope.application,
     execute: () {},
-    enabled: () => enabled,
+    policy: (_, _) => CommandAvailability.enableIf(enabled),
   ),
   title,
   category: category,
@@ -440,16 +465,14 @@ void main() {
   test('Enter flushes debounce and awaits exactly the owned request', () async {
     final f = _Fixture();
     addTearDown(f.close);
-    f.store.rows = [
-      {'book': _book(_first).data, 'sourceDigest': 'one'},
-    ];
+    f.store.rows = [_metadataRow(_first)];
     await f.search.open(category: BookSearchCategory.books);
     f.search.query('  literal .*  ');
     expect(f.store.requests, isEmpty);
     f.store.gate = Completer<void>();
     final submitted = f.search.submit();
     await Future<void>.delayed(Duration.zero);
-    expect(f.store.requests.single['query'], '  literal .*  ');
+    expect(f.store.requests.single.search.query, '  literal .*  ');
     expect(await f.search.submit(), false);
     f.store.gate!.complete();
     expect(await submitted, true);
@@ -468,16 +491,12 @@ void main() {
         final f = _Fixture(
           state: WorkspaceState(
             workspace: collection,
-            collections: const [
-              {'id': 'collection', 'name': 'Shelf'},
-            ],
+            collections: const [CollectionSummary('collection', 'Shelf', 0)],
           ),
         );
         addTearDown(f.close);
         f.container.read(appRouterProvider).go('/workspace');
-        f.store.rows = [
-          {'book': _book(_first).data, 'sourceDigest': 'one'},
-        ];
+        f.store.rows = [_metadataRow(_first)];
         await f.search.open(category: BookSearchCategory.books);
         f.search.query('needle');
         f.store.gate = Completer<void>();
@@ -526,17 +545,13 @@ void main() {
     final f = _Fixture(
       state: WorkspaceState(
         workspace: workspace,
-        collections: const [
-          {'id': 'collection', 'name': 'Shelf'},
-        ],
+        collections: const [CollectionSummary('collection', 'Shelf', 0)],
       ),
     );
     addTearDown(f.close);
     final router = f.container.read(appRouterProvider);
     router.go('/workspace');
-    f.store.rows = [
-      {'book': _book(_first).data, 'sourceDigest': 'one'},
-    ];
+    f.store.rows = [_metadataRow(_first)];
     await f.search.open(category: BookSearchCategory.books, query: 'Book');
     await f.search.submit();
     final result = f.state.results.single,
@@ -592,8 +607,7 @@ void main() {
       final f = _Fixture();
       addTearDown(f.close);
       f.store.rows = [
-        for (final id in [_first, _second])
-          {'book': _book(id).data, 'sourceDigest': id},
+        for (final id in [_first, _second]) _metadataRow(id),
       ];
       await f.search.open(category: BookSearchCategory.books, query: 'Book');
       await f.search.submit();
@@ -703,20 +717,7 @@ void main() {
       addTearDown(f.close);
       final router = f.container.read(appRouterProvider);
       router.go('/read/$_first');
-      f.store.rows = [
-        {
-          'book': _book(_second).data,
-          'annotation': {
-            'id': 'annotation-target',
-            'bookId': _second,
-            'annotationKind': 'highlight',
-            'text': 'needle',
-            'note': '',
-            'anchor': {'page': 1},
-          },
-          'sourceDigest': 'target',
-        },
-      ];
+      f.store.rows = [_passageRow(id: 'annotation-target', kind: 'highlight')];
       await f.search.open(
         category: BookSearchCategory.annotations,
         scope: const BookSearchScope.all(),
@@ -752,15 +753,21 @@ void main() {
       final f = _Fixture();
       addTearDown(f.close);
       f.store.pages.addAll([
-        <String, dynamic>{
-          'results': [
-            {'book': _book(_first).data, 'sourceDigest': 'one'},
-          ],
-          'cursor': {'row': 256},
-          'hasMore': true,
-          'sourceRevision': 0,
-        },
-        StateError('Storage read failed after the first batch'),
+        () => (
+          results: [_metadataRow(_first)],
+          cursor: const SearchCursor(
+            row: 256,
+            draft: 0,
+            rowsDone: false,
+            revision: 0,
+            restoreEpoch: 0,
+            context: 'test',
+          ),
+          scanned: 256,
+          hasMore: true,
+          sourceRevision: 0,
+        ),
+        () => throw StateError('Storage read failed after the first batch'),
       ]);
       await f.search.open(category: BookSearchCategory.books, query: 'Book');
       expect(f.state.loading, false);

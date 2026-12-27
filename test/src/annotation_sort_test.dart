@@ -10,6 +10,7 @@ ReadingAnnotation record(
   String kind = 'highlight',
 }) => ReadingAnnotation({
   'id': id,
+  'bookId': 'owner',
   'created': created,
   'anchor': {'page': page},
   'annotationKind': kind,
@@ -23,7 +24,7 @@ void main() {
       0,
     );
     expect(annotationCreationTime(annotation)?.toUtc(), created);
-    expect(annotation.data['created'], created.microsecondsSinceEpoch);
+    expect(annotation.created, created.microsecondsSinceEpoch);
   });
   test('valid stored timestamps outside DateTime retain order without inventing a date', () {
     expect(

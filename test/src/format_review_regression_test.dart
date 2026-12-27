@@ -8,6 +8,7 @@ import 'package:busybooks/src/library/data/comic_book.dart';
 import 'package:busybooks/src/library/data/fb2_book.dart';
 import 'package:busybooks/src/library/data/library_store.dart';
 import 'package:busybooks/src/library/data/record_validation.dart';
+import 'package:busybooks/src/library/domain/book.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
@@ -22,10 +23,10 @@ void main() {
       );
       final store = await ReadingDataStore.open(owned.path);
       try {
-        final workspace = await store.call('openPath', {
-          'path': p.absolute('test/fixtures/formats/fiction-idless.fb2'),
-        }) as Map;
-        final book = (workspace['books'] as List).single as Map;
+        final workspace = await store.execute(
+          OpenPath(p.absolute('test/fixtures/formats/fiction-idless.fb2')),
+        );
+        final book = workspace.books.single;
         final anchor = {
           'kind': 'fb2',
           'version': 1,
@@ -33,17 +34,19 @@ void main() {
           'index': 0,
           'cfi': 'epubcfi(/6/2!/4/2/4[passage]/1:2)',
         };
-        await store.call('updateBook', {
-          'id': book['id'],
-          'changes': {'anchor': anchor},
-        });
+        await store.execute(
+          SaveReading.position(
+            book.id,
+            ReadingPosition(anchor: anchor, progress: 0),
+          ),
+        );
         final old = await Directory(
-          p.join(owned.path, 'cache', 'fb2-v1', book['id'] as String),
+          p.join(owned.path, 'cache', 'fb2-v1', book.id),
         ).create(recursive: true);
         await File('${old.path}.json').writeAsString(
           jsonEncode({
             'version': 1,
-            'id': book['id'],
+            'id': book.id,
             'format': 'fb2',
             'resources': {},
             'sections': [],
@@ -52,17 +55,19 @@ void main() {
             ],
           }),
         );
-        final prepared = await store.call('prepare', {
-          'id': book['id'],
-          'path': book['path'],
-          'validationToken': book['validationToken'],
-        }) as Map;
+        final prepared = await store.execute(
+          PreparePublication(
+            book.id,
+            book.path,
+            validationToken: book.source.validationToken,
+          ),
+        );
         final index = jsonDecode(
-          await File('${prepared['cacheDirectory']}.json').readAsString(),
+          await File('${prepared.cacheDirectory}.json').readAsString(),
         ) as Map;
         final rows = [index['toc'][0], ...index['toc'][0]['subitems'] as List];
         expect(rows.map((row) => row['href']).toSet().length, 3);
-        expect((await store.call('book', book['id']) as Map)['anchor'], anchor);
+        expect((await store.execute(LoadBook(book.id))).anchor, anchor);
       } finally {
         await store.close();
         await owned.delete(recursive: true);
@@ -236,17 +241,19 @@ void main() {
     ReadingDataStore? source, target;
     try {
       source = await ReadingDataStore.open(p.join(owned.path, 'source'));
-      final workspace = await source.call('openPath', {
-        'path': p.absolute('test/fixtures/formats/comic-stored.cbz'),
-      }) as Map;
-      final book = (workspace['books'] as List).single as Map;
-      final prepared = await source.call('prepare', {
-        'id': book['id'],
-        'path': book['path'],
-        'validationToken': book['validationToken'],
-      }) as Map;
+      final workspace = await source.execute(
+        OpenPath(p.absolute('test/fixtures/formats/comic-stored.cbz')),
+      );
+      final book = workspace.books.single;
+      final prepared = await source.execute(
+        PreparePublication(
+          book.id,
+          book.path,
+          validationToken: book.source.validationToken,
+        ),
+      );
       final index = jsonDecode(
-        await File('${prepared['cacheDirectory']}.json').readAsString(),
+        await File('${prepared.cacheDirectory}.json').readAsString(),
       ) as Map;
       final anchor = {
         'kind': 'comic',
@@ -260,7 +267,7 @@ void main() {
         for (var i = 1; i <= 2; i++)
           {
             'id': 'annotation-review-$i',
-            'bookId': book['id'],
+            'bookId': book.id,
             'annotationKind': 'region',
             'anchor': anchor,
             'text': '',
@@ -271,10 +278,10 @@ void main() {
           },
       ];
       for (final note in notes) {
-        await source.call('putAnnotation', note);
+        await source.execute(InsertAnnotation(ReadingAnnotation(note)));
       }
       final backup = p.join(owned.path, 'valid.busybooks');
-      await source.call('backup', {'path': backup, 'preferences': {}});
+      await source.execute(CreateBackup(backup, preferences: {}));
       final archive = ZipDecoder().decodeBytes(
         await File(backup).readAsBytes(),
       );
@@ -293,13 +300,13 @@ void main() {
       );
       final root = p.join(owned.path, 'target');
       target = await ReadingDataStore.open(root);
-      final control = await target.call('openPath', {
-        'path': p.absolute('test/fixtures/text.pdf'),
-      }) as Map;
-      final controlBook = (control['books'] as List).single as Map;
+      final control = await target.execute(
+        OpenPath(p.absolute('test/fixtures/text.pdf')),
+      );
+      final controlBook = control.books.single;
       final keep = {
         'id': 'annotation-keep',
-        'bookId': controlBook['id'],
+        'bookId': controlBook.id,
         'annotationKind': 'bookmark',
         'anchor': {'page': 0},
         'text': '',
@@ -308,30 +315,27 @@ void main() {
         'color': 'yellow',
         'created': 1,
       };
-      await target.call('putAnnotation', keep);
+      await target.execute(InsertAnnotation(ReadingAnnotation(keep)));
       await expectLater(
-        target.call('restore', malformed),
+        target.execute(RestoreBackup(malformed)),
         throwsA(
           predicate(
             (error) => error.toString().contains('comic locator fields'),
           ),
         ),
       );
-      await expectLater(target.call('book', book['id']), throwsA(anything));
+      await expectLater(target.execute(LoadBook(book.id)), throwsA(anything));
       expect(
-        (await target.call(
-          'annotations',
-          controlBook['id'],
-        ) as List).single['note'],
+        (await target.execute(LoadAnnotations(controlBook.id))).single.note,
         'Keep this note',
       );
       await target.close();
       target = await ReadingDataStore.open(root);
-      await expectLater(target.call('book', book['id']), throwsA(anything));
-      await target.call('restore', backup);
-      expect((await target.call('annotations', book['id']) as List).length, 2);
+      await expectLater(target.execute(LoadBook(book.id)), throwsA(anything));
+      await target.execute(RestoreBackup(backup));
+      expect((await target.execute(LoadAnnotations(book.id))).length, 2);
       final markdown = p.join(owned.path, 'regions.md');
-      await target.call('exportMarkdown', {'id': book['id'], 'path': markdown});
+      await target.execute(ExportMarkdown(book.id, markdown));
       expect(await File(markdown).readAsString(), contains('Private region 2'));
       // Simulate records accepted by the previous application, without using
       // the now-protected insertion/restore paths to create invalid records.
@@ -351,14 +355,15 @@ void main() {
         db.close();
       }
       target = await ReadingDataStore.open(root);
-      final restored = (await target.call('annotations', book['id']) as List)
-          .cast<Map>();
-      restored.sort(compareAnnotationLocations);
-      expect(restored.map((row) => row['id']), notes.map((row) => row['id']));
-      await target.call('exportMarkdown', {
-        'id': book['id'],
-        'path': p.join(owned.path, 'legacy.md'),
-      });
+      final restored = (await target.execute(LoadAnnotations(book.id)))
+          .toList();
+      restored.sort(
+        (a, b) => compareAnnotations(a, b, AnnotationSort.bookOrder),
+      );
+      expect(restored.map((row) => row.id), notes.map((row) => row['id']));
+      await target.execute(
+        ExportMarkdown(book.id, p.join(owned.path, 'legacy.md')),
+      );
       expect(
         await File(p.join(owned.path, 'legacy.md')).readAsString(),
         contains('Private region 1'),

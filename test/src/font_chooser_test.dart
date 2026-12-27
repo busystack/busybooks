@@ -222,8 +222,7 @@ void main() {
       _app(
         ReadingAppearanceControls(
           preferences: defaultReadingAppearance,
-          capabilities: TypographyCapabilities.reflowable,
-          pdf: false,
+          rules: AppearanceRules.defaults(ReadingProfile.reflowable),
           fonts: fonts,
           onChanged: (_) => gate.future,
           onReset: () async {},
@@ -431,8 +430,7 @@ void main() {
           StatefulBuilder(
             builder: (context, setState) => ReadingAppearanceControls(
               preferences: preferences,
-              capabilities: TypographyCapabilities.reflowable,
-              pdf: false,
+              rules: AppearanceRules.defaults(ReadingProfile.reflowable),
               fonts: fonts,
               onChanged: (v) async {
                 changes.add(v);

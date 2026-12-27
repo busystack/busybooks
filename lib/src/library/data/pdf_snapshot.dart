@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import '../../core/operation_failure.dart';
+
 import 'package:path/path.dart' as p;
 
 import '../../import_export/data/archive_guard.dart';
@@ -38,7 +40,12 @@ Future<String> preparePdfSnapshot(
   if (before.type != FileSystemEntityType.file ||
       before.size < 5 ||
       before.size > 256 * 1024 * 1024) {
-    throw const FileSystemException(
+    throw PublicationFileException(
+      before.type != FileSystemEntityType.file
+          ? FailureKind.missing
+          : before.size < 5
+          ? FailureKind.damaged
+          : FailureKind.limit,
       'Missing original or PDF resource limit exceeded',
     );
   }
@@ -47,7 +54,8 @@ Future<String> preparePdfSnapshot(
       await publication.length() <= 256 * 1024 * 1024 &&
       await fileSha256(publication, cancelled) == id) {
     if (await fileSha256(original, cancelled) != id) {
-      throw const FileSystemException(
+      throw const PublicationFileException(
+        FailureKind.changed,
         'Original PDF changed during preparation',
       );
     }
@@ -56,7 +64,8 @@ Future<String> preparePdfSnapshot(
         before.modified != after.modified ||
         before.changed != after.changed ||
         instance != fileInstance(sourcePath)) {
-      throw const FileSystemException(
+      throw const PublicationFileException(
+        FailureKind.changed,
         'Original PDF changed during preparation',
       );
     }
@@ -69,10 +78,13 @@ Future<String> preparePdfSnapshot(
   var closed = false;
   try {
     await for (final chunk in original.openRead()) {
-      if (cancelled()) throw const FormatException('PDF preparation cancelled');
+      if (cancelled()) throw const PublicationException.cancelled();
       size += chunk.length;
       if (size > 256 * 1024 * 1024) {
-        throw const FormatException('PDF exceeds resource limit');
+        throw const PublicationException(
+          FailureKind.limit,
+          'PDF exceeds resource limit',
+        );
       }
       await output.writeFrom(chunk);
     }
@@ -92,7 +104,8 @@ Future<String> preparePdfSnapshot(
               cancelled,
             ) !=
             id) {
-      throw const FileSystemException(
+      throw const PublicationFileException(
+        FailureKind.changed,
         'Original PDF changed during snapshot preparation',
       );
     }

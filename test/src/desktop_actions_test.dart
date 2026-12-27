@@ -1,17 +1,16 @@
-import 'package:busybooks/src/app/busybooks_search_field.dart';
-import 'package:busybooks/src/search/book_search_session.dart';
-
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:archive/archive_io.dart';
 import 'package:busybooks/l10n/generated/app_localizations.dart';
+import 'package:busybooks/src/annotations/application/annotation_drafts.dart';
 import 'package:busybooks/src/app/app_router.dart';
 import 'package:busybooks/src/app/app_settings.dart';
 import 'package:busybooks/src/app/app_theme.dart';
 import 'package:busybooks/src/app/busybooks_design.dart';
 import 'package:busybooks/src/app/busybooks_dialogs.dart';
+import 'package:busybooks/src/app/busybooks_search_field.dart';
 import 'package:busybooks/src/app/busybooks_toast.dart';
 import 'package:busybooks/src/app/command_registry.dart';
 import 'package:busybooks/src/app/product_actions.dart';
@@ -19,14 +18,13 @@ import 'package:busybooks/src/app/settings_screen.dart';
 import 'package:busybooks/src/app/system_accent.dart';
 import 'package:busybooks/src/book_workspace/application/book_presentation.dart';
 import 'package:busybooks/src/book_workspace/presentation/book_header.dart';
-import 'package:busybooks/src/book_workspace/application/book_sidebar_controller.dart';
 import 'package:busybooks/src/library/application/collection_view_controller.dart';
 import 'package:busybooks/src/library/data/library_store.dart';
 import 'package:busybooks/src/library/domain/book.dart';
 import 'package:busybooks/src/library/presentation/collection_screen.dart';
-import 'package:busybooks/src/annotations/application/annotation_drafts.dart';
 import 'package:busybooks/src/reading/application/reader_controller.dart';
 import 'package:busybooks/src/reading/presentation/reader_screen.dart';
+import 'package:busybooks/src/search/book_search_session.dart';
 import 'package:busybooks/src/workspace/presentation/welcome_screen.dart';
 import 'package:busybooks/src/workspace/workspace_controller.dart';
 import 'package:busybooks/src/workspace/workspace_model.dart';
@@ -39,6 +37,8 @@ import 'package:path/path.dart' as p;
 
 import '../support/annotation_store_gate.dart';
 import '../support/desktop_menu.dart';
+import '../support/forwarding_store.dart';
+import '../support/widget_worker.dart';
 
 class _Settings implements LocalSettingsStore {
   _Settings({this.failWrites = false});
@@ -146,46 +146,37 @@ class _ExportPicker extends FileSelectorPlatform {
 
 // Only gate RPC entry; parsing/validation/restoration still use the real worker.
 // This forces restoration to finish after Settings is actually disposed.
-class _GatedRestore implements ReadingDataStore {
-  _GatedRestore(this.store, {this.action = 'restore'});
-  final String action;
-  final ReadingDataStore store;
+class _GatedRestore extends ForwardingStore {
+  _GatedRestore(super.inner, {this.action = RestoreBackup});
+  final Type action;
   final entered = Completer<void>(), proceed = Completer<void>();
   @override
-  String get root => store.root;
-  @override
-  Stream<Map<String, dynamic>> get progress => store.progress;
-  @override
-  Stream<int> get changes => store.changes;
-  @override
-  int get searchRevision => store.searchRevision;
-  @override
-  Future<dynamic> call(String action, [Object? argument]) async {
-    if (action == this.action) {
+  Future<T> execute<T>(StoreRequest<T> request) async {
+    if (request.runtimeType == action) {
       entered.complete();
       await proceed.future;
     }
-    return store.call(action, argument);
+    return inner.execute(request);
   }
-
-  @override
-  void cancel() => store.cancel();
-  @override
-  Future<void> close() => store.close();
 }
 
 class _BookOpeningGate extends _GatedRestore {
-  _BookOpeningGate(super.store, this.bookId, {this.gateAction = 'openMember'});
+  _BookOpeningGate(super.inner, this.bookId, {this.gateAction = OpenMember});
   final String bookId;
-  final String gateAction;
+  final Type gateAction;
   @override
-  Future<dynamic> call(String action, [Object? argument]) async {
-    final id = argument is Map ? argument['id'] : argument;
-    if (action == gateAction && id == bookId && !entered.isCompleted) {
+  Future<T> execute<T>(StoreRequest<T> request) async {
+    final id = switch (request) {
+      LoadBook(:final id) || OpenMember(:final id) => id,
+      _ => null,
+    };
+    if (request.runtimeType == gateAction &&
+        id == bookId &&
+        !entered.isCompleted) {
       entered.complete();
       await proceed.future;
     }
-    return store.call(action, argument);
+    return inner.execute(request);
   }
 }
 
@@ -195,6 +186,7 @@ Widget _app(
   bool gateNotebookFlush = false,
 }) => ProviderScope(
   overrides: [
+    busyBooksRouting,
     readingDataStoreProvider.overrideWithValue(store),
     startupAppSettingsProvider.overrideWithValue(
       StartupAppSettings(AppSettings(), settings),
@@ -240,43 +232,11 @@ Widget _app(
   ),
 );
 
-Future<void> _until(WidgetTester tester, bool Function() condition) async {
-  final elapsed = Stopwatch()..start();
-  while (!condition()) {
-    if (elapsed.elapsed > const Duration(seconds: 60)) {
-      fail('UI condition timed out');
-    }
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 10)),
-    );
-    await tester.pump(const Duration(milliseconds: 20));
-  }
-  await tester.pump();
-}
+Future<void> _until(WidgetTester tester, bool Function() condition) =>
+    pumpUntilWorker(tester, condition, settle: false);
 
-// Let both the real worker and the widget test's queued frames/microtasks run.
-Future<void> _action(
-  WidgetTester tester,
-  Future<void> Function() action,
-) async {
-  var done = false;
-  Object? failure;
-  StackTrace? stack;
-  await tester.runAsync(() async {
-    action().then<void>(
-      (_) {
-        done = true;
-      },
-      onError: (Object error, StackTrace trace) {
-        failure = error;
-        stack = trace;
-        done = true;
-      },
-    );
-  });
-  await _until(tester, () => done);
-  if (failure != null) Error.throwWithStackTrace(failure!, stack!);
-}
+Future<void> _action(WidgetTester tester, Future<void> Function() action) =>
+    runWorkerAction(tester, action, settle: false);
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -317,6 +277,61 @@ void main() {
     }
   });
 
+  testWidgets(
+    'retry checks the unavailable member again without accepting a replacement',
+    (tester) async {
+      late Directory owned;
+      late ReadingDataStore store;
+      late Book member;
+      await tester.runAsync(() async {
+        owned = await Directory.systemTemp.createTemp(
+          'busybooks-retry-member-',
+        );
+        store = await ReadingDataStore.open(p.join(owned.path, 'profile'));
+        final original = (await store.execute(
+          OpenPath(p.absolute('test/fixtures/reflowable.epub')),
+        )).books.single;
+        member = original.withSource(
+          BookSource(
+            p.absolute('test/fixtures/text.pdf'),
+            status: BookAvailability.missing,
+            error: 'Private diagnostic',
+          ),
+        );
+      });
+      try {
+        await tester.pumpWidget(_app(store, _Settings()));
+        await tester.pumpAndSettle();
+        final origin = tester.element(find.byType(WelcomeScreen));
+        final opening = openBook(origin, origin as WidgetRef, member);
+        await tester.pumpAndSettle();
+        expect(find.text('File unavailable'), findsOneWidget);
+        expect(find.textContaining('Private diagnostic'), findsNothing);
+        await tester.tap(find.widgetWithText(BusyBooksDialogButton, 'Retry'));
+        await _until(
+          tester,
+          () => find.text('Book contents changed').evaluate().isNotEmpty,
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.widgetWithText(BusyBooksDialogButton, 'Retry'),
+          findsNothing,
+        );
+        expect(find.text('Open Changed Book'), findsOneWidget);
+        await tester.tap(find.widgetWithText(BusyBooksDialogButton, 'Cancel'));
+        await tester.pumpAndSettle();
+        await opening;
+        expect(find.byType(WelcomeScreen), findsOneWidget);
+      } finally {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.runAsync(() async {
+          await store.close();
+          await owned.delete(recursive: true);
+        });
+      }
+    },
+  );
+
   for (final recent in [false, true]) {
     for (final excursion in [false, true]) {
       testWidgets(
@@ -334,17 +349,15 @@ void main() {
               'busybooks-split-open-',
             );
             store = await ReadingDataStore.open(p.join(owned.path, 'profile'));
-            final data = await store.call('openPath', {
-              'path': p.absolute('test/fixtures/reflowable.epub'),
-            }) as Map;
-            target = Book(
-              ((data['books'] as List).single as Map).cast<String, dynamic>(),
+            final data = await store.execute(
+              OpenPath(p.absolute('test/fixtures/reflowable.epub')),
             );
+            target = data.books.single;
           });
           final gated = _BookOpeningGate(
             store,
             target.id,
-            gateAction: recent ? 'book' : 'openMember',
+            gateAction: recent ? LoadBook : OpenMember,
           );
           final messenger =
               TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -451,22 +464,25 @@ void main() {
           store = await ReadingDataStore.open(p.join(owned.path, 'profile'));
           final original = await File('test/fixtures/reflowable.epub')
               .copy(p.join(owned.path, 'missing.epub'));
-          final data =
-              await store.call('openPath', {'path': original.path}) as Map;
-          target = Book(
-            ((data['books'] as List).single as Map).cast<String, dynamic>(),
-          ).copy({'status': 'missing'});
-          await store.call('putAnnotation', {
-            'id': 'annotation-recovery',
-            'kind': 'annotation',
-            'bookId': target.id,
-            'annotationKind': 'bookmark',
-            'anchor': {'cfi': 'epubcfi(/6/2!/4/2/1:0)', 'index': 0},
-            'text': '',
-            'note': 'Saved target note',
-            'color': 'yellow',
-            'created': 1,
-          });
+          final data = await store.execute(OpenPath(original.path));
+          target = data.books.single.withSource(
+            BookSource(original.path, status: BookAvailability.missing),
+          );
+          await store.execute(
+            InsertAnnotation(
+              ReadingAnnotation({
+                'id': 'annotation-recovery',
+                'kind': 'annotation',
+                'bookId': target.id,
+                'annotationKind': 'bookmark',
+                'anchor': {'cfi': 'epubcfi(/6/2!/4/2/1:0)', 'index': 0},
+                'text': '',
+                'note': 'Saved target note',
+                'color': 'yellow',
+                'created': 1,
+              }),
+            ),
+          );
           await original.delete();
         });
         final messenger =
@@ -593,12 +609,10 @@ void main() {
             .copy(p.join(owned.path, 'source.pdf'));
         destination = await Directory(p.join(owned.path, 'destination'))
             .create();
-        final data = await store.call('openPath', {
-          'path': p.absolute('test/fixtures/reflowable.epub'),
-        }) as Map;
-        other = Book(
-          ((data['books'] as List).single as Map).cast<String, dynamic>(),
+        final data = await store.execute(
+          OpenPath(p.absolute('test/fixtures/reflowable.epub')),
         );
+        other = data.books.single;
       });
       final previousPicker = FileSelectorPlatform.instance;
       FileSelectorPlatform.instance = _MovePicker(destination.path);
@@ -741,7 +755,7 @@ void main() {
           );
           if (handoff == 'note flush') {
             expect(
-              (await store.call('annotations', book.id) as List).single['note'],
+              (await store.execute(LoadAnnotations(book.id))).single.note,
               'Saved during moving handoff',
             );
           }
@@ -853,10 +867,7 @@ void main() {
               );
             }
             expect(
-              (await store.call(
-                'annotations',
-                item.bookId,
-              ) as List).single['note'],
+              (await store.execute(LoadAnnotations(item.bookId))).single.note,
               'Delivered during renderer flush',
             );
           });
@@ -944,9 +955,15 @@ void main() {
           await _until(
             tester,
             () => find
-                .textContaining('Injected insertion failure')
+                .textContaining(
+                  'Note could not be saved. Your draft is retained.',
+                )
                 .evaluate()
                 .isNotEmpty,
+          );
+          expect(
+            find.textContaining('Injected insertion failure'),
+            findsNothing,
           );
           expect(
             find.text(operation == 'backup' ? 'Backup saved' : 'Export saved'),
@@ -958,7 +975,7 @@ void main() {
           );
           await tester.runAsync(() async {
             expect(await File(output).readAsString(), 'Previous destination');
-            expect(await store.call('annotations', bookId), isEmpty);
+            expect(await store.execute(LoadAnnotations(bookId)), isEmpty);
           });
           await tester.tap(find.widgetWithText(BusyBooksDialogButton, 'Close'));
           await tester.pumpAndSettle();
@@ -967,7 +984,7 @@ void main() {
           await _action(tester, produce);
           await tester.runAsync(() async {
             expect(
-              (await store.call('annotations', bookId) as List).single['note'],
+              (await store.execute(LoadAnnotations(bookId))).single.note,
               'Protected output note',
             );
             if (operation == 'backup') {
@@ -975,12 +992,9 @@ void main() {
                 p.join(owned.path, 'restored'),
               );
               try {
-                await restored.call('restore', output);
+                await restored.execute(RestoreBackup(output));
                 expect(
-                  (await restored.call(
-                    'annotations',
-                    bookId,
-                  ) as List).single['note'],
+                  (await restored.execute(LoadAnnotations(bookId))).single.note,
                   'Protected output note',
                 );
               } finally {
@@ -1282,7 +1296,7 @@ void main() {
           );
           store = await ReadingDataStore.open(p.join(owned.path, 'profile'));
         });
-        final gated = _GatedRestore(store, action: 'exportMarkdown');
+        final gated = _GatedRestore(store, action: ExportMarkdown);
         final output = outcome == 'success'
             ? p.join(owned.path, 'passages.md')
             : owned.path;
@@ -1371,10 +1385,9 @@ void main() {
         if (outcome == 'invalid backup') {
           await backup.writeAsString('Invalid fixture backup');
         } else {
-          await store.call('backup', {
-            'path': backup.path,
-            'preferences': {'theme': 'dark'},
-          });
+          await store.execute(
+            CreateBackup(backup.path, preferences: {'theme': 'dark'}),
+          );
         }
       });
       final gated = _GatedRestore(store);
@@ -1424,8 +1437,14 @@ void main() {
           await _until(tester, () => find.text('Error').evaluate().isNotEmpty);
           if (outcome == 'failed write') {
             expect(
-              find.textContaining('Fixture settings write failed'),
+              find.textContaining(
+                'Reading data was restored. Preferences could not be applied',
+              ),
               findsOneWidget,
+            );
+            expect(
+              find.textContaining('Fixture settings write failed'),
+              findsNothing,
             );
           } else {
             expect(find.byType(SelectableText), findsOneWidget);

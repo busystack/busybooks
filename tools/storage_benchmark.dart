@@ -1,14 +1,18 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:path/path.dart' as p;
 import 'package:busybooks/src/library/data/library_store.dart';
+import 'package:busybooks/src/library/data/reading_operations.dart';
+import 'package:busybooks/src/library/domain/book.dart';
+import 'package:busybooks/src/library/domain/book_edit.dart';
+import 'package:busybooks/src/workspace/workspace_service.dart';
+import 'package:path/path.dart' as p;
 
 Future<void> main() async {
   final profile = await Directory.systemTemp.createTemp('busybooks-benchmark-');
   ReadingDataStore? store;
   final metrics = <String, Object>{
-    'scope': 'AOT original-file inspection and reading-data component; excludes native rendering and Flutter frame presentation',
+    'scope': 'Original-file inspection and reading data. Timings exclude native rendering and Flutter frames.',
   };
   try {
     final timer = Stopwatch()..start();
@@ -33,50 +37,99 @@ Future<void> main() async {
     };
     timer.reset();
     for (final file in fixtures) {
-      await store.call('openPath', {'path': file.path});
+      await store.execute(OpenPath(file.path));
     }
     metrics['batchOpenMetadataMs'] = timer.elapsedMicroseconds / 1000;
     timer.reset();
-    final snapshot = await store.call('snapshot') as Map;
+    final snapshot = await store.execute(const LoadSnapshot());
     metrics['snapshotMs'] = timer.elapsedMicroseconds / 1000;
-    final book = await store.call(
-      'book',
-      (snapshot['recent'] as List).firstWhere(
-        (r) => r['resourceKind'] == 'book' && r['path'].endsWith('.pdf'),
-      )['resourceId'],
-    ) as Map;
-    final writes = <double>[];
-    for (var i = 0; i < 30; i++) {
-      book['anchor'] = {
-        'page': i,
-        'point': [200, 600],
-      };
-      book['progress'] = i / 400;
-      timer.reset();
-      await store.call('updateBook', {
-        'id': book['id'],
-        'changes': {'anchor': book['anchor'], 'progress': book['progress']},
-      });
-      writes.add(timer.elapsedMicroseconds / 1000);
-    }
-    writes.sort();
-    metrics['positionCommitMedianMs'] = writes[15];
-    metrics['positionCommitP95Ms'] = writes[28];
+    final bookId = snapshot.recent
+        .firstWhere((r) => r.kind == 'book' && r.path.endsWith('text.pdf'))
+        .resourceId;
+    final samples = await _positionTimings(store, bookId);
+    metrics['positionCommits'] = samples;
+    metrics['positionCommitMedianMs'] = samples.first['medianMs']!;
+    metrics['positionCommitP95Ms'] = samples.first['p95Ms']!;
     await store.close();
     timer.reset();
     store = await ReadingDataStore.open(profile.path);
-    await store.call('snapshot');
+    await store.execute(const LoadSnapshot());
     metrics['resumeStoreAndSnapshotMs'] = timer.elapsedMicroseconds / 1000;
     timer.reset();
-    await store.call('backup', {
-      'path': p.join(profile.path, 'reading-data.busybooks'),
-      'overwrite': false,
-      'preferences': {'theme': 'system'},
-    });
+    await store.execute(
+      CreateBackup(
+        p.join(profile.path, 'reading-data.busybooks'),
+        preferences: {'theme': 'system'},
+        overwrite: false,
+      ),
+    );
     metrics['backupMs'] = timer.elapsedMicroseconds / 1000;
     stdout.writeln(jsonEncode({'status': 'passed', 'metrics': metrics}));
   } finally {
     await store?.close();
     await profile.delete(recursive: true);
   }
+}
+
+/// Compare identical typed commits with and without large publication metadata.
+/// Generate the metadata outside the timed section in this disposable profile.
+Future<List<Map<String, Object>>> _positionTimings(
+  ReadingDataStore store,
+  String id,
+) async {
+  final service = WorkspaceService(store);
+  final cover = (await store.coverFromFile(
+    p.absolute('assets/branding/busybooks_logo.png'),
+  ))!;
+  final outline = List.generate(
+    2500,
+    (i) => {'id': 'i$i', 'depth': 0, 'label': 'Chapter $i', 'href': '0'},
+  );
+  const runs = 30;
+  final results = <Map<String, Object>>[];
+  for (var round = 1; round <= 2; round++) {
+    for (final variant in ['base', 'cover', 'cover and outline']) {
+      final beforeEdit = await store.execute(LoadBook(id));
+      await store.execute(
+        UpdateBook(
+          id,
+          BookProperties(
+            title: beforeEdit.title,
+            author: beforeEdit.author,
+            series: beforeEdit.series,
+            seriesOrder: beforeEdit.seriesOrder,
+            cover: variant == 'base' ? null : cover,
+            coverEdited: true,
+          ),
+        ),
+      );
+      await store.execute(
+        UpdateBook(
+          id,
+          PublicationMetadata(
+            outline: variant.endsWith('outline') ? outline : const [],
+          ),
+        ),
+      );
+      final samples = <int>[];
+      for (var i = -5; i < runs; i++) {
+        final position = ReadingPosition(
+          progress: i.abs() / 100,
+          anchor: {'page': 0},
+        );
+        final timer = Stopwatch()..start();
+        await service.savePosition(id, position);
+        if (i >= 0) samples.add(timer.elapsedMicroseconds);
+      }
+      samples.sort();
+      results.add({
+        'round': round,
+        'variant': variant,
+        'updates': runs,
+        'medianMs': samples[runs ~/ 2] / 1000,
+        'p95Ms': samples[(runs * .95).floor()] / 1000,
+      });
+    }
+  }
+  return results;
 }

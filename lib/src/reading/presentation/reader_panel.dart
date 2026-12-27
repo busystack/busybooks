@@ -33,6 +33,7 @@ class _ReaderInformationPanelState
       if (mounted &&
           ref
               .read(readerControllerProvider.notifier)
+              .controls
               .ownsReaderPanel(widget.panel)) {
         _initialFocus.requestFocus();
       }
@@ -42,6 +43,7 @@ class _ReaderInformationPanelState
         if (mounted &&
             ref
                 .read(readerControllerProvider.notifier)
+                .controls
                 .ownsReaderPanel(widget.panel)) {
           debugPrint(
             'reader-panel stage=presented kind=lookup session=${widget.panel.session} presentation=${widget.panel.presentation}',
@@ -160,13 +162,13 @@ class _ReaderInformationPanelState
           if (['offline', 'timeout', 'unavailable', 'invalid'].contains(status))
             BusyBooksPushButton.standard(
               key: const ValueKey('lookup-retry'),
-              onPressed: () => reader.retryLookup(widget.panel),
+              onPressed: () => reader.controls.retryLookup(widget.panel),
               child: Text(l.retry),
             ),
           if (result['entry'] is String)
             BusyBooksPushButton.standard(
               key: const ValueKey('lookup-full-entry'),
-              onPressed: () => reader.openLookupEntry(widget.panel),
+              onPressed: () => reader.controls.openLookupEntry(widget.panel),
               child: Text(l.openFullEntry),
             ),
           BusyBooksPushButton.standard(

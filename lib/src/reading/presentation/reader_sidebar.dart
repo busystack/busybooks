@@ -8,18 +8,20 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../annotations/application/annotation_commands.dart';
 import '../../annotations/domain/annotation_filter.dart';
 import '../../annotations/domain/annotation_order.dart';
 import '../../annotations/presentation/annotation_actions.dart' as actions;
 import '../../annotations/presentation/annotation_presentation.dart';
 import '../../app/busybooks_design.dart';
 import '../../app/busybooks_glyphs.dart';
+import '../../app/command_policy.dart';
 import '../../app/command_registry.dart';
 import '../../app/localization.dart';
 import '../../app/linux/linux_page_frame.dart';
 import '../../app/product_actions.dart';
 import '../../book_workspace/application/book_sidebar_controller.dart';
-import '../../library/data/record_validation.dart' show annotationColors;
+import '../../library/domain/annotation_limits.dart';
 import '../../library/presentation/collection_screen.dart' show BookRow;
 import '../../annotations/application/annotation_drafts.dart';
 import '../../book_workspace/presentation/book_navigation.dart';
@@ -42,37 +44,33 @@ IconData _panelIcon(BookSidebarPanel panel, TextDirection direction) =>
       BookSidebarPanel.thumbnails => BusyBooksGlyphs.image,
       _ => BusyBooksGlyphs.indentFor(direction),
     };
-String _panelCommand(BookSidebarPanel panel) => switch (panel) {
-  BookSidebarPanel.books => BusyBooksCommandIds.readerBooks,
-  BookSidebarPanel.annotations => BusyBooksCommandIds.annotations,
-  BookSidebarPanel.thumbnails => BusyBooksCommandIds.thumbnails,
-  _ => BusyBooksCommandIds.outline,
-};
 
 class ReadingSidebarHeader extends ConsumerWidget {
   const ReadingSidebarHeader({super.key, required this.bookId});
   final String bookId;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final state = ref.watch(bookSidebarProvider(bookId)),
-        navigation = ref.read(bookSidebarProvider(bookId).notifier),
-        workspace = ref.watch(workspaceControllerProvider).workspace,
-        book = ref.watch(workspaceControllerProvider).bookById(bookId);
+    final panel = ref.watch(bookSidebarProvider(bookId).select((s) => s.panel));
+    final navigation = ref.read(bookSidebarProvider(bookId).notifier);
+    final (collection, name, title, thumbnails) = ref.watch(
+      workspaceControllerProvider.select(
+        (s) => (
+          s.workspace?.isBook == false,
+          s.workspace?.name,
+          s.bookById(bookId)?.title,
+          s.bookById(bookId)?.pageBased == true,
+        ),
+      ),
+    );
     final registry = BusyBooksCommandRegistryScope.maybeOf(context);
-    final collection = workspace?.isBook == false;
     final views = [
-      BookSidebarPanel.outline,
-      if (navigation.available(BookSidebarPanel.thumbnails))
-        BookSidebarPanel.thumbnails,
-      BookSidebarPanel.annotations,
-      if (collection) BookSidebarPanel.books,
+      for (final view in BookSidebarPanel.values)
+        if (view.available(pageBased: thumbnails, collection: collection)) view,
     ];
-    final selected = views.contains(state.panel)
-        ? state.panel
-        : BookSidebarPanel.outline;
+    final selected = views.contains(panel) ? panel : BookSidebarPanel.outline;
     final contextLine = [
-      if (collection) workspace!.name,
-      if (book != null) book.title,
+      if (collection && name != null) name,
+      if (title != null) title,
     ].where((part) => part.trim().isNotEmpty).join(' · ');
     return BusyBooksSidebarPanelHeader(
       title: readerPanelLabel(context, selected),
@@ -95,9 +93,9 @@ class ReadingSidebarHeader extends ConsumerWidget {
                 icon: _panelIcon(view, Directionality.of(c)),
                 checked: selected == view,
                 trailingCheck: true,
-                shortcut: registry?[_panelCommand(view)]?.shortcut?.label,
+                shortcut: registry?[view.commandId]?.shortcut?.label,
                 gtkAccelerator:
-                    registry?[_panelCommand(view)]?.shortcut?.gtkAccelerator,
+                    registry?[view.commandId]?.shortcut?.gtkAccelerator,
               ),
           ],
           onSelected: navigation.selectPanel,
@@ -718,7 +716,15 @@ class _AnnotationsPanelState extends _RetainedPanelState<_AnnotationsPanel> {
   String get panel => 'annotations';
   @override
   Widget build(BuildContext context) {
-    ref.watch(workspaceControllerProvider);
+    ref.watch(
+      workspaceControllerProvider.select(
+        (s) => (
+          s.annotations,
+          s.bookById(bookId)?.details,
+          s.bookById(bookId)?.source,
+        ),
+      ),
+    );
     ref.watch(
       bookSidebarProvider(bookId).select(
         (v) => (
@@ -895,9 +901,9 @@ class _AnnotationsPanelState extends _RetainedPanelState<_AnnotationsPanel> {
                     children: [
                       Icon(
                         switch (a.kind) {
-                          'bookmark' => BusyBooksGlyphs.bookmark,
-                          'region' => BusyBooksGlyphs.selectAll,
-                          _ => BusyBooksGlyphs.edit,
+                          AnnotationKind.bookmark => BusyBooksGlyphs.bookmark,
+                          AnnotationKind.region => BusyBooksGlyphs.selectAll,
+                          AnnotationKind.highlight => BusyBooksGlyphs.edit,
                         },
                         size: BusyBooksSizes.iconSm,
                         color: annotationHighlightColor(a.color),
@@ -945,17 +951,11 @@ class _AnnotationsPanelState extends _RetainedPanelState<_AnnotationsPanel> {
                             value: 'edit',
                             label: hasNote ? l.editNote : l.addNote,
                           ),
-                          if (a.kind != 'bookmark')
-                            for (final color in annotationColors)
+                          if (a.kind != AnnotationKind.bookmark)
+                            for (final color in AnnotationColor.values)
                               BusyBooksPopupMenuItem(
-                                value: color,
-                                label: switch (color) {
-                                  'green' => l.green,
-                                  'blue' => l.blue,
-                                  'pink' => l.pink,
-                                  'purple' => l.purple,
-                                  _ => l.yellow,
-                                },
+                                value: color.name,
+                                label: annotationColorLabel(l, color),
                                 checked: color == a.color,
                                 trailingCheck: true,
                               ),
@@ -976,20 +976,10 @@ class _AnnotationsPanelState extends _RetainedPanelState<_AnnotationsPanel> {
                               );
                             } else if (action == 'delete') {
                               await actions.deleteAnnotation(context, ref, a);
-                              if (reader.stateBookId == bookId &&
-                                  reader.interactive) {
-                                await reader.syncAnnotations();
-                              }
                             } else {
                               await ref
-                                  .read(workspaceControllerProvider.notifier)
-                                  .updateAnnotation(a.id, {
-                                    'color': action,
-                                  }, bookId: a.bookId);
-                              if (reader.stateBookId == bookId &&
-                                  reader.interactive) {
-                                await reader.syncAnnotations();
-                              }
+                                  .read(annotationCommandsProvider)
+                                  .changeColor(a, action);
                             }
                           } catch (error) {
                             if (c.mounted) await showError(c, error);

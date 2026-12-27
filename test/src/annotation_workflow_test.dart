@@ -3,15 +3,15 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:archive/archive_io.dart';
+import 'package:busybooks/src/annotations/application/annotation_drafts.dart';
 import 'package:busybooks/src/app/app_router.dart';
 import 'package:busybooks/src/app/app_settings.dart';
 import 'package:busybooks/src/library/data/library_store.dart';
 import 'package:busybooks/src/library/domain/book.dart';
-import 'package:busybooks/src/annotations/application/annotation_drafts.dart';
 import 'package:busybooks/src/reading/application/reader_controller.dart';
 import 'package:busybooks/src/workspace/workspace_controller.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/widgets.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
@@ -55,6 +55,7 @@ void main() {
         store = await ReadingDataStore.open(p.join(owned.path, 'profile'));
         container = ProviderContainer(
           overrides: [
+            busyBooksRouting,
             readingDataStoreProvider.overrideWithValue(store),
             startupAppSettingsProvider.overrideWithValue(
               StartupAppSettings(AppSettings(), _Settings()),
@@ -181,7 +182,6 @@ Future<void> _discardRegression(
   });
   try {
     await tester.runAsync(() async {
-      final workspace = container.read(workspaceControllerProvider.notifier);
       final controller = container.read(annotationDraftsProvider.notifier);
       final current = container
           .read(workspaceControllerProvider)
@@ -190,7 +190,7 @@ Future<void> _discardRegression(
       controller.edit(current, 'Discarded edit');
       final confirmation = Completer<bool>();
       final pending = mode == 'delete'
-          ? workspace.deleteAnnotation(
+          ? controller.deleteAnnotation(
               current.id,
               confirm: () => confirmation.future,
             )
@@ -202,22 +202,19 @@ Future<void> _discardRegression(
     });
     await tester.runAsync(() async {
       expect(
-        (await store.call('annotations', id) as List)
-            .map((r) => r['note'])
-            .toList(),
+        (await store.execute(LoadAnnotations(id))).map((r) => r.note).toList(),
         expectedNotes,
       );
       final output = p.join(owned.path, 'notes.md');
-      await store.call('exportMarkdown', {'id': id, 'path': output});
+      await store.execute(ExportMarkdown(id, output));
       final markdown = await File(output).readAsString();
       if (expected != null) expect(markdown, contains(expected));
       if (mode != 'cancel') expect(markdown, isNot(contains('Discarded edit')));
       if (mode == 'delete') expect(markdown, isNot(contains('Saved baseline')));
       final backup = p.join(owned.path, 'data.busybooks');
-      await store.call('backup', {
-        'path': backup,
-        'preferences': <String, dynamic>{},
-      });
+      await store.execute(
+        CreateBackup(backup, preferences: <String, dynamic>{}),
+      );
       final manifest = jsonDecode(
         utf8.decode(
           ZipDecoder()
@@ -245,8 +242,8 @@ Future<void> _discardRegression(
       );
       try {
         expect(
-          (await reopened.call('annotations', id) as List)
-              .map((r) => r['note'])
+          (await reopened.execute(LoadAnnotations(id)))
+              .map((r) => r.note)
               .toList(),
           expectedNotes,
         );

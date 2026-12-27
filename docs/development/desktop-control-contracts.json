@@ -2,7 +2,7 @@
   "referenceCommit": "7008772",
   "contracts": [
     {
-      "source": "lib/src/app/busybooks_design.dart",
+      "source": "lib/src/app/design/tooltip.dart",
       "owner": "_BusyBooksHeaderTooltipState",
       "constructor": "Tooltip",
       "count": 1,
@@ -10,7 +10,7 @@
       "construction": "One metadata Tooltip; native frame paints the same themed Container/Center/Text box; Flutter rendering disabled only while native stacking is used."
     },
     {
-      "source": "lib/src/app/busybooks_design.dart",
+      "source": "lib/src/app/design/header_buttons.dart",
       "owner": "BusyBooksHeaderIconButton",
       "constructor": "YaruIconButton",
       "count": 1,
@@ -18,7 +18,7 @@
       "construction": "YaruIconButton.defaultStyleOf merged with semantic icon style; real IconButton with zero padding and Yaru focus border. Accessible name is explicit."
     },
     {
-      "source": "lib/src/app/busybooks_design.dart",
+      "source": "lib/src/app/design/header_buttons.dart",
       "owner": "BusyBooksHeaderIconButton",
       "constructor": "IconButton",
       "count": 1,
@@ -26,7 +26,7 @@
       "construction": "YaruIconButton.defaultStyleOf merged with semantic icon style; real IconButton with zero padding and Yaru focus border. Accessible name is explicit."
     },
     {
-      "source": "lib/src/app/busybooks_design.dart",
+      "source": "lib/src/app/design/header_buttons.dart",
       "owner": "BusyBooksCompactIconButton",
       "constructor": "YaruIconButton",
       "count": 1,
@@ -34,7 +34,7 @@
       "construction": "Tight 24px IconButton, 13px glyph, zero padding, Yaru style/focus border."
     },
     {
-      "source": "lib/src/app/busybooks_design.dart",
+      "source": "lib/src/app/design/header_buttons.dart",
       "owner": "BusyBooksCompactIconButton",
       "constructor": "IconButton",
       "count": 1,
@@ -42,7 +42,7 @@
       "construction": "Tight 24px IconButton, 13px glyph, zero padding, Yaru style/focus border."
     },
     {
-      "source": "lib/src/app/busybooks_design.dart",
+      "source": "lib/src/app/design/popup_selector.dart",
       "owner": "BusyBooksPopupSelector",
       "constructor": "TextButton",
       "count": 1,
@@ -50,7 +50,7 @@
       "construction": "TextButton retains the reference borderless menu geometry and copies neutral outlined foreground/icon state properties; label, 8px gap and 16px down arrow. Native checked menu remains separate."
     },
     {
-      "source": "lib/src/app/busybooks_design.dart",
+      "source": "lib/src/app/design/text_entry.dart",
       "owner": "_BusyBooksGroupedTextEntryState",
       "constructor": "YaruListTile",
       "count": 1,
@@ -58,7 +58,7 @@
       "construction": "YaruListTile.square contains the borderless text form field; shared input decoration, native text menu and desktop focus/IME handling."
     },
     {
-      "source": "lib/src/app/busybooks_design.dart",
+      "source": "lib/src/app/design/text_entry.dart",
       "owner": "_BusyBooksGroupedTextEntryState",
       "constructor": "TextFormField",
       "count": 1,
@@ -66,7 +66,7 @@
       "construction": "YaruListTile.square contains the borderless text form field; shared input decoration, native text menu and desktop focus/IME handling."
     },
     {
-      "source": "lib/src/app/busybooks_design.dart",
+      "source": "lib/src/app/design/surfaces.dart",
       "owner": "BusyBooksSurface",
       "constructor": "Card",
       "count": 1,
@@ -74,7 +74,7 @@
       "construction": "Theme card shape, semantic fill, surface tint disabled and shared nativeCardShadows; transparent Material owns ink only."
     },
     {
-      "source": "lib/src/app/busybooks_design.dart",
+      "source": "lib/src/app/design/surfaces.dart",
       "owner": "BusyBooksSurface",
       "constructor": "Material",
       "count": 1,
@@ -82,7 +82,7 @@
       "construction": "Theme card shape, semantic fill, surface tint disabled and shared nativeCardShadows; transparent Material owns ink only."
     },
     {
-      "source": "lib/src/app/busybooks_design.dart",
+      "source": "lib/src/app/design/sidebar.dart",
       "owner": "BusyBooksSidebarSurface",
       "constructor": "Material",
       "count": 1,
@@ -90,7 +90,7 @@
       "construction": "Semantic sidebar fill and shared clipped surface; no default Material card decoration."
     },
     {
-      "source": "lib/src/app/busybooks_design.dart",
+      "source": "lib/src/app/design/sidebar_record.dart",
       "owner": "_BusyBooksSidebarRecordRowState",
       "constructor": "YaruListTile",
       "count": 1,
@@ -98,7 +98,7 @@
       "construction": "YaruListTile.square for standard records and a clipped Material for all densities. Recent records use the comfortable row geometry and a resource-owned native menu session."
     },
     {
-      "source": "lib/src/app/busybooks_design.dart",
+      "source": "lib/src/app/design/sidebar_record.dart",
       "owner": "_BusyBooksSidebarRecordRowState",
       "constructor": "InkWell",
       "count": 1,
@@ -106,7 +106,7 @@
       "construction": "YaruListTile.square in a clipped selected Material/InkWell, with neutral row hover, owned focus and native contextual menu."
     },
     {
-      "source": "lib/src/app/busybooks_design.dart",
+      "source": "lib/src/app/design/sidebar_record.dart",
       "owner": "_BusyBooksSidebarRecordRowState",
       "constructor": "Material",
       "count": 1,
@@ -114,7 +114,7 @@
       "construction": "YaruListTile.square in a clipped selected Material/InkWell, with neutral row hover, owned focus and native contextual menu."
     },
     {
-      "source": "lib/src/app/busybooks_design.dart",
+      "source": "lib/src/app/design/rows.dart",
       "owner": "BusyBooksComboRow",
       "constructor": "YaruListTile",
       "count": 1,
@@ -122,7 +122,7 @@
       "construction": "YaruListTile.square is the whole-row native MenuButton trigger, with responsive neutral value/arrow allocation and enabled/disabled row states; exact menu values retained."
     },
     {
-      "source": "lib/src/app/busybooks_design.dart",
+      "source": "lib/src/app/design/rows.dart",
       "owner": "_BusyBooksActionRowState",
       "constructor": "YaruListTile",
       "count": 1,
@@ -130,7 +130,7 @@
       "construction": "YaruListTile.square with shared neutral row hover, one activation owner, title/subtitle/trailing alignment and disabled role."
     },
     {
-      "source": "lib/src/app/busybooks_design.dart",
+      "source": "lib/src/app/design/switches.dart",
       "owner": "_BusyBooksSwitchState",
       "constructor": "YaruSwitch",
       "count": 1,
@@ -138,7 +138,7 @@
       "construction": "Real YaruSwitch with semantic enabled/selected state and its normal focus/press treatment."
     },
     {
-      "source": "lib/src/app/busybooks_design.dart",
+      "source": "lib/src/app/design/dialogs.dart",
       "owner": "BusyBooksDialogShell",
       "constructor": "Dialog",
       "count": 1,
@@ -146,7 +146,7 @@
       "construction": "Shared theme shape/dialog fill, native titlebar, constrained scrolling body and semantic action roles; repaired route lifetime remains outside the shell."
     },
     {
-      "source": "lib/src/app/busybooks_design.dart",
+      "source": "lib/src/app/design/buttons.dart",
       "owner": "BusyBooksPushButton",
       "constructor": "FilledButton",
       "count": 2,
@@ -154,7 +154,7 @@
       "construction": "standard/standardIcon use FilledButton; suggested/destructive use ElevatedButton with the shared role colors; retain Yaru geometry and state properties."
     },
     {
-      "source": "lib/src/app/busybooks_design.dart",
+      "source": "lib/src/app/design/buttons.dart",
       "owner": "BusyBooksPushButton",
       "constructor": "ElevatedButton",
       "count": 2,
@@ -234,7 +234,7 @@
       "construction": "Exact selected background, 1px vertical inset, 8px clipped Material and neutral InkWell hover; existing reader tree keyboard and explicit focus outline retained."
     },
     {
-      "source": "lib/src/app/busybooks_design.dart",
+      "source": "lib/src/app/design/sidebar.dart",
       "owner": "BusyBooksSidebarNavigationTile",
       "constructor": "YaruMasterTile",
       "count": 1,
@@ -242,7 +242,7 @@
       "construction": "The exact sidebar master tile with semantic selected state, shared small icon sizing and the enclosing reference navigation list theme."
     },
     {
-      "source": "lib/src/app/busybooks_design.dart",
+      "source": "lib/src/app/design/rows.dart",
       "owner": "BusyBooksSwitchRow",
       "constructor": "YaruSwitchListTile",
       "count": 1,
@@ -250,7 +250,7 @@
       "construction": "The reference square switch row with semantic title, disabled state and shared row hover; Yaru owns focus/pressed interaction."
     },
     {
-      "source": "lib/src/app/busybooks_design.dart",
+      "source": "lib/src/app/design/feedback.dart",
       "owner": "BusyBooksStatusBox",
       "constructor": "YaruInfoBox",
       "count": 1,
@@ -258,7 +258,7 @@
       "construction": "The reference YaruInfoBox maps information/success/warning/error to its matching semantic kind, with shared subtitle typography."
     },
     {
-      "source": "lib/src/app/busybooks_design.dart",
+      "source": "lib/src/app/design/dialogs.dart",
       "owner": "BusyBooksDialogTitleBar",
       "constructor": "YaruDialogTitleBar",
       "count": 1,

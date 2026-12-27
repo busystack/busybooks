@@ -6,6 +6,8 @@ import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 import 'package:xml/xml.dart';
 
+import '../../core/operation_failure.dart';
+
 import '../../core/atomic_file_writer.dart';
 import '../../import_export/data/archive_guard.dart';
 import 'book_xml.dart';
@@ -37,7 +39,10 @@ Future<void> writeSealedCacheIndex(
 ) async {
   final bytes = utf8.encode(jsonEncode(value));
   if (bytes.length > maximumCacheIndexBytes) {
-    throw const FormatException('Publication resource index limit exceeded');
+    throw const PublicationException(
+      FailureKind.limit,
+      'Publication resource index limit exceeded',
+    );
   }
   const writer = AtomicFileWriter();
   await writer.writeBytes(index.path, bytes, overwrite: true);
@@ -58,7 +63,7 @@ Future<bool> completeCachedResources(
   }
   final files = <String>{};
   for (final entry in resources.entries) {
-    if (cancelled()) throw const FormatException('Book preparation cancelled');
+    if (cancelled()) throw const PublicationException.cancelled();
     final value = entry.value;
     if (entry.key is! String ||
         value is! Map ||
@@ -184,7 +189,10 @@ void validatePreparedResourceBudget(Map data) {
           : 16 * 1024 * 1024;
       fb2Total += size;
       if (size > limit || fb2Total > 64 * 1024 * 1024) {
-        throw const FormatException('FB2 prepared resource limit exceeded');
+        throw const PublicationException(
+          FailureKind.limit,
+          'FB2 prepared resource limit exceeded',
+        );
       }
     } else if (comic.add(name, size) == ComicResource.discard) {
       throw const FormatException(

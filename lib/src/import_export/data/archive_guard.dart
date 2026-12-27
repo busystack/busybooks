@@ -3,6 +3,9 @@ import 'dart:typed_data';
 
 import 'package:archive/archive_io.dart';
 import 'package:crypto/crypto.dart';
+
+import '../../core/operation_failure.dart';
+
 import 'package:path/path.dart' as p;
 
 bool isArchiveMetadata(String name) => name
@@ -21,7 +24,10 @@ class _BoundedSink implements Sink<List<int>> {
   void add(List<int> value) {
     count += value.length;
     if (count > limit) {
-      throw const FormatException('Decompressed resource limit exceeded');
+      throw const PublicationException(
+        FailureKind.limit,
+        'Decompressed resource limit exceeded',
+      );
     }
     builder.add(value);
   }
@@ -57,7 +63,10 @@ void checkZipEntryCount(
       }
       if (data.getUint16(offset + 4, Endian.little) != 0 ||
           data.getUint16(offset + 6, Endian.little) != 0) {
-        throw const FormatException('Multipart ZIP archives are unsupported');
+        throw const PublicationException(
+          FailureKind.unsupported,
+          'Multipart ZIP archives are unsupported',
+        );
       }
       _boundZipMetadata(
         input,
@@ -85,8 +94,10 @@ void _boundZipMetadata(
   int maximumNames,
 ) {
   Never damaged() => throw const FormatException('Damaged ZIP metadata');
-  Never limit() =>
-      throw const FormatException('ZIP metadata resource limit exceeded');
+  Never limit() => throw const PublicationException(
+    FailureKind.limit,
+    'ZIP metadata resource limit exceeded',
+  );
   ByteData read(int offset, int length) {
     if (offset < 0 || length < 0 || offset > eocd - length) damaged();
     return ByteData.sublistView(
@@ -190,7 +201,10 @@ void _boundZipMetadata(
       if (!found) damaged();
     }
     if (disk != 0) {
-      throw const FormatException('Multipart ZIP archives are unsupported');
+      throw const PublicationException(
+        FailureKind.unsupported,
+        'Multipart ZIP archives are unsupported',
+      );
     }
     final header = read(local, 30);
     if (u32(header, 0) != 0x04034b50) damaged();
@@ -218,7 +232,10 @@ void validateZipDirectory(
   int maximumEntry = 256 * 1024 * 1024,
 }) {
   if (directory.fileHeaders.length > 20000) {
-    throw const FormatException('Archive has too many entries');
+    throw const PublicationException(
+      FailureKind.limit,
+      'Archive has too many entries',
+    );
   }
   final names = <String>{};
   var total = 0;
@@ -240,17 +257,26 @@ void validateZipDirectory(
       throw const FormatException('Unsafe or duplicate archive path');
     }
     if (header.generalPurposeBitFlag & 1 != 0) {
-      throw const FormatException('Encrypted archives are unsupported');
+      throw const PublicationException(
+        FailureKind.protected,
+        'Encrypted archives are unsupported',
+      );
     }
     if (![0, 8].contains(header.compressionMethod)) {
-      throw const FormatException('Unsupported archive compression');
+      throw const PublicationException(
+        FailureKind.unsupported,
+        'Unsupported archive compression',
+      );
     }
     if (name.endsWith('/') && header.uncompressedSize != 0) {
       throw const FormatException('Archive directory entries must be empty');
     }
     total += header.uncompressedSize;
     if (header.uncompressedSize > maximumEntry || total > maximumTotal) {
-      throw const FormatException('Archive resource limit exceeded');
+      throw const PublicationException(
+        FailureKind.limit,
+        'Archive resource limit exceeded',
+      );
     }
   }
 }
@@ -335,7 +361,8 @@ class FileBackedZip {
     final entry = entries[name];
     if (entry == null || entry.filename.endsWith('/')) return null;
     if (entry.uncompressedSize > maximumBytes) {
-      throw const FormatException(
+      throw const PublicationException(
+        FailureKind.limit,
         'Publication metadata resource limit exceeded',
       );
     }
@@ -364,7 +391,7 @@ Future<String> fileSha256(File file, bool Function() cancelled) async {
   final result = _DigestResult();
   final digest = sha256.startChunkedConversion(result);
   await for (final bytes in file.openRead()) {
-    if (cancelled()) throw const FormatException('Book preparation cancelled');
+    if (cancelled()) throw const PublicationException.cancelled();
     digest.add(bytes);
   }
   digest.close();
@@ -382,16 +409,15 @@ Stream<List<int>> zipEntryStream(
   if (source == null ||
       source.filename != header.filename ||
       header.uncompressedSize > maximumBytes) {
-    throw const FormatException(
+    throw const PublicationException(
+      FailureKind.limit,
       'Inconsistent archive directory or resource limit exceeded',
     );
   }
   final input = source.getStream(decompress: false)..setPosition(0);
   Stream<List<int>> chunks() async* {
     while (!input.isEOS) {
-      if (cancelled()) {
-        throw const FormatException('Book preparation cancelled');
-      }
+      if (cancelled()) throw const PublicationException.cancelled();
       final chunkBytes = header.compressionMethod == 8 ? 1024 : 65536;
       yield input.readBytes(input.length.clamp(0, chunkBytes)).toUint8List();
     }
@@ -402,10 +428,13 @@ Stream<List<int>> zipEntryStream(
       ? chunks().transform(ZLibCodec(raw: true).decoder)
       : chunks();
   await for (final bytes in stream) {
-    if (cancelled()) throw const FormatException('Book preparation cancelled');
+    if (cancelled()) throw const PublicationException.cancelled();
     size += bytes.length;
     if (size > header.uncompressedSize || size > maximumBytes) {
-      throw const FormatException('Decompressed resource limit exceeded');
+      throw const PublicationException(
+        FailureKind.limit,
+        'Decompressed resource limit exceeded',
+      );
     }
     crc = getCrc32(bytes, crc);
     yield bytes;
@@ -446,7 +475,8 @@ class ZipMetadataEntry {
   int get size => _header.uncompressedSize;
   Uint8List get content {
     if (size > 4 * 1024 * 1024) {
-      throw const FormatException(
+      throw const PublicationException(
+        FailureKind.limit,
         'Publication metadata resource limit exceeded',
       );
     }

@@ -1,5 +1,6 @@
 import 'package:path/path.dart' as p;
 
+import '../../core/operation_failure.dart';
 import '../../import_export/data/archive_guard.dart';
 
 const comicEntryBytes = 64 * 1024 * 1024;
@@ -43,7 +44,8 @@ ComicResource comicResource(String name) {
   final extension = p.posix.extension(name).toLowerCase();
   if (comicPageExtensions.contains(extension)) return ComicResource.page;
   if (unsupportedComicImages.contains(extension)) {
-    throw FormatException(
+    throw PublicationException(
+      FailureKind.unsupported,
       'Unsupported comic page image: $name. Pages cannot be omitted or renumbered.',
     );
   }
@@ -58,30 +60,39 @@ class ComicResourceBudget {
   ComicResource add(String name, int size) {
     final kind = comicResource(name);
     if (kind == ComicResource.page && ++pages > 10000) {
-      throw const FormatException(
+      throw const PublicationException(
+        FailureKind.limit,
         'A comic must contain 1 to 10000 supported pages',
       );
     }
     if (size < 0 || size > comicEntryBytes) {
-      throw const FormatException('Comic entry resource limit exceeded');
+      throw const PublicationException(
+        FailureKind.limit,
+        'Comic entry resource limit exceeded',
+      );
     }
     if (kind == ComicResource.discard) {
       discardedBytes += size;
       if (discardedBytes > comicDiscardBytes) {
-        throw const FormatException(
+        throw const PublicationException(
+          FailureKind.limit,
           'Discarded comic resources exceed the 128 MiB verification budget',
         );
       }
     } else {
       if (kind == ComicResource.info &&
           (size > comicInfoBytes || ++metadataFiles > 1)) {
-        throw const FormatException(
+        throw const PublicationException(
+          FailureKind.limit,
           'ComicInfo.xml must be unique and at most 1 MiB',
         );
       }
       retainedBytes += size;
       if (retainedBytes > comicTotalBytes) {
-        throw const FormatException('Comic page resource limit exceeded');
+        throw const PublicationException(
+          FailureKind.limit,
+          'Comic page resource limit exceeded',
+        );
       }
     }
     return kind;

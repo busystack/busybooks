@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../workspace/workspace_controller.dart';
 import '../domain/book.dart';
 
 class CollectionViewState {
@@ -55,7 +56,26 @@ int compareCollectionBooks(Book a, Book b, String sort) => switch (sort) {
         ? a.seriesOrder.compareTo(b.seriesOrder)
         : a.series.compareTo(b.series),
   'read' => b.read.compareTo(a.read),
-  _ => ((b.data['membershipOrder'] as int?) ?? 0).compareTo(
-    (a.data['membershipOrder'] as int?) ?? 0,
-  ),
+  _ => (b.membershipOrder ?? 0).compareTo(a.membershipOrder ?? 0),
 };
+
+/// Sorting depends on the catalog and its reading overrides, not progress
+/// notifications, transient search results or the scroll position.
+final visibleCollectionBooksProvider = Provider.autoDispose
+    .family<List<Book>, String>((ref, id) {
+      ref.watch(
+        workspaceControllerProvider.select(
+          (s) => (s.workspace?.books, s.readingData),
+        ),
+      );
+      final (filter, sort) = ref.watch(
+        collectionViewProvider(id).select((v) => (v.filter, v.sort)),
+      );
+      final books = ref
+          .read(workspaceControllerProvider)
+          .books
+          .where((b) => filter == 'all' || filter == b.reading.status.name)
+          .toList();
+      books.sort((a, b) => compareCollectionBooks(a, b, sort));
+      return List.unmodifiable(books);
+    });

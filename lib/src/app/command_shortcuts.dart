@@ -4,6 +4,7 @@ import 'package:flutter/material.dart' show TextField;
 import 'package:flutter/widgets.dart';
 
 import 'command_registry.dart';
+import 'shortcut_binding.dart';
 import 'command_focus.dart';
 import 'busybooks_search_field.dart';
 
@@ -79,41 +80,23 @@ class _CommandShortcutManager extends ShortcutManager {
     }
     final focus = FocusManager.instance.primaryFocus,
         target = FocusManager.instance.primaryFocus?.context;
-    final keyboard = HardwareKeyboard.instance;
+    final binding = BusyBooksKeyBinding.current(event.logicalKey);
+    final textField = target?.findAncestorWidgetOfExactType<TextField>();
     final editable =
         focus is BusyBooksSearchFocusNode ||
         target?.widget is EditableText ||
-        target?.findAncestorWidgetOfExactType<TextField>() != null;
-    final modified =
-        keyboard.isControlPressed ||
-        keyboard.isAltPressed ||
-        keyboard.isMetaPressed;
-    final editingCombination =
-        keyboard.isControlPressed &&
-        !keyboard.isAltPressed &&
-        !keyboard.isMetaPressed &&
-        [
-          LogicalKeyboardKey.keyA,
-          LogicalKeyboardKey.keyC,
-          LogicalKeyboardKey.keyV,
-          LogicalKeyboardKey.keyX,
-          LogicalKeyboardKey.keyZ,
-          LogicalKeyboardKey.keyY,
-        ].contains(event.logicalKey);
-    final textField = target?.findAncestorWidgetOfExactType<TextField>();
+        textField != null;
     final composing = textField?.controller?.value.composing;
     if (busyBooksTextInputComposing() ||
         (composing != null && composing.isValid && !composing.isCollapsed)) {
       return KeyEventResult.ignored;
     }
-    final keyId = event.logicalKey.keyId;
-    final functionKey =
-        keyId >= LogicalKeyboardKey.f1.keyId &&
-        keyId <= LogicalKeyboardKey.f24.keyId;
-    if (editable && ((!modified && !functionKey) || editingCombination)) {
+    if (editable &&
+        ((!binding.modified && !binding.isFunctionKey) ||
+            binding.isEditingShortcut)) {
       return KeyEventResult.ignored;
     }
-    if (!modified &&
+    if (!binding.modified &&
         focus is! BusyBooksPublicationFocusNode &&
         [
           LogicalKeyboardKey.space,

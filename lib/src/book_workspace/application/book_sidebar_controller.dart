@@ -5,20 +5,14 @@ import '../../annotations/application/annotation_drafts.dart';
 import '../../annotations/domain/annotation_filter.dart';
 import '../../annotations/domain/annotation_order.dart';
 import '../../app/app_settings.dart';
-import '../../reading/application/reader_controller.dart';
+import '../../reading/application/passage_navigation.dart'
+    show AnnotationOpenRequest;
 import '../../reading/domain/publication_outline.dart';
 import '../../workspace/workspace_controller.dart';
+import '../domain/book_sidebar_panel.dart';
 import 'book_session_lifetime.dart';
 
-enum BookSidebarPanel {
-  outline('outline'),
-  thumbnails('thumbnails'),
-  annotations('annotations'),
-  books('books');
-
-  const BookSidebarPanel(this.preference);
-  final String preference;
-}
+export '../domain/book_sidebar_panel.dart';
 
 /// Book-owned navigation state. Renderer metadata is a retained snapshot, not
 /// an authority for stored marks, filters, expansion, selection or visibility.
@@ -101,23 +95,27 @@ class BookSidebarState {
   );
 }
 
+abstract interface class SidebarReader {
+  String? get stateBookId;
+  bool get interactive;
+  Future<bool> prepareChromeChange();
+  void requestThumbnailWindow(Iterable<int> pages);
+}
+
 class BookSidebarController extends Notifier<BookSidebarState> {
-  BookSidebarController(this.bookId);
+  BookSidebarController(
+    this.bookId, {
+    required SidebarReader Function(Ref) reader,
+  }) : _reader = reader;
+  final SidebarReader Function(Ref) _reader;
   final String bookId;
   @override
   BookSidebarState build() {
     retainActiveBookSession(ref, bookId);
     final settings = ref.read(appSettingsControllerProvider).data;
-    final prefer = settings['readerPanel'];
-    final panel = prefer == 'marks'
-        ? BookSidebarPanel.annotations
-        : BookSidebarPanel.values
-              .where((p) => p.preference == prefer)
-              .firstOrNull;
+    final panel = BookSidebarPanel.fromPreference(settings['readerPanel']);
     final book = ref.read(workspaceControllerProvider).bookById(bookId);
-    final records = (book?.data['outline'] as List?)
-        ?.map((r) => (r as Map).cast<String, dynamic>())
-        .toList();
+    final records = book?.details.outline;
     final outline = records == null
         ? const PublicationOutline.empty()
         : PublicationOutline.fromRecords(records, pdf: book?.format == 'pdf');
@@ -130,18 +128,15 @@ class BookSidebarController extends Notifier<BookSidebarState> {
       book,
     ) {
       if (state.outlineStatus == 'unavailable' &&
-          book?.data['outline'] is List) {
+          book?.details.outline != null) {
         publication(
           outline: PublicationOutline.fromRecords(
-            (book!.data['outline'] as List)
-                .map((r) => (r as Map).cast<String, dynamic>())
-                .toList(),
+            book!.details.outline!,
             pdf: book.format == 'pdf',
           ),
           status: 'ready',
-          pages: book.data['pages'] as int? ?? 0,
-          labels:
-              (book.data['pageLabels'] as List?)?.cast<String>() ?? const [],
+          pages: book.details.pages,
+          labels: book.details.pageLabels,
         );
       }
     });
@@ -154,27 +149,28 @@ class BookSidebarController extends Notifier<BookSidebarState> {
       (_, _) => _reconcileAnnotation(),
     );
     return BookSidebarState(
-      panel: panel ?? BookSidebarPanel.outline,
+      panel: panel,
       open: settings['readerSidebar'] == true,
       outline: outline,
       outlineStatus: records == null ? 'unavailable' : 'ready',
       expanded: branches,
       knownBranches: branches,
-      pages: book?.data['pages'] as int? ?? 0,
-      labels: (book?.data['pageLabels'] as List?)?.cast<String>() ?? const [],
+      pages: book?.details.pages ?? 0,
+      labels: book?.details.pageLabels ?? const [],
     );
   }
 
-  bool available(BookSidebarPanel panel) => switch (panel) {
-    BookSidebarPanel.thumbnails =>
-      ref.read(workspaceControllerProvider).bookById(bookId)?.pageBased == true,
-    BookSidebarPanel.books =>
-      ref.read(workspaceControllerProvider).workspace?.isBook == false,
-    _ => true,
-  };
+  bool available(BookSidebarPanel panel) {
+    final workspace = ref.read(workspaceControllerProvider);
+    return panel.available(
+      pageBased: workspace.bookById(bookId)?.pageBased == true,
+      collection: workspace.workspace?.editable == true,
+    );
+  }
+
   Future<void> selectPanel(BookSidebarPanel panel) async {
     if (!available(panel)) return;
-    final reader = ref.read(readerControllerProvider.notifier);
+    final reader = _reader(ref);
     if (reader.stateBookId == bookId &&
         reader.interactive &&
         !await reader.prepareChromeChange()) {
@@ -191,7 +187,7 @@ class BookSidebarController extends Notifier<BookSidebarState> {
   Future<void> toggleOpen() => setOpen(!state.open);
 
   Future<void> setOpen(bool open, {bool Function()? isCurrent}) async {
-    final reader = ref.read(readerControllerProvider.notifier);
+    final reader = _reader(ref);
     if (reader.stateBookId == bookId && !await reader.prepareChromeChange()) {
       return;
     }
@@ -205,7 +201,7 @@ class BookSidebarController extends Notifier<BookSidebarState> {
     try {
       await ref.read(appSettingsControllerProvider.notifier).update({
         'readerSidebar': state.open,
-        'readerPanel': state.panel.preference,
+        'readerPanel': state.panel.name,
       });
     } catch (error) {
       debugPrint('Book sidebar preferences could not be saved: $error');
@@ -218,13 +214,14 @@ class BookSidebarController extends Notifier<BookSidebarState> {
     required int pages,
     required List<String> labels,
   }) {
+    final structureChanged = !identical(state.outline.indices, outline.indices);
     state = state.copy(
       outline: outline,
       outlineStatus: status,
       pages: pages,
       labels: labels,
     );
-    reconcile(outline);
+    if (structureChanged) reconcile(outline);
   }
 
   void reconcile(PublicationOutline outline) {
@@ -305,8 +302,3 @@ class BookSidebarController extends Notifier<BookSidebarState> {
     }
   }
 }
-
-final bookSidebarProvider = NotifierProvider.autoDispose
-    .family<BookSidebarController, BookSidebarState, String>(
-      BookSidebarController.new,
-    );

@@ -1,28 +1,17 @@
 import 'dart:async';
 
 import 'package:flutter/widgets.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../book_workspace/presentation/book_workspace_screen.dart';
 import '../library/presentation/collection_screen.dart';
 import '../reading/application/reader_controller.dart';
 import '../workspace/presentation/welcome_screen.dart';
+import 'app_navigation.dart';
 import 'settings_page.dart';
 import 'settings_screen.dart';
 
-/// Only existing internal surfaces can be Settings return destinations.
-String safeSettingsReturnTarget(String? target) =>
-    target == '/' ||
-        target == '/workspace' ||
-        target != null &&
-            RegExp(r'^/(read|notebook|split)/[a-f0-9]{64}$').hasMatch(target)
-    ? target!
-    : '/';
-
-final rootNavigatorKey = GlobalKey<NavigatorState>(
-  debugLabel: 'BusyBooks root navigator',
-);
+export 'app_navigation.dart';
 
 class _ReaderRouteObserver extends NavigatorObserver {
   _ReaderRouteObserver(this.reader);
@@ -95,7 +84,7 @@ class _ReaderRouteObserver extends NavigatorObserver {
   ) => _sync();
 }
 
-final appRouterProvider = Provider<GoRouter>((ref) {
+final busyBooksRouting = appRouterProvider.overrideWith((ref) {
   final router = GoRouter(
     navigatorKey: rootNavigatorKey,
     initialLocation: '/',
@@ -158,17 +147,4 @@ final appRouterProvider = Provider<GoRouter>((ref) {
   );
   ref.onDispose(router.dispose);
   return router;
-});
-
-final appLocationProvider = StreamProvider<Uri>((ref) async* {
-  final source = ref.watch(appRouterProvider).routeInformationProvider,
-      changes = StreamController<Uri>();
-  void update() => changes.add(source.value.uri);
-  source.addListener(update);
-  ref.onDispose(() {
-    source.removeListener(update);
-    unawaited(changes.close());
-  });
-  yield source.value.uri;
-  yield* changes.stream;
 });

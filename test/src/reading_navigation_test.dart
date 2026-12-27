@@ -17,7 +17,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 class _SidebarWorkspace extends WorkspaceController {
   @override
-  WorkspaceState build() => const WorkspaceState();
+  WorkspaceState build() => const WorkspaceState.empty();
 }
 
 class _SidebarSettings implements LocalSettingsStore {
@@ -216,7 +216,9 @@ void main() {
         BusyBooksCommandIds.search: () {},
         BusyBooksCommandIds.searchCollection: () {},
       },
-      enabled: {BusyBooksCommandIds.searchCollection: () => false},
+      policy: (id, _) => CommandAvailability.enableIf(
+        id != BusyBooksCommandIds.searchCollection,
+      ),
     );
     const binding = BusyBooksKeyBinding(LogicalKeyboardKey.keyF, control: true);
     expect(
@@ -238,7 +240,8 @@ void main() {
         BusyBooksCommandIds.search: () {},
         BusyBooksCommandIds.searchCollection: () {},
       },
-      enabled: {BusyBooksCommandIds.search: () => false},
+      policy: (id, _) =>
+          CommandAvailability.enableIf(id != BusyBooksCommandIds.search),
     );
     expect(
       collection.commandForNativeBinding(binding)?.id,
@@ -248,7 +251,7 @@ void main() {
   test('speech can visit the second page of a final spread', () {
     const state = ReaderState(
       ready: true,
-      navigation: {'next': false, 'speechNext': true},
+      navigation: ReaderNavigation(speechNext: true),
     );
     expect(state.canNext, isFalse);
     expect(state.canSpeakNext, isTrue);

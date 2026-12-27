@@ -1,10 +1,11 @@
 import 'dart:async';
+import 'dart:collection';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../library/data/library_store.dart';
 import '../library/domain/book.dart';
-import '../annotations/application/annotation_drafts.dart';
+import '../library/domain/book_edit.dart';
 import 'workspace_model.dart';
 import 'workspace_service.dart';
 
@@ -15,10 +16,70 @@ final workspaceServiceProvider = Provider<WorkspaceService>(
   (ref) => WorkspaceService(ref.read(readingDataStoreProvider)),
 );
 
-class WorkspaceState {
-  const WorkspaceState({
+final class AvailabilityFailure {
+  const AvailabilityFailure(this.collectionId, this.start, this.kind);
+  final String collectionId;
+  final int start;
+  final FailureKind kind;
+}
+
+/// Position writes replace one existing row in a frozen collection. Share
+/// the membership index, keeping at most one override across successive saves.
+final class _CatalogProgress extends UnmodifiableMapBase<String, Book> {
+  _CatalogProgress._(this._base, this.keys, this._entry);
+
+  final Map<String, Book> _base;
+  @override
+  final Iterable<String> keys;
+  final Book _entry;
+
+  factory _CatalogProgress(Map<String, Book> catalog, Book entry) {
+    if (catalog is _CatalogProgress) {
+      if (catalog._entry.id == entry.id) {
+        return _CatalogProgress._(catalog._base, catalog.keys, entry);
+      }
+      // A final source save may have arrived after staging the new member.
+      catalog = Map<String, Book>.unmodifiable(catalog);
+    }
+    return _CatalogProgress._(catalog, catalog.keys, entry);
+  }
+
+  @override
+  Book? operator [](Object? key) => key == _entry.id ? _entry : _base[key];
+
+  @override
+  bool containsKey(Object? key) => _base.containsKey(key);
+}
+
+final class WorkspaceState {
+  factory WorkspaceState({
+    Workspace? workspace,
+    Book? openedBook,
+    Map<String, Book> readingData = const {},
+    List<ReadingAnnotation> annotations = const [],
+    List<RecentResource> recent = const [],
+    List<CollectionSummary> collections = const [],
+    List<PendingMove> moves = const [],
+    bool loading = false,
+    FailureKind? error,
+    WorkspaceProgress progress = const WorkspaceProgress(),
+  }) => const WorkspaceState.empty().copy(
+    workspace: workspace,
+    openedBook: openedBook,
+    readingData: readingData,
+    annotations: annotations,
+    recent: recent,
+    collections: collections,
+    moves: moves,
+    loading: loading,
+    error: error,
+    progress: progress,
+  );
+  const WorkspaceState.empty() : this._();
+  const WorkspaceState._({
     this.workspace,
     this.openedBook,
+    this.stagedBook,
     this.readingData = const {},
     this.annotations = const [],
     this.recent = const [],
@@ -26,53 +87,81 @@ class WorkspaceState {
     this.moves = const [],
     this.loading = false,
     this.error,
-    this.progress = const {},
+    this.availabilityFailure,
+    this.progress = const WorkspaceProgress(),
   });
   final Workspace? workspace;
   final Book? openedBook;
+  // The catalog holds lightweight rows. Only the live publication and one
+  // pending handoff need full chapter destinations and page labels.
+  final Book? stagedBook;
   final Map<String, Book> readingData;
   final List<ReadingAnnotation> annotations;
   final List<RecentResource> recent;
-  final List<Map<String, dynamic>> collections, moves;
+  final List<CollectionSummary> collections;
+  final List<PendingMove> moves;
   final bool loading;
-  final String? error;
-  final Map<String, dynamic> progress;
+  final FailureKind? error;
+  final AvailabilityFailure? availabilityFailure;
+  final WorkspaceProgress progress;
+  String? get collectionId =>
+      workspace?.editable == true ? workspace!.id : null;
   String recentTitle(RecentResource resource) =>
       readingData[resource.bookId]?.title ?? resource.title;
-  Book merge(Book book) => Book({
-    ...book.data,
-    ...?readingData[book.id]?.data,
-    if (book.data.containsKey('membershipOrder'))
-      'membershipOrder': book.data['membershipOrder'],
-  });
-  List<Book> get books => workspace?.books.map(merge).toList() ?? [];
-  Book? bookById(String? id) => id == null
-      ? null
-      : readingData[id] ?? (openedBook?.id == id ? openedBook : null);
+  Book merge(Book book) =>
+      readingData[book.id]?.inMembership(book.membershipOrder) ?? book;
+  List<Book> get books =>
+      List.unmodifiable(workspace?.books.map(merge) ?? const <Book>[]);
+  Book? bookById(String? id) {
+    if (id == null) return null;
+    if (openedBook?.id == id) return openedBook;
+    if (stagedBook?.id == id) return stagedBook;
+    return readingData[id];
+  }
+
   WorkspaceState copy({
     Workspace? workspace,
     Book? openedBook,
+    Book? stagedBook,
+    bool clearStaged = false,
     bool clearWorkspace = false,
     bool clearBook = false,
     Map<String, Book>? readingData,
     List<ReadingAnnotation>? annotations,
     List<RecentResource>? recent,
-    List<Map<String, dynamic>>? collections,
-    List<Map<String, dynamic>>? moves,
+    List<CollectionSummary>? collections,
+    List<PendingMove>? moves,
     bool? loading,
-    String? error,
+    FailureKind? error,
+    AvailabilityFailure? availabilityFailure,
+    bool clearAvailabilityFailure = false,
     bool clearError = false,
-    Map<String, dynamic>? progress,
-  }) => WorkspaceState(
+    WorkspaceProgress? progress,
+  }) => WorkspaceState._(
     workspace: clearWorkspace ? null : workspace ?? this.workspace,
     openedBook: clearBook ? null : openedBook ?? this.openedBook,
-    readingData: readingData ?? this.readingData,
-    annotations: annotations ?? this.annotations,
-    recent: recent ?? this.recent,
-    collections: collections ?? this.collections,
-    moves: moves ?? this.moves,
+    stagedBook: clearStaged || clearWorkspace || clearBook
+        ? null
+        : stagedBook ?? this.stagedBook,
+    readingData: switch (readingData) {
+      null => this.readingData,
+      _CatalogProgress() => readingData,
+      _ => Map.unmodifiable(readingData),
+    },
+    annotations: annotations == null
+        ? this.annotations
+        : List.unmodifiable(annotations),
+    recent: recent == null ? this.recent : List.unmodifiable(recent),
+    collections: collections == null
+        ? this.collections
+        : List.unmodifiable(collections),
+    moves: moves == null ? this.moves : List.unmodifiable(moves),
     loading: loading ?? this.loading,
     error: clearError ? null : error ?? this.error,
+    availabilityFailure:
+        clearAvailabilityFailure || clearWorkspace || workspace?.isBook == true
+        ? null
+        : availabilityFailure ?? this.availabilityFailure,
     progress: progress ?? this.progress,
   );
 }
@@ -80,7 +169,6 @@ class WorkspaceState {
 class WorkspaceController extends Notifier<WorkspaceState> {
   Future<void> _tail = Future.value(), _navigation = Future.value();
   int _availabilityRevision = 0;
-  ReadingDataStore get store => ref.read(readingDataStoreProvider);
   WorkspaceService get service => ref.read(workspaceServiceProvider);
   Future<T> navigate<T>(Future<T> Function() action) {
     final next = _navigation.then((_) => action());
@@ -90,12 +178,12 @@ class WorkspaceController extends Notifier<WorkspaceState> {
 
   @override
   WorkspaceState build() {
-    final subscription = store.progress.listen((p) {
+    final subscription = service.progress.listen((p) {
       if (ref.mounted) state = state.copy(progress: p);
     });
     ref.onDispose(() => unawaited(subscription.cancel()));
     Future.microtask(() => refresh().catchError((Object _) {}));
-    return const WorkspaceState();
+    return const WorkspaceState.empty();
   }
 
   Future<T> _perform<T>(
@@ -103,37 +191,36 @@ class WorkspaceController extends Notifier<WorkspaceState> {
     bool loading = false,
     bool publishError = true,
   }) {
-    final operation = _tail.then((_) async {
-      if (loading) {
-        state = state.copy(loading: true, progress: {}, clearError: true);
-      }
-      try {
-        return await body();
-      } finally {
-        if (loading && ref.mounted) state = state.copy(loading: false);
-      }
-    });
+    final operation = _tail.then((_) => loading ? _whileLoading(body) : body());
     _tail = operation.then<void>((_) {}).catchError((Object error) {
-      if (publishError && ref.mounted) {
-        state = state.copy(error: error.toString());
+      final kind = FailureKind.classify(error);
+      if (publishError && ref.mounted && kind != FailureKind.cancelled) {
+        state = state.copy(error: kind);
       }
     });
     return operation;
   }
 
+  Future<T> _whileLoading<T>(Future<T> Function() body) async {
+    state = state.copy(
+      loading: true,
+      progress: const WorkspaceProgress(),
+      clearError: true,
+    );
+    try {
+      return await body();
+    } finally {
+      if (ref.mounted) state = state.copy(loading: false);
+    }
+  }
+
   Future<void> _refresh() async {
-    final data = await store.call('snapshot') as Map;
+    final data = await service.snapshot();
     if (!ref.mounted) return;
     state = state.copy(
-      moves: (data['moves'] as List)
-          .map((m) => (m as Map).cast<String, dynamic>())
-          .toList(),
-      recent: (data['recent'] as List)
-          .map((r) => RecentResource((r as Map).cast<String, dynamic>()))
-          .toList(),
-      collections: (data['collections'] as List)
-          .map((r) => (r as Map).cast<String, dynamic>())
-          .toList(),
+      moves: data.moves,
+      recent: data.recent,
+      collections: data.collections,
     );
   }
 
@@ -152,7 +239,6 @@ class WorkspaceController extends Notifier<WorkspaceState> {
   Future<Workspace> preparePath(
     String path, {
     String? expectedId,
-    String? expectedKind,
     bool acceptChanged = false,
   }) => _perform(
     () => service.openPath(
@@ -166,13 +252,15 @@ class WorkspaceController extends Notifier<WorkspaceState> {
       _perform(() => service.createCollection(name), loading: true);
   Future<void> createCollection(String name) async =>
       activateWorkspace(await prepareCollection(name));
-  Future<void> openCollection(String id) async => activateWorkspace(
-    await _perform(() => service.openCollection(id), loading: true),
-  );
+  Future<Workspace> loadCollection(String id) =>
+      _perform(() => service.openCollection(id), loading: true);
+  Future<bool> openCollection(
+    String id, {
+    Future<bool> Function()? validate,
+  }) async => activateWorkspace(await loadCollection(id), validate: validate);
   Future<Workspace> openPath(
     String path, {
     String? expectedId,
-    String? expectedKind,
     bool acceptChanged = false,
   }) async {
     final workspace = await preparePath(
@@ -184,56 +272,151 @@ class WorkspaceController extends Notifier<WorkspaceState> {
     return workspace;
   }
 
-  void _cacheBooks(Iterable<Book> books) {
-    final values = books.toList();
-    state = state.copy(
-      readingData: {...state.readingData, for (final b in values) b.id: b},
-    );
-    final workspace = state.workspace;
-    if (workspace?.isBook == true) {
-      final book = values.where((b) => b.id == workspace!.id).firstOrNull;
-      if (book != null) {
-        state = state.copy(
-          workspace: Workspace({
-            'id': book.id,
-            'kind': 'book',
-            'path': book.path,
-            'name': book.title,
-            'books': [book.data],
-          }),
-        );
-      }
+  void _cacheBooks(
+    Iterable<Book> books, {
+    bool stage = false,
+    List<RecentResource>? recent,
+  }) {
+    final values = {for (final book in books) book.id: book};
+    if (values.isEmpty) return;
+    final active = values[state.openedBook?.id];
+    if (state.collectionId != null) {
+      state = state.copy(
+        readingData: {
+          ...state.readingData,
+          for (final book in values.values)
+            if (state.readingData.containsKey(book.id))
+              book.id: book.asCatalogEntry(),
+        },
+        openedBook: active,
+        recent: recent,
+        stagedBook: stage && active == null
+            ? values.values.single
+            : values[state.stagedBook?.id],
+      );
+      return;
     }
+    // A handoff may need both the live book and its candidate. A third
+    // standalone book is reloaded by ID. Drafts have their own lifetime.
+    state = state.copy(
+      readingData: {
+        if (active != null)
+          ...state.readingData
+        else if (state.openedBook case final current?)
+          current.id: current,
+        ...values,
+      },
+      openedBook: active,
+      recent: recent,
+      workspace: active != null && state.workspace?.isBook == true
+          ? Workspace.forBook(active)
+          : null,
+    );
   }
 
-  Future<void> activateWorkspace(Workspace workspace) => _perform(() async {
-    _availabilityRevision++;
+  Future<bool> activateWorkspace(
+    Workspace workspace, {
+    Future<bool> Function()? validate,
+    bool keepCollection = false,
+    bool Function()? accept,
+  }) => _perform(() async {
+    // Closing the outgoing reader can save a newer position for this same
+    // book. Carry over only the source and token from preparation.
+    Book? book;
+    if (workspace.isBook) {
+      book = await service.refreshPrepared(workspace.books.single);
+      await _loadAnnotations(book.id);
+    }
+    if (validate != null && !await validate()) return false;
+    // Make the final routing decision and publish in the same turn. A veto
+    // must leave both the outgoing workspace and its visit history intact.
+    if (accept != null && !accept()) return false;
+    if (book == null) {
+      _publishCollection(workspace, clearBook: true);
+    } else {
+      _cacheBooks([book], stage: true);
+      activateLoadedBook(book.id, standalone: !keepCollection);
+    }
+    await _recordVisit(workspace.kind, workspace.id);
+    return true;
+  });
+  void _publishCollection(Workspace workspace, {bool clearBook = false}) {
+    final active = clearBook ? null : state.openedBook;
     state = state.copy(
       workspace: workspace,
-      openedBook: workspace.isBook ? workspace.books.single : null,
-      clearBook: !workspace.isBook,
+      clearBook: clearBook,
+      clearStaged: true,
+      clearAvailabilityFailure: true,
+      readingData: {
+        for (final book in workspace.books) book.id: book,
+        if (active != null && workspace.books.any((b) => b.id == active.id))
+          active.id: active.asCatalogEntry(),
+      },
+      annotations: state.annotations
+          .where((a) => a.bookId == active?.id)
+          .toList(),
     );
-    _cacheBooks(workspace.books);
-    await _refresh();
-    if (workspace.isBook) {
-      await _loadAnnotations(workspace.books.single.id);
-    } else {
-      unawaited(_checkAvailability(workspace));
+    unawaited(_checkAvailability(workspace));
+  }
+
+  Future<void> retryAvailability(AvailabilityFailure failure) async {
+    if (!identical(state.availabilityFailure, failure) ||
+        state.collectionId != failure.collectionId) {
+      return;
     }
-  });
-  Future<void> _checkAvailability(Workspace workspace) async {
-    final revision = _availabilityRevision;
-    for (var start = 0; start < workspace.books.length; start += 64) {
-      if (!ref.mounted || revision != _availabilityRevision) return;
-      final chunk = workspace.books
-          .skip(start)
-          .take(64)
-          .map((b) => b.id)
-          .toList();
-      final values = await store.call('availability', chunk) as List;
-      if (!ref.mounted || revision != _availabilityRevision) return;
-      _cacheBooks(values.map((b) => Book((b as Map).cast<String, dynamic>())));
-      await Future<void>.delayed(Duration.zero);
+    final workspace = state.workspace!;
+    state = state.copy(clearAvailabilityFailure: true);
+    await _checkAvailability(workspace, start: failure.start);
+  }
+
+  Future<void> _checkAvailability(Workspace workspace, {int start = 0}) async {
+    final revision = ++_availabilityRevision;
+    bool current() =>
+        ref.mounted &&
+        revision == _availabilityRevision &&
+        state.collectionId == workspace.id;
+    final books = workspace.books;
+    // Check in small, interruptible worker requests. Publish a preview
+    // promptly, then double the batch so copying immutable maps stays linear.
+    final pending = <String, BookSource>{};
+    var batchSize = 64;
+    void publish(int end) {
+      // A later opening or relocation owns its verified path and token.
+      _cacheBooks([
+        for (final original in books.getRange(end - pending.length, end))
+          if (state.bookById(original.id) case final cached?
+              when identical(cached.source, original.source))
+            cached.withSource(pending[original.id]!),
+      ]);
+      pending.clear();
+    }
+
+    while (start < books.length && current()) {
+      final ids = books.skip(start).take(64).map((b) => b.id).toList();
+      try {
+        final batch = await service.availability(ids);
+        if (!current()) return;
+        if (batch.length != ids.length || !ids.every(batch.containsKey)) {
+          throw const FormatException('Incomplete availability response');
+        }
+        pending.addAll(batch);
+      } catch (error) {
+        if (!current()) return;
+        publish(start);
+        state = state.copy(
+          availabilityFailure: AvailabilityFailure(
+            workspace.id,
+            start,
+            FailureKind.classify(error),
+          ),
+        );
+        return;
+      }
+      start += ids.length;
+      if (pending.length >= batchSize || start == books.length) {
+        publish(start);
+        batchSize *= 2;
+      }
     }
   }
 
@@ -244,56 +427,50 @@ class WorkspaceController extends Notifier<WorkspaceState> {
     bool activate = false,
     bool Function()? isCurrent,
   }) => _perform(() async {
-    final book = Book(
-      (await store.call('book', id) as Map).cast<String, dynamic>(),
-    );
+    final book = await service.loadBook(id);
     if (isCurrent != null && !isCurrent()) return book;
-    _cacheBooks([book]);
-    if (activate) {
-      state = state.copy(
-        openedBook: book,
-        workspace: state.workspace == null || state.workspace!.isBook
-            ? Workspace({
-                'id': book.id,
-                'kind': 'book',
-                'path': book.path,
-                'name': book.title,
-                'books': [book.data],
-              })
-            : null,
-      );
-    }
+    _cacheBooks([book], stage: true);
     await _loadAnnotations(id);
+    if (activate && (isCurrent?.call() ?? true)) {
+      activateLoadedBook(id);
+      await _recordVisit(WorkspaceKind.book, id);
+    }
     return book;
   });
-  Future<void> activateBook(Book book) => _perform(() async {
-    final standalone = state.workspace == null || state.workspace!.isBook;
+
+  // Commit synchronously with routing, after asynchronous result validation.
+  void activateLoadedBook(String id, {bool standalone = false}) {
+    final book = state.bookById(id);
+    if (book == null) throw StateError('Book is no longer loaded');
+    final leavingCollection = standalone && state.workspace?.isBook == false;
+    if (leavingCollection) _availabilityRevision++;
     state = state.copy(
       openedBook: book,
-      workspace: standalone
-          ? Workspace({
-              'id': book.id,
-              'kind': 'book',
-              'path': book.path,
-              'name': book.title,
-              'books': [book.data],
-            })
+      clearStaged: true,
+      readingData: leavingCollection ? {id: book} : null,
+      workspace: standalone || state.workspace?.isBook != false
+          ? Workspace.forBook(book)
           : null,
     );
-    _cacheBooks([book]);
-    await _loadAnnotations(book.id);
-    await _refresh();
-  });
+  }
+
+  Future<bool> activateBook(Book book, {Future<bool> Function()? validate}) =>
+      activateWorkspace(
+        Workspace.forBook(book),
+        keepCollection: true,
+        validate: validate,
+      );
+
   Future<void> openBook(Book book) async =>
       activateBook(await prepareBook(book));
   Future<void> _loadAnnotations(String id) async {
-    final values = await store.call('annotations', id) as List;
+    final values = await service.annotations(id);
     state = state.copy(
       annotations: [
-        ...state.annotations.where((a) => a.bookId != id),
-        ...values.map(
-          (a) => ReadingAnnotation((a as Map).cast<String, dynamic>()),
+        ...state.annotations.where(
+          (a) => a.bookId == state.openedBook?.id && a.bookId != id,
         ),
+        ...values,
       ],
     );
   }
@@ -305,43 +482,65 @@ class WorkspaceController extends Notifier<WorkspaceState> {
         workspace.id,
         recordRecent: false,
       );
-      state = state.copy(workspace: next);
-      _cacheBooks(next.books);
-      unawaited(_checkAvailability(next));
+      _publishCollection(next);
     }
     await _refresh();
   }, loading: true);
-  Future<List<Map<String, dynamic>>> addBooks(List<String> paths) =>
-      _perform(() async {
-        final result = await service.addBooks(state.workspace!, paths);
-        final workspace = Workspace(
-          (result['workspace'] as Map).cast<String, dynamic>(),
-        );
-        state = state.copy(workspace: workspace);
-        _cacheBooks(workspace.books);
-        unawaited(_checkAvailability(workspace));
+  // The picker or menu may have opened before another workspace was queued.
+  // Resolve the captured ID again inside the queue, never retarget an edit.
+  Workspace? _activeCollection(String? id) =>
+      id != null && state.collectionId == id ? state.workspace : null;
+
+  Future<List<ImportResult>> addBooks(
+    List<String> paths, {
+    String? collectionId,
+  }) {
+    final owner = collectionId ?? state.collectionId;
+    final requested = List<String>.unmodifiable(paths);
+    return _perform(() async {
+      final collection = _activeCollection(owner);
+      if (collection == null) {
+        return [
+          for (final path in requested)
+            (path: path, status: ImportStatus.cancelled, failure: null),
+        ];
+      }
+      return _whileLoading(() async {
+        final result = await service.addBooks(collection, requested);
+        _publishCollection(result.workspace);
         await _refresh();
-        return (result['results'] as List)
-            .map((r) => (r as Map).cast<String, dynamic>())
-            .toList();
-      }, loading: true);
-  Future<void> removeBook(Book book) => _perform(() async {
-    state = state.copy(
-      workspace: await service.removeBook(state.workspace!, book),
-    );
-  });
+        return result.results;
+      });
+    });
+  }
+
+  Future<void> removeBook(Book book, {String? collectionId}) {
+    final owner = collectionId ?? state.collectionId;
+    return _perform(() async {
+      final collection = _activeCollection(owner);
+      if (collection == null) return;
+      _publishCollection(await service.removeBook(collection, book));
+      await _refresh();
+    });
+  }
+
   Future<void> renameCollection(String id, String name) => _perform(() async {
-    final workspace = Workspace(
-      (await store.call('renameCollection', {'id': id, 'name': name}) as Map)
-          .cast<String, dynamic>(),
-    );
-    if (state.workspace?.id == id) state = state.copy(workspace: workspace);
+    if (_activeCollection(id) == null) return;
+    final workspace = await service.renameCollection(id, name);
+    state = state.copy(workspace: workspace);
     await _refresh();
   });
   Future<void> deleteCollection(String id) => _perform(() async {
-    await store.call('deleteCollection', id);
+    if (_activeCollection(id) == null) return;
+    await service.deleteCollection(id);
     if (state.workspace?.id == id) {
-      state = state.copy(clearWorkspace: true, clearBook: true);
+      _availabilityRevision++;
+      state = state.copy(
+        clearWorkspace: true,
+        clearBook: true,
+        readingData: {},
+        annotations: [],
+      );
     }
     await _refresh();
   });
@@ -349,78 +548,115 @@ class WorkspaceController extends Notifier<WorkspaceState> {
       _perform(() async {
         final book = await service.relocate(id, path);
         _cacheBooks([book]);
-        if (state.openedBook?.id == id) state = state.copy(openedBook: book);
         await _refresh();
         return book;
       }, loading: true);
-  Future<Book> moveBook(Book selected, String destination) =>
+  Future<MoveStatus> moveBook(Book selected, String destination) =>
       _perform(() async {
-        String? moveStatus;
-        late Book book;
         try {
-          final result = await store.call('moveBook', {
-            'id': selected.id,
-            'source': selected.path,
-            'destination': destination,
-          }) as Map;
-          moveStatus = result['status'] as String;
+          return await service.moveBook(selected, destination);
         } finally {
           await _refresh();
-          book = Book(
-            (await store.call('book', selected.id) as Map)
-                .cast<String, dynamic>(),
-          );
-          _cacheBooks([book]);
+          _cacheBooks([await service.loadBook(selected.id)]);
         }
-        return book.copy({'moveStatus': moveStatus});
       }, loading: true);
   Future<void> dismissMove(String id) => _perform(() async {
-    await store.call('dismissMove', id);
+    await service.dismissMove(id);
     await _refresh();
   }, loading: true);
-  Future<void> recordBookOpen(String id) => _perform(() async {
-    await store.call('touchBook', id);
+  Future<void> _recordVisit(WorkspaceKind kind, String id) async {
+    await service.recordVisit(kind, id);
     await _refresh();
-  });
+  }
+
+  Future<void> recordBookOpen(String id) =>
+      _perform(() => _recordVisit(WorkspaceKind.book, id));
   Future<void> forgetRecent(RecentResource resource) => _perform(() async {
-    await store.call('forgetRecent', {
-      'kind': resource.kind,
-      'id': resource.resourceId,
-    });
+    await service.forgetRecent(resource);
     await _refresh();
   });
-  void cancel() => store.cancel();
+  void cancel() => service.cancel();
   Future<void> closeWorkspace() => _perform(() async {
     _availabilityRevision++;
-    state = state.copy(clearWorkspace: true, clearBook: true);
+    state = state.copy(
+      clearWorkspace: true,
+      clearBook: true,
+      readingData: {},
+      annotations: [],
+    );
   });
-  Future<void> updateBook(String id, Map<String, dynamic> changes) =>
-      _perform(() async {
-        final value = (await store.call('updateBook', {
-          'id': id,
-          'changes': changes,
-        }) as Map).cast<String, dynamic>();
-        _cacheBooks([
-          Book({...?state.bookById(id)?.data, ...value}),
-        ]);
-      });
+  Future<void> updateBook(String id, BookEdit edit) => _perform(() async {
+    final value = await service.updateBook(id, edit);
+    List<RecentResource>? recent;
+    if (edit is BookProperties ||
+        edit is PublicationMetadata && edit.title != null) {
+      final index = state.recent.indexWhere((r) => r.bookId == id);
+      if (index >= 0 && state.recent[index].title != value.title) {
+        recent = state.recent.toList();
+        recent[index] = RecentResource.withTitle(recent[index], value.title);
+      }
+    }
+    final cached = state.bookById(id);
+    _cacheBooks([
+      cached == null
+          ? value
+          : value
+                .withSource(cached.source)
+                .inMembership(cached.membershipOrder),
+    ], recent: recent);
+  }, publishError: edit is! BookAppearance);
+
+  Future<void> savePosition(String id, ReadingPosition position) =>
+      _saveReading(
+        id,
+        () => service.savePosition(id, position),
+        publishError: false,
+      );
+  Future<void> markReading(String id) =>
+      _saveReading(id, () => service.markReading(id));
+  Future<void> setReadingStatus(String id, ReadingStatus status) =>
+      _saveReading(id, () => service.setReadingStatus(id, status));
+
+  Future<void> _saveReading(
+    String id,
+    Future<ReadingProgress> Function() write, {
+    bool publishError = true,
+  }) => _perform(() async {
+    final reading = await write();
+    final cached = state.bookById(id);
+    if (cached == null) return;
+    final updated = cached.withReading(reading);
+    final entry = state.readingData[id];
+    if (state.collectionId != null &&
+        state.openedBook?.id == id &&
+        entry != null) {
+      state = state.copy(
+        openedBook: updated,
+        readingData: _CatalogProgress(
+          state.readingData,
+          entry.withReading(reading),
+        ),
+      );
+    } else {
+      _cacheBooks([updated]);
+    }
+  }, publishError: publishError);
+
   Future<ReadingAnnotation> readAnnotation(
     String id, {
     required String bookId,
   }) async {
-    final repository = store;
+    final repository = service;
     await _tail;
-    return ReadingAnnotation(
-      (await repository.call('annotation', {'id': id, 'bookId': bookId}) as Map)
-          .cast<String, dynamic>(),
-    );
+    return repository.annotation(id, bookId: bookId);
   }
 
   // Drafts and annotation actions own these failures. Returning the error keeps
   // their retry/transaction contracts without publishing private SQL on Home.
   Future<void> saveAnnotation(ReadingAnnotation annotation) =>
       _perform(() async {
-        await store.call('putAnnotation', annotation.data);
+        await service.insertAnnotation(annotation);
+        if (state.bookById(annotation.bookId) == null) return;
         state = state.copy(
           annotations: [
             for (final a in state.annotations)
@@ -431,16 +667,10 @@ class WorkspaceController extends Notifier<WorkspaceState> {
       }, publishError: false);
   Future<void> updateAnnotation(
     String id,
-    Map<String, dynamic> changes, {
+    AnnotationEdit edit, {
     required String bookId,
   }) => _perform(() async {
-    final value = ReadingAnnotation(
-      (await store.call('updateAnnotation', {
-        'id': id,
-        'bookId': bookId,
-        'changes': changes,
-      }) as Map).cast<String, dynamic>(),
-    );
+    final value = await service.updateAnnotation(id, edit, bookId: bookId);
     state = state.copy(
       annotations: [
         for (final a in state.annotations)
@@ -448,26 +678,18 @@ class WorkspaceController extends Notifier<WorkspaceState> {
       ],
     );
   }, publishError: false);
-  Future<void> deleteAnnotation(
-    String id, {
-    Future<bool> Function()? confirm,
-    int? discardedCreationRevision,
-  }) => ref
-      .read(annotationDraftsProvider.notifier)
-      .delete(
-        id,
-        () => _perform(() async {
-          await store.call('deleteAnnotation', id);
-          state = state.copy(
-            annotations: state.annotations.where((a) => a.id != id).toList(),
-          );
-        }, publishError: false),
-        confirm: confirm,
-        discardedCreationRevision: discardedCreationRevision,
-      );
+
+  // Only the draft coordinator can settle pending writes before this mutation.
+  Future<void> removeAnnotationRecord(String id) => _perform(() async {
+    await service.deleteAnnotation(id);
+    state = state.copy(
+      annotations: state.annotations.where((a) => a.id != id).toList(),
+    );
+  }, publishError: false);
+
   Future<void> flush() async {
     await _tail;
-    await store.call('flush');
+    await service.flush();
   }
 }
 

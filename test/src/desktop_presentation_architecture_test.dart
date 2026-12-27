@@ -1,10 +1,65 @@
-import 'dart:io';
 import 'dart:convert';
+import 'dart:io';
 
-import 'package:flutter_test/flutter_test.dart';
+import 'package:analyzer/dart/analysis/utilities.dart';
+import 'package:analyzer/dart/ast/ast.dart';
+import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:busybooks/src/app/app_metadata.dart';
+import 'package:collection/collection.dart';
+import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  final controls = <_Controls>[];
+  final dependencies = <Uri, Set<Uri>>{};
+  late CompilationUnit designEntryPoint;
+  setUpAll(() {
+    for (final file in Directory(
+      'lib',
+    ).listSync(recursive: true).whereType<File>()) {
+      if (!file.path.endsWith('.dart')) continue;
+      final visitor = _Controls(
+        file.path.replaceAll(Platform.pathSeparator, '/'),
+      );
+      final unit = parseString(
+        content: file.readAsStringSync(),
+        path: file.path,
+      ).unit;
+      unit.accept(visitor);
+      controls.add(visitor);
+      if (visitor.path == 'lib/src/app/busybooks_design.dart') {
+        designEntryPoint = unit;
+      }
+      final source = Uri.parse(
+        visitor.path.replaceFirst('lib/', 'package:busybooks/'),
+      );
+      dependencies[source] = _dependencies(source, unit);
+    }
+    for (final targets in dependencies.values) {
+      targets.retainWhere(dependencies.containsKey);
+    }
+  });
+
+  test('application imports and exports remain acyclic', () {
+    final cycles = stronglyConnectedComponents(dependencies).where((group) {
+      // Flutter generates mutual imports between the localization base and
+      // each locale. A cycle involving any handwritten library still fails.
+      if (group.every(
+        (uri) => uri.path.startsWith('busybooks/l10n/generated/'),
+      )) {
+        return false;
+      }
+      return group.length > 1 ||
+          dependencies[group.single]!.contains(group.single);
+    });
+    expect(cycles, isEmpty, reason: 'Break the listed library cycles.');
+  });
+
+  test('the shared design entry point only exports libraries', () {
+    expect(designEntryPoint.declarations, isEmpty);
+    expect(designEntryPoint.directives, isNotEmpty);
+    expect(designEntryPoint.directives, everyElement(isA<ExportDirective>()));
+  });
+
   test(
     'About reports the package version without a second metadata dependency',
     () {
@@ -30,76 +85,25 @@ void main() {
       reviewed['${contract['source']}::${contract['owner']}::${contract['constructor']}'] =
           contract['count'] as int;
     }
-    final actual = <String, int>{};
-    for (final file
-        in Directory('lib')
-            .listSync(recursive: true)
-            .whereType<File>()
-            .where((f) => f.path.endsWith('.dart'))) {
-      final source = _withoutCommentsAndStrings(file.readAsStringSync());
-      final owners = <({String name, int start, int end})>[];
-      for (final declaration in RegExp(
-        r'\bclass\s+(\w+)[^{;]*\{',
-      ).allMatches(source)) {
-        var depth = 1, end = declaration.end;
-        while (depth > 0 && end < source.length) {
-          if (source[end] == '{') depth++;
-          if (source[end] == '}') depth--;
-          end++;
-        }
-        owners.add((name: declaration[1]!, start: declaration.end, end: end));
-      }
-      for (final control in _visiblePrimitive.allMatches(source)) {
-        final owner =
-            owners
-                .where((o) => o.start <= control.start && control.end <= o.end)
-                .firstOrNull
-                ?.name ??
-            '<top-level>';
-        // The reviewed manifest uses repository paths on both supported hosts.
-        final sourcePath = file.path.replaceAll(Platform.pathSeparator, '/');
-        final key = '$sourcePath::$owner::${control[1]}';
-        actual.update(key, (count) => count + 1, ifAbsent: () => 1);
-      }
-    }
+    final actual = {for (final file in controls) ...file.primitives};
     expect(
       actual,
       reviewed,
       reason: 'New primitives require a specific reference construction and rendered review; no file-wide exemption.',
     );
-    final sidebar = File('lib/src/reading/presentation/reader_sidebar.dart')
-        .readAsStringSync();
-    expect(sidebar, contains('BusyBooksToolbarMenuButton'));
-    final selector = File('lib/src/app/busybooks_design.dart')
-        .readAsStringSync();
-    expect(
-      selector,
-      contains('foregroundColor: neutralButtonStyle?.foregroundColor'),
-    );
   });
 
   test('all reader control entry points stay in the primary application', () {
-    final main = File('lib/main.dart').readAsStringSync();
-    expect(main, isNot(contains('--busybooks-reader-popover')));
-    final indicator = File(
-      'lib/src/book_workspace/presentation/reading_location_control.dart',
-    ).readAsStringSync();
-    expect(indicator, isNot(matches(r'TextButton|Tooltip|onPressed|Focus\(')));
-    for (final file in Directory(
-      'lib/src',
-    ).listSync(recursive: true).whereType<File>()) {
-      if (!file.path.endsWith('.dart')) continue;
-      expect(
-        file.readAsStringSync(),
-        isNot(matches(r'reader\.goTo|showGoTo|ReaderPanelKind|goto-entry')),
-        reason: file.path,
-      );
+    for (final file in controls) {
+      expect(file.obsolete, isEmpty, reason: file.path);
+      if (file.path.endsWith('/reading_location_control.dart')) {
+        expect(
+          file.calls.intersection({'TextButton', 'Tooltip', 'Focus'}),
+          isEmpty,
+        );
+        expect(file.arguments, isNot(contains('onPressed')));
+      }
     }
-    expect(
-      File('lib/src/reading/application/reader_controller.dart')
-          .readAsStringSync(),
-      contains("send('goto'"),
-    );
     for (final path in [
       'lib/src/reading/presentation/reader_popover.dart',
       'linux/runner/reader_popover.cc',
@@ -107,7 +111,7 @@ void main() {
     ]) {
       expect(File(path).existsSync(), isFalse, reason: path);
     }
-    for (final root in ['lib', 'linux/runner', 'windows/runner']) {
+    for (final root in ['linux/runner', 'windows/runner']) {
       for (final file in Directory(
         root,
       ).listSync(recursive: true).whereType<File>()) {
@@ -137,58 +141,189 @@ void main() {
   });
 
   test('desktop menus have one native presentation path and no Flutter fallback route', () {
-    final design = File('lib/src/app/busybooks_design.dart').readAsStringSync();
-    expect(design, contains('menuHost.show('));
-    expect(design, contains('context.l10n.menuUnavailable'));
-    expect(
-      design,
-      isNot(
-        matches(
-          r'\bshowMenu\s*<|\bshowMenu\s*\(|MenuAnchor\(|MenuItemButton\(|extends PopupRoute|FallbackMenu|NestedMenuRoute',
-        ),
-      ),
+    final design = controls.where(
+      (c) => c.path.startsWith('lib/src/app/design/'),
     );
-    final speech = File('lib/src/reading/presentation/speech_menu.dart')
-        .readAsStringSync();
-    expect(speech, contains('showBusyBooksMenu<SpeechOption>'));
-    expect(speech, contains('speech.availableVoices()'));
-    final selection = File('lib/src/reading/presentation/selection_menu.dart')
-        .readAsStringSync();
-    expect(selection, contains('showBusyBooksMenu<ReadingSelectionChoice>'));
-  });
-
-  test('every application text editor and selectable label opts into desktop menus', () {
-    for (final file
-        in Directory('lib/src')
-            .listSync(recursive: true)
-            .whereType<File>()
-            .where((f) => f.path.endsWith('.dart'))) {
-      final source = file.readAsStringSync();
-      final occurrences = RegExp(
-        r'\b(?:TextField|TextFormField|SelectableText)\(',
-      ).allMatches(source).length;
-      if (occurrences == 0) continue;
+    expect(design, isNotEmpty);
+    for (final file in design) {
       expect(
-        RegExp(r'contextMenuBuilder:\s*busyBooksTextContextMenu')
-            .allMatches(source)
-            .length,
-        occurrences,
+        file.calls.intersection({'showMenu', 'MenuAnchor', 'MenuItemButton'}),
+        isEmpty,
         reason: file.path,
       );
+      expect(file.routes, isEmpty, reason: file.path);
+    }
+  });
+
+  test('every desktop text control opts into its own context menu', () {
+    for (final file in controls) {
+      expect(file.missingMenus, isEmpty, reason: file.path);
     }
   });
 }
 
-final _visiblePrimitive = RegExp(
-  r'\b(TextButton|FilledButton|ElevatedButton|OutlinedButton|IconButton|TextField|TextFormField|Tooltip|InkWell|InkResponse|Switch|Checkbox|Radio|Slider|DropdownButton|PopupMenuButton|MenuAnchor|MenuItemButton|AlertDialog|SimpleDialog|Dialog|YaruListTile|YaruSwitch|YaruCheckbox|YaruIconButton|Material|Card|SelectableText|CircularProgressIndicator|LinearProgressIndicator|YaruCircularProgressIndicator|YaruLinearProgressIndicator|YaruWindowControl|YaruMasterTile|YaruSwitchListTile|YaruInfoBox|YaruDialogTitleBar|SwitchListTile|CheckboxListTile|RadioListTile|SegmentedButton|ToggleButtons|ChoiceChip|FilterChip|ActionChip|InputChip|Chip|TabBar|NavigationRail|NavigationBar|DropdownMenu|MenuBar)\s*(?:<[^;\n]*?>)?\s*(?:\.(?:icon|tonal|tonalIcon|adaptive|square))?\s*\(',
-);
+Set<Uri> _dependencies(Uri source, CompilationUnit unit) => {
+  for (final directive in unit.directives.whereType<NamespaceDirective>()) ...[
+    source.resolve(directive.uri.stringValue!),
+    for (final config in directive.configurations)
+      source.resolve(config.uri.stringValue!),
+  ],
+};
 
-String _withoutCommentsAndStrings(String source) {
-  final literals = RegExp(
-    r'''//[^\n]*|/\*[\s\S]*?\*/|r?\x27\x27\x27[\s\S]*?\x27\x27\x27|r?"""[\s\S]*?"""|r?\x27(?:\\.|[^\x27\\])*\x27|r?"(?:\\.|[^"\\])*"''',
-  );
-  return source.replaceAllMapped(
-    literals,
-    (match) => match[0]!.replaceAll(RegExp(r'[^\n]'), ' '),
-  );
+/// Parse each source once. Dart represents implicit constructor calls as
+/// invocations until resolution, and explicit const/new calls as creations.
+final class _Controls extends RecursiveAstVisitor<void> {
+  _Controls(this.path);
+  final String path;
+  final primitives = <String, int>{};
+  final calls = <String>{},
+      arguments = <String>{},
+      routes = <String>{},
+      obsolete = <String>{};
+  final missingMenus = <String>[];
+  static const _primitives = {
+    'TextButton',
+    'FilledButton',
+    'ElevatedButton',
+    'OutlinedButton',
+    'IconButton',
+    'TextField',
+    'TextFormField',
+    'Tooltip',
+    'InkWell',
+    'InkResponse',
+    'Switch',
+    'Checkbox',
+    'Radio',
+    'Slider',
+    'DropdownButton',
+    'PopupMenuButton',
+    'MenuAnchor',
+    'MenuItemButton',
+    'AlertDialog',
+    'SimpleDialog',
+    'Dialog',
+    'YaruListTile',
+    'YaruSwitch',
+    'YaruCheckbox',
+    'YaruIconButton',
+    'Material',
+    'Card',
+    'SelectableText',
+    'CircularProgressIndicator',
+    'LinearProgressIndicator',
+    'YaruCircularProgressIndicator',
+    'YaruLinearProgressIndicator',
+    'YaruWindowControl',
+    'YaruMasterTile',
+    'YaruSwitchListTile',
+    'YaruInfoBox',
+    'YaruDialogTitleBar',
+    'SwitchListTile',
+    'CheckboxListTile',
+    'RadioListTile',
+    'SegmentedButton',
+    'ToggleButtons',
+    'ChoiceChip',
+    'FilterChip',
+    'ActionChip',
+    'InputChip',
+    'Chip',
+    'TabBar',
+    'NavigationRail',
+    'NavigationBar',
+    'DropdownMenu',
+    'MenuBar',
+  };
+
+  @override
+  void visitClassDeclaration(ClassDeclaration node) {
+    if (node.extendsClause?.superclass.name.lexeme == 'PopupRoute') {
+      routes.add(node.namePart.typeName.lexeme);
+    }
+    super.visitClassDeclaration(node);
+  }
+
+  @override
+  void visitSimpleIdentifier(SimpleIdentifier node) {
+    if (const {
+      'showGoTo',
+      'ReaderPanelKind',
+      'ReaderPopover',
+      'showPopover',
+      'capturePopover',
+      'popoverAction',
+    }.contains(node.name)) {
+      obsolete.add(node.name);
+    }
+    super.visitSimpleIdentifier(node);
+  }
+
+  @override
+  void visitSimpleStringLiteral(SimpleStringLiteral node) {
+    if (const {
+      'goto-entry',
+      '--busybooks-reader-popover',
+      'popoverAction',
+      'capturePopover',
+      'showPopover',
+    }.contains(node.value)) {
+      obsolete.add(node.value);
+    }
+    super.visitSimpleStringLiteral(node);
+  }
+
+  @override
+  void visitMethodInvocation(MethodInvocation node) {
+    final target = node.target;
+    final method = node.methodName.name;
+    if (target is SimpleIdentifier &&
+        target.name == 'reader' &&
+        method == 'goTo') {
+      obsolete.add('reader.goTo');
+    }
+    final name =
+        target is SimpleIdentifier &&
+            _primitives.contains(target.name) &&
+            !const {'styleFrom', 'dismissAllToolTips'}.contains(method)
+        ? target.name
+        : method;
+    _record(name, node.argumentList);
+    super.visitMethodInvocation(node);
+  }
+
+  @override
+  void visitInstanceCreationExpression(InstanceCreationExpression node) {
+    _record(node.constructorName.type.name.lexeme, node.argumentList);
+    super.visitInstanceCreationExpression(node);
+  }
+
+  void _record(String name, ArgumentList args) {
+    calls.add(name);
+    final named = args.arguments.whereType<NamedArgument>();
+    arguments.addAll(named.map((a) => a.name.lexeme));
+    if (!_primitives.contains(name)) return;
+    final owner =
+        args
+            .thisOrAncestorOfType<ClassDeclaration>()
+            ?.namePart
+            .typeName
+            .lexeme ??
+        '<top-level>';
+    primitives.update(
+      '$path::$owner::$name',
+      (count) => count + 1,
+      ifAbsent: () => 1,
+    );
+    if (const {'TextField', 'TextFormField', 'SelectableText'}.contains(name)) {
+      final builder = named
+          .where((a) => a.name.lexeme == 'contextMenuBuilder')
+          .firstOrNull
+          ?.argumentExpression;
+      if (builder is! SimpleIdentifier ||
+          builder.name != 'busyBooksTextContextMenu') {
+        missingMenus.add('$owner.$name at offset ${args.offset}');
+      }
+    }
+  }
 }

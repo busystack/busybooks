@@ -6,18 +6,7 @@
 #include <shlobj.h>
 #include <shlwapi.h>
 #include <shellapi.h>
-#include <sapi.h>
 #include <dwmapi.h>
-// The SDK's SAPI helper definitions still call GetVersionExW internally.
-// Isolate that external-header deprecation; application warnings stay fatal.
-#ifdef _MSC_VER
-#pragma warning(push)
-#pragma warning(disable : 4996)
-#endif
-#include <sphelper.h>
-#ifdef _MSC_VER
-#pragma warning(pop)
-#endif
 #include <filesystem>
 #include <vector>
 #include <algorithm>
@@ -30,7 +19,7 @@ static std::string utf8(const wchar_t* value){if(!value)return {};int n=WideChar
 static const EncodableValue* field(const EncodableMap& map,const char* key){auto it=map.find(EncodableValue(key));return it==map.end()?nullptr:&it->second;}
 static std::string stringField(const EncodableMap& map,const char* key){auto v=field(map,key);auto text=v?std::get_if<std::string>(v):nullptr;return text?*text:"";}
 static double number(const EncodableMap& map,const char* key){auto v=field(map,key);if(!v)return 0;if(auto d=std::get_if<double>(v))return *d;if(auto i=std::get_if<int32_t>(v))return *i;return 0;}
-ReaderHost::ReaderHost(HWND parent,flutter::BinaryMessenger* messenger):parent_(parent){
+ReaderHost::ReaderHost(HWND parent,flutter::BinaryMessenger* messenger):parent_(parent), speaker_(GetAncestor(parent, GA_ROOT)){
   wchar_t executable[MAX_PATH];GetModuleFileNameW(nullptr,executable,MAX_PATH);assets_=(std::filesystem::path(executable).parent_path()/L"data/flutter_assets/assets/reader").wstring();
   wchar_t temp[MAX_PATH];GetTempPathW(MAX_PATH,temp);GUID id;CoCreateGuid(&id);wchar_t guid[40];StringFromGUID2(id,guid,40);profile_=(std::filesystem::path(temp)/(std::wstring(L"busybooks-webview-")+guid)).wstring();
   channel_=std::make_unique<flutter::MethodChannel<EncodableValue>>(messenger,"io.busystack.busybooks/reader",&flutter::StandardMethodCodec::GetInstance());
@@ -197,22 +186,47 @@ ReaderHost::ReaderHost(HWND parent,flutter::BinaryMessenger* messenger):parent_(
   desktop_=std::make_unique<flutter::MethodChannel<EncodableValue>>(messenger,"io.busystack.busybooks/desktop",&flutter::StandardMethodCodec::GetInstance());
   desktop_->SetMethodCallHandler([](const auto& call,auto result){if(call.method_name()!="getAccent"){result->NotImplemented();return;}DWORD color=0;BOOL opaque=FALSE;if(FAILED(DwmGetColorizationColor(&color,&opaque))){result->Error("accent-unavailable","Windows accent settings are unavailable");return;}result->Success(EncodableValue(static_cast<int64_t>(color|0xff000000)));});
   speech_=std::make_unique<flutter::MethodChannel<EncodableValue>>(messenger,"io.busystack.busybooks/speech",&flutter::StandardMethodCodec::GetInstance());
-  speech_->SetMethodCallHandler([this](const auto& call,auto result){
-    if(!voice_){HRESULT hr=CoCreateInstance(CLSID_SpVoice,nullptr,CLSCTX_ALL,IID_PPV_ARGS(&voice_));if(FAILED(hr)){result->Error("speech-unavailable","Install a Windows speech voice for this language");return;}voice_->SetNotifyWindowMessage(GetAncestor(parent_,GA_ROOT),WM_APP+49,0,0);voice_->SetInterest(SPFEI(SPEI_END_INPUT_STREAM),SPFEI(SPEI_END_INPUT_STREAM));}
-    auto args=call.arguments()?std::get_if<EncodableMap>(call.arguments()):nullptr;const auto& action=call.method_name();HRESULT hr=S_OK;
-    if(action=="voices"){
-      Microsoft::WRL::ComPtr<IEnumSpObjectTokens> tokens;hr=SpEnumTokens(SPCAT_VOICES,nullptr,nullptr,&tokens);EncodableList list;
-      if(SUCCEEDED(hr)){Microsoft::WRL::ComPtr<ISpObjectToken> token;while(tokens->Next(1,&token,nullptr)==S_OK){wchar_t* description=nullptr;if(SUCCEEDED(SpGetDescription(token.Get(),&description))){list.emplace_back(utf8(description));CoTaskMemFree(description);}token.Reset();}}
-      if(FAILED(hr)){result->Error("speech-voices","Windows voice enumeration failed");return;}result->Success(EncodableValue(list));return;
-    }else if(action=="speak"&&args){
-      auto selected=wide(stringField(*args,"voice"));if(!selected.empty()){Microsoft::WRL::ComPtr<IEnumSpObjectTokens> tokens;SpEnumTokens(SPCAT_VOICES,nullptr,nullptr,&tokens);Microsoft::WRL::ComPtr<ISpObjectToken> token;while(tokens&&tokens->Next(1,&token,nullptr)==S_OK){wchar_t* desc=nullptr;SpGetDescription(token.Get(),&desc);if(desc&&selected==desc)voice_->SetVoice(token.Get());CoTaskMemFree(desc);token.Reset();}}
-      if(speech_paused_){hr=voice_->Resume();if(SUCCEEDED(hr))speech_paused_=false;}
-      if(SUCCEEDED(hr))hr=voice_->SetRate(static_cast<LONG>(std::clamp((number(*args,"speed")-1)*5,-10.0,10.0)));
-      auto text=wide(stringField(*args,"text"));if(SUCCEEDED(hr))hr=voice_->Speak(text.c_str(),SPF_ASYNC|SPF_PURGEBEFORESPEAK|SPF_IS_NOT_XML,&speech_stream_);
-    }else if(action=="pause"){hr=voice_->Pause();if(SUCCEEDED(hr))speech_paused_=true;}
-    else if(action=="resume"){hr=voice_->Resume();if(SUCCEEDED(hr))speech_paused_=false;}
-    else if(action=="stop"){speech_stream_=0;if(speech_paused_){voice_->Resume();speech_paused_=false;}hr=voice_->Speak(nullptr,SPF_PURGEBEFORESPEAK,nullptr);}else{result->NotImplemented();return;}
-    if(FAILED(hr)){result->Error("speech-failed","Windows speech request failed");return;}result->Success();
+  speech_->SetMethodCallHandler([this](const auto& call, auto result) {
+    const auto& action = call.method_name();
+    if (action == "voices") {
+      std::vector<std::wstring> names;
+      if (FAILED(SpeechHost::Voices(&names))) {
+        result->Error("speech-voices", "Windows voice enumeration failed");
+        return;
+      }
+      EncodableList list;
+      for (const auto& name : names) list.emplace_back(utf8(name.c_str()));
+      result->Success(EncodableValue(list));
+      return;
+    }
+    HRESULT hr;
+    if (action == "speak") {
+      const auto* args = call.arguments()
+          ? std::get_if<EncodableMap>(call.arguments()) : nullptr;
+      const auto* id = args ? field(*args, "utterance") : nullptr;
+      const auto* small = id ? std::get_if<int32_t>(id) : nullptr;
+      const auto* large = id ? std::get_if<int64_t>(id) : nullptr;
+      if (!args || (!small && !large)) {
+        result->Error("speech-invalid", "Missing utterance identifier");
+        return;
+      }
+      hr = speaker_.Speak(small ? *small : *large,
+                          wide(stringField(*args, "text")),
+                          wide(stringField(*args, "voice")),
+                          number(*args, "speed"));
+    } else if (action == "pause" || action == "resume") {
+      hr = speaker_.SetPaused(action == "pause");
+    } else if (action == "stop") {
+      hr = speaker_.Stop();
+    } else {
+      result->NotImplemented();
+      return;
+    }
+    if (FAILED(hr)) {
+      result->Error("speech-failed", "Windows speech request failed");
+      return;
+    }
+    result->Success();
   });
 }
 void ReaderHost::Initialize(){
@@ -231,6 +245,11 @@ void ReaderHost::Initialize(){
       if(SUCCEEDED(controller_.As(&themed)))themed->put_DefaultBackgroundColor({255,static_cast<BYTE>(background_>>16),static_cast<BYTE>(background_>>8),static_cast<BYTE>(background_)});
       controller_->get_CoreWebView2(&web_);controller_->put_Bounds(bounds_);controller_->put_IsVisible(visible_);
       Microsoft::WRL::ComPtr<ICoreWebView2Settings> settings;web_->get_Settings(&settings);settings->put_AreDevToolsEnabled(FALSE);settings->put_AreDefaultContextMenusEnabled(FALSE);settings->put_IsStatusBarEnabled(FALSE);
+      // Flutter owns application shortcuts. Leave document editing to WebView2.
+      Microsoft::WRL::ComPtr<ICoreWebView2Settings3> accelerators;
+      if (SUCCEEDED(settings.As(&accelerators))) {
+        accelerators->put_AreBrowserAcceleratorKeysEnabled(FALSE);
+      }
       EventRegistrationToken token;
       controller_->add_GotFocus(Callback<ICoreWebView2FocusChangedEventHandler>([this,alive=alive_,generation](ICoreWebView2Controller*,IUnknown*)->HRESULT{if(*alive&&generation==initialization_generation_)focused_=true;return S_OK;}).Get(),&token);
       controller_->add_LostFocus(Callback<ICoreWebView2FocusChangedEventHandler>([this,alive=alive_,generation](ICoreWebView2Controller*,IUnknown*)->HRESULT{if(*alive&&generation==initialization_generation_)focused_=false;return S_OK;}).Get(),&token);
@@ -279,8 +298,16 @@ void ReaderHost::Event(const std::string& json,std::size_t limit){
 void ReaderHost::FileOpened(const wchar_t* path){if(!path||!*path)return;std::wstring value(path);EncodableList paths;size_t start=0;while(start<value.size()){auto end=value.find(L'\n',start);auto file=value.substr(start,end==std::wstring::npos?std::wstring::npos:end-start);if(!file.empty()){if(input_ready_)paths.emplace_back(utf8(file.c_str()));else pending_files_.push_back(utf8(file.c_str()));}if(end==std::wstring::npos)break;start=end+1;}if(!paths.empty())input_->InvokeMethod("filesOpened",std::make_unique<EncodableValue>(paths));}
 void ReaderHost::FilesDropped(HDROP drop){EncodableList paths;UINT count=DragQueryFileW(drop,0xffffffff,nullptr,0);for(UINT i=0;i<count;i++){UINT n=DragQueryFileW(drop,i,nullptr,0);std::wstring path(n+1,0);DragQueryFileW(drop,i,path.data(),n+1);if(input_ready_)paths.emplace_back(utf8(path.c_str()));else pending_files_.push_back(utf8(path.c_str()));}DragFinish(drop);if(!paths.empty())input_->InvokeMethod("assetFilesDropped",std::make_unique<EncodableValue>(paths));}
 void ReaderHost::AppearanceChanged(){DWORD color=0;BOOL opaque=FALSE;if(SUCCEEDED(DwmGetColorizationColor(&color,&opaque)))desktop_->InvokeMethod("accentChanged",std::make_unique<EncodableValue>(static_cast<int64_t>(color|0xff000000)));}
-void ReaderHost::SpeechEvents(){if(!voice_)return;SPEVENT event{};ULONG fetched=0;while(voice_->GetEvents(1,&event,&fetched)==S_OK&&fetched){if(event.eEventId==SPEI_END_INPUT_STREAM&&event.ulStreamNum==speech_stream_)speech_->InvokeMethod("event",std::make_unique<EncodableValue>("stopped"));SpClearEvent(&event);}}
-ReaderHost::~ReaderHost(){*alive_=false;annotation_popover_.reset();if(capture_){capture_->Error("reader-closed","Reader closed");capture_.reset();}if(hint_)DestroyWindow(hint_);if(hint_memory_)DeleteDC(hint_memory_);if(hint_bitmap_)DeleteObject(hint_bitmap_);menus_.reset();input_->SetMethodCallHandler(nullptr);desktop_->SetMethodCallHandler(nullptr);channel_->SetMethodCallHandler(nullptr);speech_->SetMethodCallHandler(nullptr);if(voice_)voice_->Speak(nullptr,SPF_PURGEBEFORESPEAK,nullptr);if(controller_)controller_->Close();web_.Reset();controller_.Reset();environment_.Reset();std::error_code error;std::filesystem::remove_all(profile_,error);}
+void ReaderHost::SpeechEvents() {
+  const int64_t completed = speaker_.TakeCompletion();
+  if (!completed) return;
+  EncodableMap event{
+      {EncodableValue("utterance"), EncodableValue(completed)},
+      {EncodableValue("reason"), EncodableValue("completed")},
+  };
+  speech_->InvokeMethod("event", std::make_unique<EncodableValue>(event));
+}
+ReaderHost::~ReaderHost(){*alive_=false;annotation_popover_.reset();if(capture_){capture_->Error("reader-closed","Reader closed");capture_.reset();}if(hint_)DestroyWindow(hint_);if(hint_memory_)DeleteDC(hint_memory_);if(hint_bitmap_)DeleteObject(hint_bitmap_);menus_.reset();input_->SetMethodCallHandler(nullptr);desktop_->SetMethodCallHandler(nullptr);channel_->SetMethodCallHandler(nullptr);speech_->SetMethodCallHandler(nullptr);if(controller_)controller_->Close();web_.Reset();controller_.Reset();environment_.Reset();std::error_code error;std::filesystem::remove_all(profile_,error);}
 
 void ReaderHost::DismissHeaderHint(){if(hint_)ShowWindow(hint_,SW_HIDE);}
 

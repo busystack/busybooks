@@ -8,7 +8,7 @@
 #include <windows.h>
 #include <cstddef>
 #include <shellapi.h>
-#include <sapi.h>
+#include "speech_host.h"
 #include <memory>
 #include <cstdint>
 #include <string>
@@ -46,9 +46,8 @@ class ReaderHost {
   std::unique_ptr<AnnotationPopover> annotation_popover_;
   RECT bounds_{};
   uint32_t background_=0xfffafafa;
-  bool visible_=false, input_ready_=false, speech_paused_=false, initializing_=false;
+  bool visible_=false, input_ready_=false, initializing_=false;
   bool focused_=false;
-  ULONG speech_stream_=0;
   UINT64 navigation_id_=0;
   uint64_t initialization_generation_=0;
   std::string session_;
@@ -59,6 +58,6 @@ class ReaderHost {
   Microsoft::WRL::ComPtr<ICoreWebView2> web_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> channel_,input_,speech_,desktop_;
   std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> pending_;
-  Microsoft::WRL::ComPtr<ISpVoice> voice_;
+  SpeechHost speaker_;
 };
 #endif

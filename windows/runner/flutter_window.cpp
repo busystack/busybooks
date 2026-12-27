@@ -79,7 +79,7 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
       }
       return FALSE;
     }
-    case WM_APP+49:
+    case SpeechHost::kNotification:
       if(reader_host_)reader_host_->SpeechEvents();
       return 0;
     case WM_DWMCOLORIZATIONCOLORCHANGED:

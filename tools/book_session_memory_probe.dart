@@ -8,8 +8,9 @@ import 'dart:isolate';
 
 import 'package:busybooks/src/app/app_router.dart';
 import 'package:busybooks/src/app/app_settings.dart';
-import 'package:busybooks/src/book_workspace/application/book_sidebar_controller.dart';
 import 'package:busybooks/src/library/data/library_store.dart';
+import 'package:busybooks/src/library/domain/book.dart';
+import 'package:busybooks/src/reading/application/reader_controller.dart';
 import 'package:busybooks/src/reading/domain/publication_outline.dart';
 import 'package:busybooks/src/search/book_search_session.dart';
 import 'package:busybooks/src/workspace/workspace_controller.dart';
@@ -17,6 +18,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
+
+import '../test/support/session_books.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -33,6 +36,7 @@ Future<void> main() async {
   final store = await ReadingDataStore.open(p.join(directory.path, 'profile'));
   final container = ProviderContainer(
     overrides: [
+      busyBooksRouting,
       readingDataStoreProvider.overrideWithValue(store),
       startupAppSettingsProvider.overrideWithValue(
         StartupAppSettings(
@@ -48,16 +52,25 @@ Future<void> main() async {
     final bytes = await File('test/fixtures/text.pdf').readAsBytes();
     final samples = <Map<String, int>>[];
     final service = (await developer.Service.getInfo()).serverUri;
-    for (var visit = 0; visit < 180; visit++) {
-      final index = visit % 60;
-      final file = File(p.join(directory.path, 'book-$index.pdf'));
-      if (!await file.exists()) {
-        await file.writeAsBytes([
-          ...bytes,
-          ...utf8.encode('\n% book $index\n'),
-        ]);
-      }
+    // Revisit a fixed working set, then grow it with never-before-seen
+    // publications carrying large private notes.
+    for (var visit = 0; visit < 240; visit++) {
+      final growing = visit >= 180;
+      final index = growing ? visit - 120 : visit % 60;
+      final file = await sessionPdf(directory, bytes, index);
       final id = (await workspace.openPath(file.path)).books.single.id;
+      if (growing) {
+        await workspace.saveAnnotation(
+          ReadingAnnotation.create(
+            id: 'annotation-memory-$index',
+            bookId: id,
+            kind: AnnotationKind.bookmark,
+            anchor: const {'page': 0},
+            note: 'x' * 100000,
+            created: index,
+          ),
+        );
+      }
       router.go('/read/$id');
       container
           .read(bookSidebarProvider(id).notifier)
@@ -95,7 +108,8 @@ Future<void> main() async {
       if ((visit + 1) % 20 == 0) {
         final sample = <String, int>{
           'visits': visit + 1,
-          'distinctBooks': visit < 60 ? visit + 1 : 60,
+          'distinctBooks': growing || visit < 60 ? index + 1 : 60,
+          ...cacheUsage(container.read(workspaceControllerProvider)),
           'searchProviders': container.exists(bookSearchSessionProvider)
               ? 1
               : 0,
@@ -141,6 +155,9 @@ Future<void> main() async {
             client.close(force: true);
           }
         }
+        if (sample['cachedBooks']! > 2 || sample['noteBytes']! > 200000) {
+          throw StateError('Inactive records accumulated in the workspace');
+        }
         samples.add(sample);
         stdout.writeln('BOOK_SESSION_MEMORY ${jsonEncode(sample)}');
         if (sample['searchProviders'] != 1 || sample['sidebarProviders'] != 1) {
@@ -164,15 +181,22 @@ Future<void> main() async {
     final remaining = container
         .allProviders(family: bookSidebarProvider)
         .length;
+    final afterClose = cacheUsage(container.read(workspaceControllerProvider));
+    if (afterClose.values.any((v) => v != 0)) {
+      throw StateError('Records survived close: $afterClose');
+    }
     if (remaining != 0 ||
         container.read(bookSearchSessionProvider).results.isNotEmpty) {
       throw StateError('Session subscriptions survived close');
     }
+    final collection = await measureCollection(container, directory, bytes);
     await File(p.join(directory.path, 'result.json')).writeAsString(
       jsonEncode({
         'mode': kProfileMode ? 'profile' : 'release',
         'samples': samples,
+        'collection': collection,
         'remainingProviders': remaining,
+        'afterClose': afterClose,
         'passed': true,
       }),
     );
@@ -186,4 +210,75 @@ Future<void> main() async {
     container.dispose();
     await store.close();
   }
+}
+
+/// Use the same files as the standalone workload, now accessed via membership.
+Future<List<Map<String, int>>> measureCollection(
+  ProviderContainer container,
+  Directory directory,
+  List<int> bytes,
+) async {
+  final workspace = container.read(workspaceControllerProvider.notifier);
+  WorkspaceState snapshot() => container.read(workspaceControllerProvider);
+  final members = await prepareSessionCollection(container, directory, bytes);
+  final samples = <Map<String, int>>[];
+  for (var i = 0; i <= members.length; i++) {
+    if (i > 0) await workspace.openBook(members[i - 1]);
+    final state = snapshot();
+    final sample = {
+      'visits': i,
+      ...cacheUsage(state),
+      'rssBytes': ProcessInfo.currentRss,
+    };
+    final expected = i == 0 ? 0 : collectionChapters;
+    if (sample['outlineEntries'] != expected ||
+        sample['pageLabels'] != expected ||
+        state.readingData.values.any(
+          (b) => b.details.outline != null || b.details.pageLabels.isNotEmpty,
+        )) {
+      throw StateError('Unexpected collection payload: $sample');
+    }
+    samples.add(sample);
+    stdout.writeln('COLLECTION_MEMORY ${jsonEncode(sample)}');
+  }
+  await workspace.closeWorkspace();
+  if (cacheUsage(snapshot()).values.any((v) => v != 0)) {
+    throw StateError('Collection data survived close');
+  }
+  return samples;
+}
+
+/// UTF-8 payload sizes are reproducible across VM builds. RSS and the VM
+/// allocation profile above also capture object and runtime overhead.
+Map<String, int> cacheUsage(WorkspaceState state) {
+  final books = {
+    ...state.readingData.values,
+    ?state.openedBook,
+    ?state.stagedBook,
+  };
+  return {
+    'cachedBooks': books.map((b) => b.id).toSet().length,
+    'cachedAnnotations': state.annotations.length,
+    'noteBytes': state.annotations.fold<int>(
+      0,
+      (total, a) => total + utf8.encode(a.note).length,
+    ),
+    'outlineEntries': books.fold<int>(
+      0,
+      (n, b) => n + (b.details.outline?.length ?? 0),
+    ),
+    'pageLabels': books.fold<int>(0, (n, b) => n + b.details.pageLabels.length),
+    'outlineBytes': books.fold<int>(
+      0,
+      (total, b) =>
+          total +
+          (b.details.outline == null
+              ? 0
+              : utf8.encode(jsonEncode(b.details.outline)).length),
+    ),
+    'coverBytes': books.fold<int>(
+      0,
+      (total, b) => total + (b.cover?.length ?? 0),
+    ),
+  };
 }

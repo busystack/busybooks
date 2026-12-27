@@ -12,6 +12,7 @@ import '../../app/command_registry.dart';
 import '../../app/linux/linux_header_style.dart';
 import '../../app/linux/linux_page_frame.dart';
 import '../../app/localization.dart';
+import '../../app/failure_messages.dart';
 import '../../app/product_actions.dart';
 import '../../book_workspace/presentation/book_navigation.dart';
 import '../../search/book_search_session.dart';
@@ -168,7 +169,7 @@ class WelcomeScreen extends ConsumerWidget {
                     const YaruLinearProgressIndicator(),
                     BusyBooksActionRow(
                       title: l.busy,
-                      subtitle: data.progress['name']?.toString(),
+                      subtitle: data.progress.name,
                       trailing: BusyBooksPushButton.standard(
                         child: Text(l.cancel),
                         onPressed: () => ref
@@ -181,13 +182,13 @@ class WelcomeScreen extends ConsumerWidget {
                     BusyBooksActionRow(
                       title: l.pendingMove,
                       subtitle:
-                          '${operation['source']} → ${operation['destination']} · ${operation['stage']}',
+                          '${operation.source} → ${operation.destination} · ${operation.stage}',
                       onTap: () => resumeMove(context, ref, operation),
                     ),
                   if (data.error != null) ...[
                     const SizedBox(height: BusyBooksSpacing.lg),
                     BusyBooksStatusBox(
-                      message: data.error!,
+                      message: failureMessage(l, data.error!),
                       kind: BusyBooksStatusKind.error,
                     ),
                   ],

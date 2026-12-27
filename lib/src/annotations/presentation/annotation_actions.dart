@@ -4,22 +4,22 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/localization.dart';
 import '../../app/product_actions.dart';
 import '../../library/domain/book.dart';
-import '../../workspace/workspace_controller.dart';
+import '../application/annotation_drafts.dart';
 
-/// Hold autosave while asking, then settle the captured write before deletion.
-/// Annotation actions use the repository’s draft coordination.
+Future<bool> confirmAnnotationRemoval(BuildContext context) => confirm(
+  context,
+  context.l10n.delete,
+  context.l10n.removeAnnotationHelp,
+  destructive: true,
+);
+
 Future<void> deleteAnnotation(
   BuildContext context,
   WidgetRef ref,
   ReadingAnnotation annotation,
 ) => ref
-    .read(workspaceControllerProvider.notifier)
+    .read(annotationDraftsProvider.notifier)
     .deleteAnnotation(
       annotation.id,
-      confirm: () => confirm(
-        context,
-        context.l10n.delete,
-        context.l10n.removeAnnotationHelp,
-        destructive: true,
-      ),
+      confirm: () => confirmAnnotationRemoval(context),
     );

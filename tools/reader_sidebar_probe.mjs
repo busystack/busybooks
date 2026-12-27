@@ -55,6 +55,8 @@ function records(events){let rows=[];for(const e of events){if(e.type!=='metadat
   assert(events.some(e=>e.tocComplete),'hierarchy is published before a slow named destination')
   assert.equal(records(events)[0].anchor,undefined)
   gate.resolve();await opening
+  assert.equal(events.find(e=>e.tocResolved).tocIncomplete,true)
+  assert.deepEqual(events.find(e=>e.labels&&!e.labelsPending).labels,['i','67','68'])
   const rows=records(events)
   assert.equal(rows.length,4);assert.equal(rows[0].href,'');assert.equal(rows[2].anchor,undefined)
   assert.deepEqual(rows[1].anchor,{page:1,point:[20,700]});assert.deepEqual(rows[3].anchor,{page:1,point:[20,300]})

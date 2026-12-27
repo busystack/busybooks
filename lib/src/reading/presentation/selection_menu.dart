@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 
 import '../../../l10n/generated/app_localizations.dart';
+import '../../annotations/presentation/annotation_presentation.dart';
 import '../../app/busybooks_design.dart';
 import '../../app/busybooks_glyphs.dart';
 import '../../app/localization.dart';
+import '../../library/domain/annotation_limits.dart';
 import '../application/reader_controller.dart';
 
 class ReadingSelectionChoice {
@@ -26,19 +28,14 @@ List<PopupMenuEntry<ReadingSelectionChoice>> readingSelectionMenuItems({
     BusyBooksSubmenuItem(
       label: l.highlightColor,
       items: [
-        for (final (value, label) in [
-          ('yellow', l.yellow),
-          ('green', l.green),
-          ('blue', l.blue),
-          ('pink', l.pink),
-        ])
+        for (final value in AnnotationColor.values)
           BusyBooksPopupMenuItem(
             value: ReadingSelectionChoice(
               ReaderSelectionAction.highlight,
-              color: value,
+              color: value.name,
             ),
-            label: label,
-            checked: color == value,
+            label: annotationColorLabel(l, value),
+            checked: color == value.name,
             trailingCheck: true,
           ),
       ],
@@ -76,16 +73,18 @@ Future<void> showReadingSelectionMenu(
   required bool Function() isCurrent,
 }) async {
   final menu = BusyBooksMenuSession();
-  final owner = await reader.prepareSelectionMenu(
+  final owner = await reader.controls.prepareSelectionMenu(
     target,
     dismiss: menu.dismiss,
   );
   if (owner == null) return;
   try {
-    if (!context.mounted || !isCurrent() || !reader.ownsSelectionMenu(owner)) {
+    if (!context.mounted ||
+        !isCurrent() ||
+        !reader.controls.ownsSelectionMenu(owner)) {
       return;
     }
-    final annotation = reader.selectionAnnotation(owner.target);
+    final annotation = reader.controls.selectionAnnotation(owner.target);
     final anchor =
         owner.target.rect ??
         Rect.fromLTWH(reader.viewport.center.dx, reader.viewport.top, 1, 1);
@@ -99,21 +98,21 @@ Future<void> showReadingSelectionMenu(
       items: readingSelectionMenuItems(
         l: context.l10n,
         hasText: owner.target.text.trim().isNotEmpty,
-        bookmark: annotation?.kind == 'bookmark',
-        color: annotation?.color ?? reader.highlightColor,
+        bookmark: annotation?.kind == AnnotationKind.bookmark,
+        color: annotation?.color.name ?? reader.highlightColor,
       ),
     );
     if (choice != null &&
         !menu.dismissed &&
         isCurrent() &&
-        reader.ownsSelectionMenu(owner)) {
-      await reader.selectionMenuAction(
+        reader.controls.ownsSelectionMenu(owner)) {
+      await reader.controls.selectionMenuAction(
         owner,
         choice.action,
         color: choice.color,
       );
     }
   } finally {
-    reader.finishSelectionMenu(owner, restoreFocus: isCurrent());
+    reader.controls.finishSelectionMenu(owner, restoreFocus: isCurrent());
   }
 }

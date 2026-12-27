@@ -103,6 +103,7 @@ assert.equal(events.some(event => event.type === 'metadata' && event.title === '
 assert.equal(events.some(event => event.type === 'diagnostic' && event.stage === 'outline'), true)
 assert.equal(events.some(event => event.type === 'diagnostic' && event.stage === 'labels'), true)
 assert.equal(events.find(event=>event.type==='metadata').labels[0],'1')
+assert(events.filter(e=>e.type==='metadata'&&e.labels).every(e=>e.labelsPending),'failed label discovery must leave cached labels intact')
 assert.equal(events.some(event => event.type === 'error'), false)
 await vm.runInContext('enrichPdf({pages: 322, labels: [], fixed: true}, true)', context)
 assert.equal(events.some(event => event.type === 'diagnostic' && event.stage === 'cover'), true)

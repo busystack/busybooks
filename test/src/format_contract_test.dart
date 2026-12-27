@@ -52,6 +52,7 @@ void main() {
       expect(bookFileTypes.extensions, isNot(contains('rar')));
       expect(
         Book({
+          'id': 'test',
           'format': 'fb2',
           'path': '/books/BOOK.FBZ',
           'originalSuffix': 'fb2.zip',

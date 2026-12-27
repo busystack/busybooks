@@ -164,7 +164,7 @@ void main() {
         'progress': .3,
         'reference': 'Chapter One',
       });
-      await reader.annotation('bookmark', note: 'Shared bookmark');
+      await reader.toggleBookmark(note: 'Shared bookmark');
       await reader.flush();
       await expectLater(
         workspace.preparePath(p.join(owned.path, 'missing.epub')),
@@ -219,7 +219,7 @@ void main() {
       // publication renderer only receives annotation drawing/location data.
       expect(saved.note, 'Shared bookmark');
       expect(
-        (await store.call('annotations', id) as List).single['note'],
+        (await store.execute(LoadAnnotations(id))).single.note,
         'Shared bookmark',
       );
       expect(

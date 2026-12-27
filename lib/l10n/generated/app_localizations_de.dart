@@ -381,6 +381,57 @@ class AppLocalizationsDe extends AppLocalizations {
       'Der Vorgang konnte nicht gespeichert werden. Vorhandene Lesedaten und Dateien bleiben erhalten.';
 
   @override
+  String get actionFailed =>
+      'Die Aktion konnte nicht abgeschlossen werden. Versuchen Sie es erneut.';
+
+  @override
+  String get storageFailed =>
+      'Lesedaten sind nicht verfügbar. Prüfen Sie Speicherort und Zugriffsrechte und versuchen Sie es erneut.';
+
+  @override
+  String get diskFull =>
+      'Zu wenig freier Speicherplatz. Geben Sie Speicherplatz frei und versuchen Sie es erneut.';
+
+  @override
+  String get accessDenied =>
+      'Zugriff verweigert. Prüfen Sie die Dateiberechtigungen und versuchen Sie es erneut.';
+
+  @override
+  String get invalidData =>
+      'Die Daten konnten nicht verwendet werden. Prüfen Sie die Eingabe und versuchen Sie es erneut.';
+
+  @override
+  String get availabilityFailed =>
+      'Einige Bücher konnten nicht geprüft werden. Versuchen Sie es erneut, um die verbleibenden Dateien zu prüfen.';
+
+  @override
+  String get positionSaveFailed =>
+      'Die Leseposition konnte nicht gespeichert werden. Versuchen Sie es erneut, bevor Sie das Buch schließen.';
+
+  @override
+  String get appearanceFailed =>
+      'Die Leseansicht konnte nicht angepasst werden. Versuchen Sie es erneut, um Ihre Änderungen anzuwenden.';
+
+  @override
+  String get defaultAppearanceFailed =>
+      'Die Standardeinstellungen für die Leseansicht konnten nicht gespeichert werden.';
+
+  @override
+  String get readerDeliveryFailed =>
+      'Die Leseansicht konnte die aktuelle Position nicht übermitteln. Versuchen Sie erneut, sie zu erfassen.';
+
+  @override
+  String get readerLayoutFailed =>
+      'Der Lesebereich konnte nicht angezeigt werden. Versuchen Sie erneut, ihn zu aktualisieren.';
+
+  @override
+  String get readerUpdateFailed =>
+      'Die Leseansicht konnte eine Aktualisierung nicht verarbeiten.';
+
+  @override
+  String get operationCancelled => 'Der Vorgang wurde abgebrochen.';
+
+  @override
   String get error => 'Fehler';
 
   @override
@@ -1213,20 +1264,11 @@ class AppLocalizationsDe extends AppLocalizations {
   String get shortcutContextDocument => 'Dokumentansichten';
 
   @override
-  String get shortcutContextEditor => 'Textbearbeitung';
-
-  @override
-  String get shortcutContextWorkspace => 'Arbeitsbereichsnavigation';
-
-  @override
   String get shortcutCurrentBinding => 'Aktuelles Tastenkürzel';
 
   @override
   String get shortcutDefaultConflict =>
       'Das Standardkürzel steht mit einer eigenen Zuweisung in Konflikt.';
-
-  @override
-  String get shortcutFixed => 'Vom Editor verwaltet; nicht konfigurierbar.';
 
   @override
   String get shortcutPressKeys => 'Tastenkombination drücken…';

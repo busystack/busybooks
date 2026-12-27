@@ -32,6 +32,7 @@ class _Reader {
   final dispatches = <Map>[];
   String session = '', id = '';
   bool failFlush = false;
+  bool rejectFlushCommand = false;
   Future<void> Function(Map)? nativeOpening;
   ReaderController get controller =>
       container.read(readerControllerProvider.notifier);
@@ -107,6 +108,7 @@ class _Reader {
           );
         }
         if (command['action'] == 'flush') {
+          if (rejectFlushCommand) throw PlatformException(code: 'unavailable');
           scheduleMicrotask(() async {
             if (failFlush) {
               final first = readerBridgeFrames(
@@ -284,6 +286,33 @@ void main() {
   });
 
   test(
+    'a rejected flush command retries delivery in the same session',
+    () async {
+      final reader = await _Reader.create('test/fixtures/text.pdf');
+      try {
+        await reader.open();
+        await reader.usable();
+        reader.rejectFlushCommand = true;
+        await expectLater(
+          reader.controller.flush(),
+          throwsA(isA<PlatformException>()),
+        );
+        final failure = reader.state.failures[ReaderOperation.delivery]!;
+        reader.rejectFlushCommand = false;
+        await reader.controller.recover(failure);
+        expect(reader.state.failures, isEmpty);
+        expect(
+          reader.dispatches.where((d) => d['action'] == 'flush'),
+          hasLength(2),
+        );
+        expect(reader.opened, hasLength(1));
+      } finally {
+        await reader.dispose();
+      }
+    },
+  );
+
+  test(
     'bridge failure followed by flushed cannot save stale progress',
     () async {
       final reader = await _Reader.create('test/fixtures/text.pdf');
@@ -292,7 +321,7 @@ void main() {
         await reader.usable();
         reader.failFlush = true;
         await expectLater(reader.controller.flush(), throwsStateError);
-        expect(reader.state.warning, contains('bridge'));
+        expect(reader.state.failures, contains(ReaderOperation.delivery));
         reader.failFlush = false;
         await reader.event('location', {
           'anchor': {'page': 0, 'y': 0},

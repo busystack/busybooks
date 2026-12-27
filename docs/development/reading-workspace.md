@@ -20,6 +20,25 @@ application dialogs can temporarily cover the native surface. The renderer
 acknowledges measured geometry before reveal, guarding stale focus requests
 and preserving PDF reading positions through relayout.
 
+## Book changes and recovery
+
+File, collection and passage navigation validate the destination before
+closing the current reader. The outgoing session captures its final location
+and saves pending edits before the route changes. A failed save leaves the
+source available for retry. When a restored route already names another book,
+the destination displays its own Retry action. The action expires when a newer
+attempt supersedes it or the active book changes.
+
+Renderer messages supply immutable snapshots for selections, locations and
+outline records. The collection keeps lightweight entries. Position updates
+share the existing membership index and replace only the active reading
+progress. A staged destination can retain its own outline during a switch.
+
+The publication handles selection and Tab traversal locally. It forwards
+trusted shortcuts to Flutter for command resolution. Page navigation and
+speech use separate capabilities so a final spread can still have another
+page to read aloud.
+
 ## Annotations
 
 Highlights mark selected text, Bookmarks save a location, and Regions mark visual

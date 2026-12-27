@@ -5,6 +5,7 @@ import 'package:busybooks/src/core/atomic_file_writer.dart';
 import 'package:busybooks/src/library/data/book_move.dart';
 import 'package:busybooks/src/library/data/book_paths.dart';
 import 'package:busybooks/src/library/data/library_store.dart';
+import 'package:busybooks/src/library/domain/book.dart';
 import 'package:busybooks/src/workspace/workspace_model.dart';
 import 'package:ffi/ffi.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -60,50 +61,44 @@ Future<void> exerciseAliases(String real, String alias, String profile) async {
   final bytes = await original.readAsBytes();
   try {
     store = await ReadingDataStore.open(profile);
-    final first = await store.call('openPath', {'path': original.path}) as Map;
-    final id = first['id'] as String;
+    final first = await store.execute(OpenPath(original.path));
+    final id = first.id;
     expect(id, await contentHash(original.path));
     final anchor = {'kind': 'epub', 'cfi': 'epubcfi(/6/2!/4/2/1:4)'};
-    await store.call('updateBook', {
-      'id': id,
-      'changes': {'anchor': anchor, 'progress': .4, 'state': 'reading'},
-    });
-    await store.call('putAnnotation', {
-      'id': 'annotation-alias-note',
-      'bookId': id,
-      'annotationKind': 'bookmark',
-      'anchor': anchor,
-      'text': '',
-      'note': 'Preserved across aliases',
-      'reference': 'Chapter 1',
-      'color': 'yellow',
-      'created': 1,
-    });
-    final collection =
-        await store.call('createCollection', {'name': 'Aliases'}) as Map;
-    final collectionId = collection['id'];
-    await store.call('addBooks', {
-      'collectionId': collectionId,
-      'paths': [original.path, selected],
-    });
-    final reopened = await store.call('openPath', {'path': selected}) as Map;
-    final saved = (reopened['books'] as List).single as Map;
-    expect(reopened['id'], id);
-    expect(saved['anchor'], anchor);
-    expect(saved['progress'], .4);
-    expect(
-      await FileSystemEntity.identical(saved['path'] as String, original.path),
-      isTrue,
+    await store.execute(
+      SaveReading.position(id, ReadingPosition(anchor: anchor, progress: .4)),
     );
+    await store.execute(
+      InsertAnnotation(
+        ReadingAnnotation({
+          'id': 'annotation-alias-note',
+          'bookId': id,
+          'annotationKind': 'bookmark',
+          'anchor': anchor,
+          'text': '',
+          'note': 'Preserved across aliases',
+          'reference': 'Chapter 1',
+          'color': 'yellow',
+          'created': 1,
+        }),
+      ),
+    );
+    final collection = await store.execute(CreateCollection('Aliases'));
+    final collectionId = collection.id;
+    await store.execute(AddBooks(collectionId, [original.path, selected]));
+    final reopened = await store.execute(OpenPath(selected));
+    final saved = reopened.books.single;
+    expect(reopened.id, id);
+    expect(saved.anchor, anchor);
+    expect(saved.progress, .4);
+    expect(await FileSystemEntity.identical(saved.path, original.path), isTrue);
     expect(
-      ((await store.call('openCollection', {'id': collectionId})
-              as Map)['books']
-          as List),
+      ((await store.execute(OpenCollection(collectionId))).books),
       hasLength(1),
     );
     await original.writeAsBytes([...bytes, 0]);
     await expectLater(
-      store.call('openPath', {'path': selected}),
+      store.execute(OpenPath(selected)),
       throwsA(
         isA<WorkspaceException>()
             .having((e) => e.code, 'code', 'changed')
@@ -111,24 +106,21 @@ Future<void> exerciseAliases(String real, String alias, String profile) async {
       ),
     );
     expect(
-      (await store.call('annotations', id) as List).single['note'],
+      (await store.execute(LoadAnnotations(id))).single.note,
       'Preserved across aliases',
     );
     await original.writeAsBytes(bytes);
-    await store.call('openPath', {'path': selected});
+    await store.execute(OpenPath(selected));
     final relocated = await original.rename(p.join(real, 'Relocated.epub'));
     await expectLater(
-      store.call('openPath', {'path': selected}),
+      store.execute(OpenPath(selected)),
       throwsA(
         isA<WorkspaceException>()
             .having((e) => e.code, 'code', 'missing')
             .having((e) => e.bookId, 'bookId', id),
       ),
     );
-    await store.call('relocate', {
-      'id': id,
-      'path': p.join(alias, 'Relocated.epub'),
-    });
+    await store.execute(RelocateBook(id, p.join(alias, 'Relocated.epub')));
     // Both the missing historical location and the relocated original are owned.
     for (final target in [
       original.path,
@@ -136,14 +128,13 @@ Future<void> exerciseAliases(String real, String alias, String profile) async {
       relocated.path,
       p.join(alias, 'Relocated.epub'),
     ]) {
-      for (final operation in ['backup', 'exportMarkdown', 'exportOriginal']) {
+      for (final operation in <StoreRequest<void>>[
+        CreateBackup(target, preferences: {}, overwrite: true),
+        ExportMarkdown(id, target, overwrite: true),
+        ExportOriginal(id, target, overwrite: true),
+      ]) {
         await expectLater(
-          store.call(operation, {
-            'id': id,
-            'path': target,
-            'preferences': {},
-            'overwrite': true,
-          }),
+          store.execute(operation),
           throwsA(
             isA<StateError>().having(
               (e) => e.toString(),
@@ -161,53 +152,39 @@ Future<void> exerciseAliases(String real, String alias, String profile) async {
       for (final suffix in ['.', ' ']) {
         final ambiguous = '$selected$suffix';
         await expectLater(
-          store.call('backup', {
-            'path': ambiguous,
-            'preferences': {},
-            'overwrite': true,
-          }),
+          store.execute(
+            CreateBackup(ambiguous, preferences: {}, overwrite: true),
+          ),
           throwsA(isA<StateError>()),
         );
         expect(await original.exists(), isFalse);
       }
     }
     final backup = p.join(alias, 'Original Book.epub.backup');
-    await store.call('backup', {
-      'path': backup,
-      'preferences': {},
-      'overwrite': false,
-    });
+    await store.execute(
+      CreateBackup(backup, preferences: {}, overwrite: false),
+    );
     expect(await File(backup).exists(), isTrue);
     if (Platform.isLinux) {
       final distinct = p.join(alias, 'ORIGINAL BOOK.EPUB');
-      await store.call('exportMarkdown', {
-        'id': id,
-        'path': distinct,
-        'overwrite': false,
-      });
+      await store.execute(ExportMarkdown(id, distinct, overwrite: false));
       expect(
         await File(distinct).readAsString(),
         contains('Preserved across aliases'),
       );
     }
     final target = p.join(alias, 'Moved.epub');
-    final moved = await store.call('moveBook', {
-      'id': id,
-      'source': p.join(alias, 'Relocated.epub'),
-      'destination': target,
-    }) as Map;
-    expect(moved['status'], 'moved');
+    final moved = await store.execute(
+      MoveBook(id, p.join(alias, 'Relocated.epub'), target),
+    );
+    expect(moved.name, 'moved');
     expect(await relocated.exists(), isFalse);
     expect(await contentHash(target), id);
     // A distinct physical copy with the same contents is not a selected location.
     final unrelated = await File(target)
         .copy(p.join(real, 'Unregistered.epub'));
     await expectLater(
-      store.call('moveBook', {
-        'id': id,
-        'source': unrelated.path,
-        'destination': p.join(real, 'Other.epub'),
-      }),
+      store.execute(MoveBook(id, unrelated.path, p.join(real, 'Other.epub'))),
       throwsA(
         isA<StateError>().having(
           (e) => e.toString(),
@@ -219,29 +196,20 @@ Future<void> exerciseAliases(String real, String alias, String profile) async {
     expect(await unrelated.exists(), isTrue);
     await store.close();
     store = await ReadingDataStore.open(profile);
-    final book = await store.call('book', id) as Map;
-    expect(book['anchor'], anchor);
-    expect(book['progress'], .4);
+    final book = await store.execute(LoadBook(id));
+    expect(book.anchor, anchor);
+    expect(book.progress, .4);
+    expect(await FileSystemEntity.identical(book.path, target), isTrue);
     expect(
-      await FileSystemEntity.identical(book['path'] as String, target),
-      isTrue,
-    );
-    expect(
-      (await store.call('annotations', id) as List).single['note'],
+      (await store.execute(LoadAnnotations(id))).single.note,
       'Preserved across aliases',
     );
-    final member =
-        ((await store.call('openCollection', {'id': collectionId})
-                        as Map)['books']
-                    as List)
-                .single
-            as Map;
-    expect(member['id'], id);
-    expect(
-      await FileSystemEntity.identical(member['path'] as String, target),
-      isTrue,
-    );
-    expect((await store.call('snapshot') as Map)['moves'], isEmpty);
+    final member = (await store.execute(OpenCollection(collectionId)))
+        .books
+        .single;
+    expect(member.id, id);
+    expect(await FileSystemEntity.identical(member.path, target), isTrue);
+    expect((await store.execute(const LoadSnapshot())).moves, isEmpty);
   } finally {
     await store?.close();
   }
@@ -279,14 +247,10 @@ void main() {
       final link = p.join(root.path, 'Link');
       await Link(link).create(nested.path);
       store = await ReadingDataStore.open(p.join(root.path, 'profile'));
-      final result =
-          await store.call('openPath', {'path': '$link/../Book.epub'}) as Map;
-      expect(result['id'], await contentHash(original.path));
+      final result = await store.execute(OpenPath('$link/../Book.epub'));
+      expect(result.id, await contentHash(original.path));
       expect(
-        await FileSystemEntity.identical(
-          result['path'] as String,
-          original.path,
-        ),
+        await FileSystemEntity.identical(result.path, original.path),
         isTrue,
       );
       expect(
@@ -328,8 +292,7 @@ void main() {
       final source = await File('test/fixtures/text.pdf')
           .copy(p.join(real.path, 'Book.pdf'));
       store = await ReadingDataStore.open(p.join(root.path, 'profile'));
-      final id =
-          (await store.call('openPath', {'path': source.path}) as Map)['id'];
+      final id = (await store.execute(OpenPath(source.path))).id;
       final missing = p.join(
         real.path,
         'Missing Parent',
@@ -337,28 +300,18 @@ void main() {
         'Moved.pdf',
       );
       await expectLater(
-        store.call('moveBook', {
-          'id': id,
-          'source': source.path,
-          'destination': missing,
-        }),
+        store.execute(MoveBook(id, source.path, missing)),
         throwsA(isA<StateError>()),
       );
-      final journal =
-          ((await store.call('snapshot') as Map)['moves'] as List).single
-              as Map;
+      final journal = (await store.execute(const LoadSnapshot())).moves.single;
       await Directory(p.dirname(missing)).create(recursive: true);
       for (final name in [
         p.basename(missing),
-        p.basename(journal['stagePath'] as String),
+        p.basename(journal.stagePath!),
       ]) {
         final target = p.join(alias, 'Missing Parent', 'Subdirectory', name);
         await expectLater(
-          store.call('backup', {
-            'path': target,
-            'preferences': {},
-            'overwrite': true,
-          }),
+          store.execute(CreateBackup(target, preferences: {}, overwrite: true)),
           throwsA(
             isA<StateError>().having(
               (e) => e.toString(),
@@ -372,15 +325,13 @@ void main() {
       final historical = Directory(p.join(real.path, 'Historical', 'Nested'));
       await historical.create(recursive: true);
       final saved = await source.copy(p.join(historical.path, 'Known.pdf'));
-      await store.call('openPath', {'path': saved.path});
+      await store.execute(OpenPath(saved.path));
       await Directory(p.join(real.path, 'Historical')).delete(recursive: true);
       final missingSaved = p.join(alias, 'Historical', 'Nested', 'Known.pdf');
       await expectLater(
-        store.call('backup', {
-          'path': missingSaved,
-          'preferences': {},
-          'overwrite': true,
-        }),
+        store.execute(
+          CreateBackup(missingSaved, preferences: {}, overwrite: true),
+        ),
         throwsA(
           isA<StateError>().having(
             (e) => e.toString(),
@@ -394,11 +345,13 @@ void main() {
       await real.delete(recursive: true);
       // The symlink is deliberately dangling: fail closed rather than writing.
       await expectLater(
-        store.call('backup', {
-          'path': p.join(alias, 'Book.pdf'),
-          'preferences': {},
-          'overwrite': true,
-        }),
+        store.execute(
+          CreateBackup(
+            p.join(alias, 'Book.pdf'),
+            preferences: {},
+            overwrite: true,
+          ),
+        ),
         throwsA(isA<StateError>()),
       );
     } finally {
