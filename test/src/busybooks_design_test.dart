@@ -16,6 +16,48 @@ import 'package:yaru/yaru.dart';
 
 void main() {
   testWidgets(
+    'desktop selectors inherit the neutral foreground in both states',
+    (tester) async {
+      const enabled = Color(0xff225577), disabled = Color(0xff997744);
+      final style = ButtonStyle(
+        foregroundColor: WidgetStateProperty.resolveWith(
+          (states) =>
+              states.contains(WidgetState.disabled) ? disabled : enabled,
+        ),
+      );
+      for (final active in [true, false]) {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: ThemeData(
+              outlinedButtonTheme: OutlinedButtonThemeData(style: style),
+            ),
+            home: Scaffold(
+              body: BusyBooksPopupSelector<String>(
+                value: 'x',
+                label: 'Choice',
+                tooltip: 'Select',
+                enabled: active,
+                options: const [
+                  BusyBooksPopupSelectorOption(value: 'x', label: 'Choice'),
+                ],
+                onSelected: (_) {},
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final label = tester.widget<RichText>(
+          find.descendant(
+            of: find.text('Choice'),
+            matching: find.byType(RichText),
+          ),
+        );
+        expect(label.text.style?.color, active ? enabled : disabled);
+      }
+    },
+  );
+
+  testWidgets(
     'native and fallback header artwork preserves distinct action roles',
     (tester) async {
       final roles = {

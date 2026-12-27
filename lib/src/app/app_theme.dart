@@ -3,7 +3,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:yaru/theme.dart';
 
-import 'busybooks_design.dart';
+import 'design/colors.dart';
+import 'design/tokens.dart';
+import 'design/tooltip.dart';
 
 ThemeData buildBusyBooksTheme({
   required Brightness brightness,
