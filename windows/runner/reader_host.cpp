@@ -204,13 +204,13 @@ ReaderHost::ReaderHost(HWND parent,flutter::BinaryMessenger* messenger):parent_(
       const auto* args = call.arguments()
           ? std::get_if<EncodableMap>(call.arguments()) : nullptr;
       const auto* id = args ? field(*args, "utterance") : nullptr;
-      const auto* small = id ? std::get_if<int32_t>(id) : nullptr;
-      const auto* large = id ? std::get_if<int64_t>(id) : nullptr;
-      if (!args || (!small && !large)) {
+      const auto* utterance32 = id ? std::get_if<int32_t>(id) : nullptr;
+      const auto* utterance64 = id ? std::get_if<int64_t>(id) : nullptr;
+      if (!args || (!utterance32 && !utterance64)) {
         result->Error("speech-invalid", "Missing utterance identifier");
         return;
       }
-      hr = speaker_.Speak(small ? *small : *large,
+      hr = speaker_.Speak(utterance32 ? *utterance32 : *utterance64,
                           wide(stringField(*args, "text")),
                           wide(stringField(*args, "voice")),
                           number(*args, "speed"));
