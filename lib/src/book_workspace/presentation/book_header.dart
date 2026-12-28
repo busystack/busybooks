@@ -13,7 +13,6 @@ import '../../reading/application/reader_controller.dart';
 import '../../search/book_search_session.dart';
 import '../../search/book_search_widgets.dart';
 import '../../workspace/workspace_controller.dart';
-import '../application/book_sidebar_controller.dart';
 import 'book_context_menu.dart';
 import 'reading_location_control.dart';
 
@@ -42,13 +41,13 @@ class _BookHeaderState extends ConsumerState<BookHeader> {
     _appearanceBounds = () => bookControlBounds(
       _appearance.currentContext ?? _context.currentContext,
     );
-    _reader.appearanceAnchor = _appearanceBounds;
+    _reader.controls.appearanceAnchor = _appearanceBounds;
   }
 
   @override
   void dispose() {
-    if (identical(_reader.appearanceAnchor, _appearanceBounds)) {
-      _reader.appearanceAnchor = null;
+    if (identical(_reader.controls.appearanceAnchor, _appearanceBounds)) {
+      _reader.controls.appearanceAnchor = null;
     }
     super.dispose();
   }

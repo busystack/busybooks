@@ -813,6 +813,84 @@ abstract class AppLocalizations {
   /// **'The operation could not be saved. Your existing reading data and files have been retained.'**
   String get writeFailed;
 
+  /// No description provided for @actionFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'The action could not be completed. Try again.'**
+  String get actionFailed;
+
+  /// No description provided for @storageFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Reading data is unavailable. Check the storage location and permissions, then try again.'**
+  String get storageFailed;
+
+  /// No description provided for @diskFull.
+  ///
+  /// In en, this message translates to:
+  /// **'There is not enough free space. Free up space and try again.'**
+  String get diskFull;
+
+  /// No description provided for @accessDenied.
+  ///
+  /// In en, this message translates to:
+  /// **'Access was denied. Check the file permissions and try again.'**
+  String get accessDenied;
+
+  /// No description provided for @invalidData.
+  ///
+  /// In en, this message translates to:
+  /// **'The data could not be used. Check the input and try again.'**
+  String get invalidData;
+
+  /// No description provided for @availabilityFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Some books could not be checked. Retry to check the remaining files.'**
+  String get availabilityFailed;
+
+  /// No description provided for @positionSaveFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Your reading position could not be saved. Retry before closing the book.'**
+  String get positionSaveFailed;
+
+  /// No description provided for @appearanceFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'The reading appearance could not be applied. Retry to apply your changes.'**
+  String get appearanceFailed;
+
+  /// No description provided for @defaultAppearanceFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Your reading defaults could not be saved.'**
+  String get defaultAppearanceFailed;
+
+  /// No description provided for @readerDeliveryFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'The reader could not send the current position. Retry to capture it again.'**
+  String get readerDeliveryFailed;
+
+  /// No description provided for @readerLayoutFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'The reading area could not be displayed. Retry to refresh it.'**
+  String get readerLayoutFailed;
+
+  /// No description provided for @readerUpdateFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'The reader could not process an update.'**
+  String get readerUpdateFailed;
+
+  /// No description provided for @operationCancelled.
+  ///
+  /// In en, this message translates to:
+  /// **'The operation was cancelled.'**
+  String get operationCancelled;
+
   /// No description provided for @error.
   ///
   /// In en, this message translates to:
@@ -855,6 +933,12 @@ abstract class AppLocalizations {
   /// **'Personal Library and Reader'**
   String get aboutTagline;
 
+  /// No description provided for @aboutAppInformation.
+  ///
+  /// In en, this message translates to:
+  /// **'App information'**
+  String get aboutAppInformation;
+
   /// No description provided for @aboutLicenseLabel.
   ///
   /// In en, this message translates to:
@@ -876,7 +960,7 @@ abstract class AppLocalizations {
   /// No description provided for @aboutSourceCode.
   ///
   /// In en, this message translates to:
-  /// **'Source code'**
+  /// **'Source Code'**
   String get aboutSourceCode;
 
   /// No description provided for @accessibility.
@@ -2337,18 +2421,6 @@ abstract class AppLocalizations {
   /// **'Document views'**
   String get shortcutContextDocument;
 
-  /// No description provided for @shortcutContextEditor.
-  ///
-  /// In en, this message translates to:
-  /// **'Text editing'**
-  String get shortcutContextEditor;
-
-  /// No description provided for @shortcutContextWorkspace.
-  ///
-  /// In en, this message translates to:
-  /// **'Workspace navigation'**
-  String get shortcutContextWorkspace;
-
   /// No description provided for @shortcutCurrentBinding.
   ///
   /// In en, this message translates to:
@@ -2360,12 +2432,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Default shortcut conflicts with a custom assignment.'**
   String get shortcutDefaultConflict;
-
-  /// No description provided for @shortcutFixed.
-  ///
-  /// In en, this message translates to:
-  /// **'Handled by the editor; not configurable.'**
-  String get shortcutFixed;
 
   /// No description provided for @shortcutPressKeys.
   ///

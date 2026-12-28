@@ -12,7 +12,7 @@ import 'localization.dart';
 import 'product_actions.dart';
 
 const _websiteUrl = 'https://busystack.org';
-const _repositoryUrl = 'https://github.com/busystack/busybooks/';
+const _repositoryUrl = 'https://github.com/busystack/busybooks';
 const _licenseUrl = 'https://www.apache.org/licenses/LICENSE-2.0';
 
 Future<void> showBusyBooksAboutDialog(BuildContext context) =>
@@ -70,8 +70,8 @@ class _BusyBooksAboutDialog extends StatelessWidget {
         ),
         const SizedBox(height: BusyBooksSpacing.sm),
         const _AboutVersionTag(version: busyBooksAppVersion),
-        const SizedBox(height: BusyBooksSpacing.md),
         BusyBooksGroupedList(
+          title: l.aboutAppInformation,
           filled: true,
           children: [
             link(
@@ -86,8 +86,14 @@ class _BusyBooksAboutDialog extends StatelessWidget {
               BusyBooksGlyphs.home,
               _websiteUrl,
             ),
+          ],
+        ),
+        BusyBooksGroupedList(
+          title: l.aboutSourceCode,
+          filled: true,
+          children: [
             link(
-              l.aboutSourceCode,
+              'busybooks · $busyBooksAppVersion',
               _repositoryUrl,
               BusyBooksGlyphs.code,
               _repositoryUrl,

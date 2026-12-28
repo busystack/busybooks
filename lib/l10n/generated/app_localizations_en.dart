@@ -379,6 +379,55 @@ class AppLocalizationsEn extends AppLocalizations {
       'The operation could not be saved. Your existing reading data and files have been retained.';
 
   @override
+  String get actionFailed => 'The action could not be completed. Try again.';
+
+  @override
+  String get storageFailed =>
+      'Reading data is unavailable. Check the storage location and permissions, then try again.';
+
+  @override
+  String get diskFull =>
+      'There is not enough free space. Free up space and try again.';
+
+  @override
+  String get accessDenied =>
+      'Access was denied. Check the file permissions and try again.';
+
+  @override
+  String get invalidData =>
+      'The data could not be used. Check the input and try again.';
+
+  @override
+  String get availabilityFailed =>
+      'Some books could not be checked. Retry to check the remaining files.';
+
+  @override
+  String get positionSaveFailed =>
+      'Your reading position could not be saved. Retry before closing the book.';
+
+  @override
+  String get appearanceFailed =>
+      'The reading appearance could not be applied. Retry to apply your changes.';
+
+  @override
+  String get defaultAppearanceFailed =>
+      'Your reading defaults could not be saved.';
+
+  @override
+  String get readerDeliveryFailed =>
+      'The reader could not send the current position. Retry to capture it again.';
+
+  @override
+  String get readerLayoutFailed =>
+      'The reading area could not be displayed. Retry to refresh it.';
+
+  @override
+  String get readerUpdateFailed => 'The reader could not process an update.';
+
+  @override
+  String get operationCancelled => 'The operation was cancelled.';
+
+  @override
   String get error => 'Error';
 
   @override
@@ -400,6 +449,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get aboutTagline => 'Personal Library and Reader';
 
   @override
+  String get aboutAppInformation => 'App information';
+
+  @override
   String get aboutLicenseLabel => 'License';
 
   @override
@@ -409,7 +461,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get aboutWebsite => 'Website';
 
   @override
-  String get aboutSourceCode => 'Source code';
+  String get aboutSourceCode => 'Source Code';
 
   @override
   String get accessibility => 'Accessibility';
@@ -1198,20 +1250,11 @@ class AppLocalizationsEn extends AppLocalizations {
   String get shortcutContextDocument => 'Document views';
 
   @override
-  String get shortcutContextEditor => 'Text editing';
-
-  @override
-  String get shortcutContextWorkspace => 'Workspace navigation';
-
-  @override
   String get shortcutCurrentBinding => 'Current shortcut';
 
   @override
   String get shortcutDefaultConflict =>
       'Default shortcut conflicts with a custom assignment.';
-
-  @override
-  String get shortcutFixed => 'Handled by the editor; not configurable.';
 
   @override
   String get shortcutPressKeys => 'Press a key combination…';

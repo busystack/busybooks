@@ -40,13 +40,7 @@ class BusyBooksKeyBinding {
       if (value[name] != null && value[name] is! bool) return null;
     }
     final known = LogicalKeyboardKey.findKeyByKeyId(id);
-    if (known == null &&
-        !(id >= 0x20 &&
-            id <= 0x10ffff &&
-            !(id >= 0x7f && id <= 0x9f) &&
-            !(id >= 0xd800 && id <= 0xdfff))) {
-      return null;
-    }
+    if (known == null && !_printableScalar(id)) return null;
     final key = known ?? LogicalKeyboardKey(id);
     if (modifierKeys.contains(key) || key == LogicalKeyboardKey.unidentified) {
       return null;
@@ -60,6 +54,44 @@ class BusyBooksKeyBinding {
     );
   }
 
+  /// DOM key values follow the active layout. Only use a physical code to
+  /// disambiguate keypad keys and the shifted form of a punctuation key.
+  static BusyBooksKeyBinding? fromNativeEvent(Map<String, dynamic> event) {
+    final key = event['key'], code = event['code'];
+    if (key is! String ||
+        key.isEmpty ||
+        key.length > 40 ||
+        code != null && (code is! String || code.length > 40) ||
+        event['isComposing'] == true ||
+        event['altGraph'] == true) {
+      return null;
+    }
+    for (final flag in [
+      'control',
+      'alt',
+      'shift',
+      'meta',
+      'repeat',
+      'isComposing',
+      'altGraph',
+    ]) {
+      if (event.containsKey(flag) && event[flag] is! bool) return null;
+    }
+    final logical = _nativeLogicalKey(
+      key,
+      code as String?,
+      event['shift'] == true,
+    );
+    if (logical == null) return null;
+    return BusyBooksKeyBinding(
+      logical,
+      control: event['control'] == true,
+      alt: event['alt'] == true,
+      shift: event['shift'] == true,
+      meta: event['meta'] == true,
+    );
+  }
+
   factory BusyBooksKeyBinding.fromActivator(SingleActivator value) =>
       BusyBooksKeyBinding(
         value.trigger,
@@ -69,20 +101,42 @@ class BusyBooksKeyBinding {
         meta: value.meta,
       );
 
+  bool get modified => control || alt || meta;
+  bool get isFunctionKey =>
+      key.keyId >= LogicalKeyboardKey.f1.keyId &&
+      key.keyId <= LogicalKeyboardKey.f24.keyId;
+  bool get isEditingShortcut =>
+      control &&
+      !alt &&
+      !meta &&
+      const [
+        LogicalKeyboardKey.keyA,
+        LogicalKeyboardKey.keyC,
+        LogicalKeyboardKey.keyV,
+        LogicalKeyboardKey.keyX,
+        LogicalKeyboardKey.keyZ,
+        LogicalKeyboardKey.keyY,
+        LogicalKeyboardKey.insert,
+      ].contains(key);
+
+  factory BusyBooksKeyBinding.current(LogicalKeyboardKey key) {
+    final keyboard = HardwareKeyboard.instance;
+    return BusyBooksKeyBinding(
+      key,
+      control: keyboard.isControlPressed,
+      shift: keyboard.isShiftPressed,
+      alt: keyboard.isAltPressed,
+      meta: keyboard.isMetaPressed,
+    );
+  }
+
   static BusyBooksKeyBinding? fromEvent(KeyEvent event) {
     if (event is! KeyDownEvent ||
         modifierKeys.contains(event.logicalKey) ||
         event.logicalKey == LogicalKeyboardKey.unidentified) {
       return null;
     }
-    final keyboard = HardwareKeyboard.instance;
-    final binding = BusyBooksKeyBinding(
-      event.logicalKey,
-      control: keyboard.isControlPressed,
-      shift: keyboard.isShiftPressed,
-      alt: keyboard.isAltPressed,
-      meta: keyboard.isMetaPressed,
-    );
+    final binding = BusyBooksKeyBinding.current(event.logicalKey);
     return fromJson(binding.toJson());
   }
 
@@ -173,4 +227,93 @@ final _gtkNames = <LogicalKeyboardKey, String>{
   LogicalKeyboardKey.numpadMultiply: 'KP_Multiply',
   LogicalKeyboardKey.numpadDivide: 'KP_Divide',
   LogicalKeyboardKey.numpadDecimal: 'KP_Decimal',
+};
+
+const _nativeKeys = <String, LogicalKeyboardKey>{
+  'Escape': LogicalKeyboardKey.escape,
+  'Enter': LogicalKeyboardKey.enter,
+  'Tab': LogicalKeyboardKey.tab,
+  'Backspace': LogicalKeyboardKey.backspace,
+  'Delete': LogicalKeyboardKey.delete,
+  'Insert': LogicalKeyboardKey.insert,
+  'Home': LogicalKeyboardKey.home,
+  'End': LogicalKeyboardKey.end,
+  'ArrowLeft': LogicalKeyboardKey.arrowLeft,
+  'ArrowRight': LogicalKeyboardKey.arrowRight,
+  'ArrowUp': LogicalKeyboardKey.arrowUp,
+  'ArrowDown': LogicalKeyboardKey.arrowDown,
+  'PageUp': LogicalKeyboardKey.pageUp,
+  'PageDown': LogicalKeyboardKey.pageDown,
+  'Pause': LogicalKeyboardKey.pause,
+  'PrintScreen': LogicalKeyboardKey.printScreen,
+};
+
+const _keypad = <String, LogicalKeyboardKey>{
+  'NumpadEnter': LogicalKeyboardKey.numpadEnter,
+  'NumpadAdd': LogicalKeyboardKey.numpadAdd,
+  'NumpadSubtract': LogicalKeyboardKey.numpadSubtract,
+  'NumpadMultiply': LogicalKeyboardKey.numpadMultiply,
+  'NumpadDivide': LogicalKeyboardKey.numpadDivide,
+  'NumpadDecimal': LogicalKeyboardKey.numpadDecimal,
+  'NumpadEqual': LogicalKeyboardKey.numpadEqual,
+  'NumpadComma': LogicalKeyboardKey.numpadComma,
+};
+
+final _functionKey = RegExp(r'^F([1-9]|1[0-9]|2[0-4])$');
+final _keypadDigit = RegExp(r'^Numpad([0-9])$');
+
+LogicalKeyboardKey? _nativeLogicalKey(String key, String? code, bool shift) {
+  if (code != null && code.startsWith('Numpad')) {
+    if (_keypad[code] case final logical?) return logical;
+    final digit = _keypadDigit.firstMatch(code)?[1];
+    if (digit != null && key == digit) {
+      return LogicalKeyboardKey.findKeyByKeyId(
+        LogicalKeyboardKey.numpad0.keyId + int.parse(digit),
+      );
+    }
+  }
+  if (_nativeKeys[key] case final logical?) return logical;
+  if (_functionKey.firstMatch(key)?[1] case final number?) {
+    return LogicalKeyboardKey.findKeyByKeyId(
+      LogicalKeyboardKey.f1.keyId + int.parse(number) - 1,
+    );
+  }
+  if (_shiftedSymbols[code] case (final shifted, final base)
+      when shift && shifted == key) {
+    return base;
+  }
+  final scalar = key.toLowerCase().runes.singleOrNull;
+  return scalar != null && _printableScalar(scalar)
+      ? LogicalKeyboardKey(scalar)
+      : null;
+}
+
+bool _printableScalar(int id) =>
+    id >= 0x20 &&
+    id <= 0x10ffff &&
+    !(id >= 0x7f && id <= 0x9f) &&
+    !(id >= 0xd800 && id <= 0xdfff);
+
+const _shiftedSymbols = {
+  'Backquote': ('~', LogicalKeyboardKey.backquote),
+  'Digit1': ('!', LogicalKeyboardKey.digit1),
+  'Digit2': ('@', LogicalKeyboardKey.digit2),
+  'Digit3': ('#', LogicalKeyboardKey.digit3),
+  'Digit4': (r'$', LogicalKeyboardKey.digit4),
+  'Digit5': ('%', LogicalKeyboardKey.digit5),
+  'Digit6': ('^', LogicalKeyboardKey.digit6),
+  'Digit7': ('&', LogicalKeyboardKey.digit7),
+  'Digit8': ('*', LogicalKeyboardKey.digit8),
+  'Digit9': ('(', LogicalKeyboardKey.digit9),
+  'Digit0': (')', LogicalKeyboardKey.digit0),
+  'Minus': ('_', LogicalKeyboardKey.minus),
+  'Equal': ('+', LogicalKeyboardKey.equal),
+  'BracketLeft': ('{', LogicalKeyboardKey.bracketLeft),
+  'BracketRight': ('}', LogicalKeyboardKey.bracketRight),
+  'Backslash': ('|', LogicalKeyboardKey.backslash),
+  'Semicolon': (':', LogicalKeyboardKey.semicolon),
+  'Quote': ('"', LogicalKeyboardKey.quote),
+  'Comma': ('<', LogicalKeyboardKey.comma),
+  'Period': ('>', LogicalKeyboardKey.period),
+  'Slash': ('?', LogicalKeyboardKey.slash),
 };

@@ -23,10 +23,17 @@ Foliate's opened publication/layout determines those capabilities: reflowable
 content supports customization; fixed layout and the PDF renderer report none.
 The controller exposes no typography capabilities before readiness or after a
 fatal error/suspension. Both controller and adapter reject unsupported updates.
-Appearance consumes these capabilities, rather than deriving reflowability from
-`!fixed` or a filename. Settings offers shared Reflowable Reading Defaults and
-its existing separate PDF defaults without an open publication. No future-format
-entries or renderer plugin framework are introduced.
+`ReadingProfile` selects the saved defaults for reflowable books, PDFs or
+comics. Fixed-layout EPUB uses the same defaults as reflowable EPUB.
+`AppearanceRules` combines the profile with the renderer's reported capabilities
+to decide which controls and edits apply. All three profiles are editable in
+Settings without opening a book.
+
+The quick menu and Reading Settings share choices, labels and numeric presets.
+Changing a text style turns off publisher styles. Changing width or margins
+preserves the publisher setting. Valid intermediate values remain selectable.
+Settings clamp out-of-range numbers, while backup validation rejects invalid
+book values. Missing fields inherit the appropriate profile defaults.
 
 ## Discovery, resolution and preview
 

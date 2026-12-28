@@ -1,3 +1,7 @@
+import 'dart:collection';
+
+import '../../library/domain/immutable_json.dart';
+
 /// Publication navigation identities are independent of labels and page numbers.
 /// Ordered depth records come from Foliate/PDF.js; they are not book records.
 class PublicationOutlineNode {
@@ -21,8 +25,11 @@ class PublicationOutline {
   const PublicationOutline.empty()
     : roots = const [],
       ordered = const [],
+      indices = const {},
       byId = const {};
-  const PublicationOutline._(this.roots, this.ordered, this.byId);
+  PublicationOutline._(this.roots, this.ordered, this.indices)
+    : byId = _NodeLookup(indices, ordered);
+  final Map<String, int> indices;
   final List<PublicationOutlineNode> roots, ordered;
   final Map<String, PublicationOutlineNode> byId;
   factory PublicationOutline.fromRecords(
@@ -62,20 +69,7 @@ class PublicationOutline {
     }
     final nodes = List<PublicationOutlineNode?>.filled(records.length, null);
     for (var i = records.length - 1; i >= 0; i--) {
-      final item = records[i], href = item['href'];
-      Map<String, dynamic>? target;
-      if (item['anchor'] is Map) {
-        target = Map<String, dynamic>.unmodifiable(
-          (item['anchor'] as Map).cast<String, dynamic>(),
-        );
-      } else if (href is String && href.isNotEmpty) {
-        if (pdf) {
-          final page = int.tryParse(href);
-          if (page != null && page >= 0) target = {'page': page};
-        } else {
-          target = {'href': href};
-        }
-      }
+      final item = records[i];
       nodes[i] = PublicationOutlineNode(
         id: ids[i],
         title: item['label'] as String? ?? '',
@@ -83,7 +77,7 @@ class PublicationOutline {
             ? 0
             : (records[i]['depth'] as num?)?.toInt() ?? 0,
         parentId: parents[i] == null ? null : ids[parents[i]!],
-        destination: target,
+        destination: _destination(item, pdf),
         pageLabel: item['pageLabel'] as String?,
         children: List.unmodifiable(children[i].map((n) => nodes[n]!)),
       );
@@ -94,9 +88,65 @@ class PublicationOutline {
     return PublicationOutline._(
       List.unmodifiable(roots.map((i) => ordered[i])),
       ordered,
-      Map.unmodifiable({for (final n in ordered) n.id: n}),
+      Map.unmodifiable({
+        for (var i = 0; i < ordered.length; i++) ordered[i].id: i,
+      }),
     );
   }
+  static Map<String, dynamic>? _destination(
+    Map<String, dynamic> item,
+    bool pdf,
+  ) {
+    final href = item['href'];
+    Map<String, dynamic>? target;
+    if (item['anchor'] is Map) {
+      target = immutableJson(item['anchor'] as Map);
+    } else if (href is String && href.isNotEmpty) {
+      if (pdf) {
+        final page = int.tryParse(href);
+        if (page != null && page >= 0) {
+          target = Map.unmodifiable({'page': page});
+        }
+      } else {
+        target = Map.unmodifiable({'href': href});
+      }
+    }
+    return target;
+  }
+
+  /// Resolution cannot change the hierarchy. Visit children before parents
+  /// so each changed branch is copied once, even for a deeply nested outline.
+  PublicationOutline resolve(
+    Map<int, Map<String, dynamic>> updates, {
+    required bool pdf,
+  }) {
+    if (updates.isEmpty) return this;
+    final nodes = List.of(ordered);
+    final parents = <int>{};
+    for (var i = nodes.length - 1; i >= 0; i--) {
+      final item = updates[i];
+      if (item == null && !parents.contains(i)) continue;
+      final node = nodes[i];
+      nodes[i] = PublicationOutlineNode(
+        id: node.id,
+        title: node.title,
+        depth: node.depth,
+        parentId: node.parentId,
+        destination: item == null ? node.destination : _destination(item, pdf),
+        pageLabel: item == null ? node.pageLabel : item['pageLabel'] as String?,
+        children: parents.contains(i)
+            ? List.unmodifiable(node.children.map((c) => nodes[indices[c.id]!]))
+            : node.children,
+      );
+      if (node.parentId != null) parents.add(indices[node.parentId]!);
+    }
+    return PublicationOutline._(
+      List.unmodifiable(roots.map((n) => nodes[indices[n.id]!])),
+      UnmodifiableListView(nodes),
+      indices,
+    );
+  }
+
   List<PublicationOutlineNode> visible(Set<String> expanded) {
     final result = <PublicationOutlineNode>[],
         pending = roots.reversed.toList();
@@ -125,10 +175,30 @@ class PublicationOutline {
     // The adapter supplies precise IDs for EPUB fragments and PDF coordinates.
     // A legacy href is useful only if it identifies one destination uniquely.
     final href = location['tocHref'];
-    final matches = ordered
-        .where((n) => n.destination?['href'] == href && href != null)
-        .toList();
-    return matches.length == 1 ? matches.single.id : null;
+    if (href == null) return null;
+    String? match;
+    for (final n in ordered) {
+      if (n.destination?['href'] != href) continue;
+      if (match != null) return null;
+      match = n.id;
+    }
+    return match;
+  }
+}
+
+final class _NodeLookup
+    extends UnmodifiableMapBase<String, PublicationOutlineNode> {
+  _NodeLookup(this._indices, this._nodes);
+  final Map<String, int> _indices;
+  final List<PublicationOutlineNode> _nodes;
+  @override
+  Iterable<String> get keys => _indices.keys;
+  @override
+  bool containsKey(Object? key) => _indices.containsKey(key);
+  @override
+  PublicationOutlineNode? operator [](Object? key) {
+    final index = _indices[key];
+    return index == null ? null : _nodes[index];
   }
 }
 

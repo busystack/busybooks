@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 import 'package:xml/xml.dart';
 
+import '../../core/operation_failure.dart';
 import '../../import_export/data/archive_guard.dart';
 import 'cover_image.dart';
 import '../domain/book_format.dart';
@@ -27,7 +28,8 @@ Future<Map<String, dynamic>> inspectBook(
 }) async {
   final format = bookFormatForPath(source), suffix = originalBookSuffix(source);
   if (format == null) {
-    throw const FormatException(
+    throw const PublicationException(
+      FailureKind.unsupported,
       'Only DRM-free EPUB 2/3, PDF, FB2, CBZ and CBR are supported',
     );
   }
@@ -37,7 +39,10 @@ Future<Map<String, dynamic>> inspectBook(
   if (before.type != FileSystemEntityType.file ||
       before.size < 5 ||
       before.size > maximumBookBytes(format)) {
-    throw FormatException(
+    throw PublicationException(
+      before.size > maximumBookBytes(format)
+          ? FailureKind.limit
+          : FailureKind.damaged,
       'Book must be a regular file between 5 bytes and ${isComicFormat(format)
           ? '1 GiB'
           : format == 'fb2'
@@ -53,10 +58,13 @@ Future<Map<String, dynamic>> inspectBook(
   var trailer = Uint8List(0);
   final header = <int>[];
   await for (final chunk in input.openRead()) {
-    if (cancelled()) throw const FormatException('Opening cancelled');
+    if (cancelled()) throw const PublicationException.cancelled();
     count += chunk.length;
     if (count > maximumBookBytes(format)) {
-      throw const FormatException('Book exceeds resource limit');
+      throw const PublicationException(
+        FailureKind.limit,
+        'Book exceeds resource limit',
+      );
     }
     hasher.add(chunk);
     if (format == 'pdf') {
@@ -76,7 +84,10 @@ Future<Map<String, dynamic>> inspectBook(
       before.changed != after.changed ||
       count != after.size ||
       fileInstance(source) != instance) {
-    throw const FileSystemException('Book changed while it was being opened');
+    throw const PublicationException(
+      FailureKind.changed,
+      'Book changed while it was being opened',
+    );
   }
   final id = digest.value!.toString();
   identified?.call(id);
@@ -127,7 +138,8 @@ Future<Map<String, dynamic>> inspectBook(
       if (package.rootElement.name.local != 'package' ||
           package.rootElement.namespaceUri != 'http://www.idpf.org/2007/opf' ||
           !(version == '2.0' || version.startsWith('3.'))) {
-        throw const FormatException(
+        throw const PublicationException(
+          FailureKind.unsupported,
           'Only EPUB 2 and EPUB 3 packages are supported',
         );
       }
@@ -142,7 +154,10 @@ Future<Map<String, dynamic>> inspectBook(
             'http://www.idpf.org/2008/embedding',
             'http://ns.adobe.com/pdf/enc#RC',
           ].contains(method.getAttribute('Algorithm'))) {
-            throw const FormatException('DRM-protected EPUB is unsupported');
+            throw const PublicationException(
+              FailureKind.protected,
+              'DRM-protected EPUB is unsupported',
+            );
           }
         }
       }
@@ -314,7 +329,10 @@ Future<Map<String, dynamic>> inspectBook(
       if (after.size != stat.size ||
           after.modified != stat.modified ||
           after.changed != stat.changed) {
-        throw const FileSystemException('Comic changed during inspection');
+        throw const PublicationException(
+          FailureKind.changed,
+          'Comic changed during inspection',
+        );
       }
       book.addAll(
         (prepared['metadata'] as Map).cast<String, dynamic>()
@@ -345,7 +363,10 @@ Future<Map<String, dynamic>> inspectBook(
       after.size != finalStat.size ||
       after.modified != finalStat.modified ||
       after.changed != finalStat.changed) {
-    throw const FileSystemException('Book changed during inspection');
+    throw const PublicationException(
+      FailureKind.changed,
+      'Book changed during inspection',
+    );
   }
   validatedStat?.call(finalStat);
   validatedInstance?.call(instance);

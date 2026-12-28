@@ -2,11 +2,14 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:archive/archive_io.dart';
-import 'package:crypto/crypto.dart';
-import 'package:path/path.dart' as p;
+import 'package:busybooks/src/core/operation_failure.dart';
 import 'package:busybooks/src/library/data/library_store.dart';
 import 'package:busybooks/src/library/data/record_validation.dart';
+import 'package:busybooks/src/library/domain/book.dart';
+import 'package:busybooks/src/library/domain/book_edit.dart';
 import 'package:busybooks/src/library/domain/book_format.dart';
+import 'package:crypto/crypto.dart';
+import 'package:path/path.dart' as p;
 
 Future<void> main() async {
   final owned = await Directory.systemTemp.createTemp(
@@ -21,21 +24,26 @@ Future<void> main() async {
 
   Future<void> rejects(
     Future<dynamic> Function() action,
-    String message,
-  ) async {
-    var rejected = false;
+    String message, {
+    FailureKind? expected,
+  }) async {
     try {
       await action();
-    } catch (_) {
-      rejected = true;
+    } catch (error) {
+      final actual = FailureKind.classify(error);
+      check(
+        expected == null || actual == expected,
+        '$message expected $expected, got $actual',
+      );
+      return;
     }
-    check(rejected, message);
+    throw StateError(message);
   }
 
   try {
     final root = p.join(owned.path, 'profile');
     store = await ReadingDataStore.open(root);
-    final books = <Map<String, dynamic>>[];
+    final books = <Book>[];
     for (final name in [
       'epub2.epub',
       'epub2-dtbook.epub',
@@ -58,25 +66,26 @@ Future<void> main() async {
       final source = await File(p.absolute('test/fixtures/formats', name))
           .copy(p.join(owned.path, name));
       final started = Stopwatch()..start();
-      final opened = await store.call('openPath', {'path': source.path}) as Map;
-      final book = ((opened['books'] as List).single as Map)
-          .cast<String, dynamic>();
+      final opened = await store.execute(OpenPath(source.path));
+      final book = opened.books.single;
       books.add(book);
       check(
-        book['id'] == sha256.convert(await source.readAsBytes()).toString(),
+        book.id == sha256.convert(await source.readAsBytes()).toString(),
         'Full original byte identity: $name',
       );
-      check(book['format'] == bookFormatForPath(name), 'Logical format: $name');
-      final descriptor = await store.call('prepare', {
-        'id': book['id'],
-        'path': book['path'],
-        'validationToken': book['validationToken'],
-      }) as Map;
+      check(book.format == bookFormatForPath(name), 'Logical format: $name');
+      final descriptor = await store.execute(
+        PreparePublication(
+          book.id,
+          book.path,
+          validationToken: book.source.validationToken,
+        ),
+      );
       final index = jsonDecode(
-        await File('${descriptor['cacheDirectory']}.json').readAsString(),
+        await File('${descriptor.cacheDirectory}.json').readAsString(),
       ) as Map;
       Map<String, dynamic> anchor;
-      if (book['format'] == 'fb2') {
+      if (book.format == 'fb2') {
         final sections = index['sections'] as List,
             section = sections[1] as Map;
         anchor = {
@@ -88,10 +97,7 @@ Future<void> main() async {
         };
         final resource = index['resources'][section['path']] as Map;
         final html = await File(
-          p.join(
-            descriptor['cacheDirectory'] as String,
-            resource['file'] as String,
-          ),
+          p.join(descriptor.cacheDirectory, resource['file'] as String),
         ).readAsString();
         check(
           html.contains('Русский текст') &&
@@ -100,21 +106,21 @@ Future<void> main() async {
           'FB2 decoding, text and internal note links: $name',
         );
         check(
-          book['author'] == 'First Author, Second Author' &&
-              book['series'] == 'Fixture Books',
+          book.author == 'First Author, Second Author' &&
+              book.series == 'Fixture Books',
           'FB2 ordered metadata: $name',
         );
-      } else if (isComicFormat(book['format'] as String)) {
+      } else if (isComicFormat(book.format)) {
         final pages = index['pages'] as List;
         anchor = {
           'kind': 'comic',
           'version': 1,
-          'format': book['format'],
+          'format': book.format,
           'page': 0,
           'pageId': pages[0]['file'],
         };
         check(
-          pages.length == 7 && book['pages'] == 7,
+          pages.length == 7 && book.details.pages == 7,
           'Enumerated page count beats ComicInfo: $name',
         );
         check(
@@ -131,88 +137,104 @@ Future<void> main() async {
           ...anchor,
           'region': [.1, .2, .3, .4],
         };
-        await store.call('putAnnotation', {
-          'id': 'annotation-region-${books.length}',
-          'bookId': book['id'],
-          'annotationKind': 'region',
-          'anchor': region,
-          'text': '',
-          'note': 'Private region note',
-          'reference': 'Page 1',
-          'color': 'blue',
-          'created': books.length,
-        });
+        await store.execute(
+          InsertAnnotation(
+            ReadingAnnotation({
+              'id': 'annotation-region-${books.length}',
+              'bookId': book.id,
+              'annotationKind': 'region',
+              'anchor': region,
+              'text': '',
+              'note': 'Private region note',
+              'reference': 'Page 1',
+              'color': 'blue',
+              'created': books.length,
+            }),
+          ),
+        );
         check(
-          (await store.call('annotations', book['id']) as List).isNotEmpty,
+          (await store.execute(LoadAnnotations(book.id))).isNotEmpty,
           'Region creation: $name',
         );
         await rejects(
-          () => store!.call('putAnnotation', {
-            'id': 'annotation-bad-${books.length}',
-            'bookId': book['id'],
-            'annotationKind': 'region',
-            'anchor': {
-              ...anchor,
-              'region': [.9, 0, .2, .4],
-            },
-            'text': '',
-            'note': 'bad',
-            'reference': '',
-            'color': 'blue',
-            'created': 1,
-          }),
+          () => store!.execute(
+            InsertAnnotation(
+              ReadingAnnotation({
+                'id': 'annotation-bad-${books.length}',
+                'bookId': book.id,
+                'annotationKind': 'region',
+                'anchor': {
+                  ...anchor,
+                  'region': [.9, 0, .2, .4],
+                },
+                'text': '',
+                'note': 'bad',
+                'reference': '',
+                'color': 'blue',
+                'created': 1,
+              }),
+            ),
+          ),
           'Reject out-of-page regions: $name',
         );
       } else {
         anchor = {'cfi': 'epubcfi(/6/4!/4/2/1:0)', 'index': 1};
-        check(book['cover'] is String, 'EPUB2 image or XHTML cover: $name');
+        check(book.cover is String, 'EPUB2 image or XHTML cover: $name');
       }
-      validateAnchor(anchor, book['format'] as String);
-      await store.call('updateBook', {
-        'id': book['id'],
-        'changes': {
-          'anchor': anchor,
-          'progress': .3,
-          'appearance': {'size': 26, 'spread': false},
-        },
-      });
-      await store.call('putAnnotation', {
-        'id': 'annotation-passage-${books.length}',
-        'bookId': book['id'],
-        'annotationKind': isComicFormat(book['format'] as String)
-            ? 'bookmark'
-            : 'highlight',
-        'anchor': anchor,
-        'text': isComicFormat(book['format'] as String)
-            ? ''
-            : 'A library passage',
-        'note': 'Private saved note',
-        'reference': 'Saved fixture passage',
-        'color': 'yellow',
-        'created': books.length,
-      });
+      validateAnchor(anchor, book.format);
+      await store.execute(
+        SaveReading.position(
+          book.id,
+          ReadingPosition(anchor: anchor, progress: .3),
+        ),
+      );
+      await store.execute(
+        UpdateBook(book.id, BookAppearance({'size': 26, 'spread': false})),
+      );
+      await store.execute(
+        InsertAnnotation(
+          ReadingAnnotation({
+            'id': 'annotation-passage-${books.length}',
+            'bookId': book.id,
+            'annotationKind': isComicFormat(book.format)
+                ? 'bookmark'
+                : 'highlight',
+            'anchor': anchor,
+            'text': isComicFormat(book.format) ? '' : 'A library passage',
+            'note': 'Private saved note',
+            'reference': 'Saved fixture passage',
+            'color': 'yellow',
+            'created': books.length,
+          }),
+        ),
+      );
       final exported = p.join(
         owned.path,
-        'export-${books.length}.${book['originalSuffix']}',
+        'export-${books.length}.${book.originalSuffix}',
       );
-      await store.call('exportOriginal', {
-        'id': book['id'],
-        'source': source.path,
-        'path': exported,
-      });
+      await store.execute(
+        ExportOriginal(book.id, exported, source: source.path),
+      );
       check(
         sha256.convert(await File(exported).readAsBytes()).toString() ==
-            book['id'],
+            book.id,
         'Exact-byte original export: $name',
       );
       stdout.writeln(
         jsonEncode({
           'fixture': name,
           'preparedMs': started.elapsedMilliseconds,
-          'format': book['format'],
+          'format': book.format,
         }),
       );
     }
+    const rarFailures = {
+      'comic-rar4-encrypted.cbr': FailureKind.protected,
+      'comic-rar4-encrypted-headers.cbr': FailureKind.protected,
+      'comic-multipart.part1.cbr': FailureKind.unsupported,
+      'comic-encrypted.cbr': FailureKind.protected,
+      'comic-encrypted-headers.cbr': FailureKind.protected,
+    };
     for (final name in [
       'ambiguous.fbz',
       'empty.fb2.zip',
@@ -226,87 +248,69 @@ Future<void> main() async {
       'comic-dimensions.cbz',
       'comic-crc.cbz',
       'comic-duplicate.cbz',
-      'comic-rar4-encrypted.cbr',
-      'comic-rar4-encrypted-headers.cbr',
-      'comic-multipart.part1.cbr',
-      'comic-encrypted.cbr',
-      'comic-encrypted-headers.cbr',
+      ...rarFailures.keys,
     ]) {
       await rejects(
-        () => store!.call('openPath', {
-          'path': p.absolute('test/fixtures/formats', name),
-        }),
+        () =>
+            store!.execute(OpenPath(p.absolute('test/fixtures/formats', name))),
         'Reject $name',
+        expected: rarFailures[name],
       );
     }
-    final comic = books.firstWhere((book) => book['format'] == 'cbz');
-    final reopened =
-            await store.call('openPath', {'path': comic['path']}) as Map,
-        inspected = (reopened['books'] as List).single as Map;
+    final comic = books.firstWhere((book) => book.format == 'cbz');
+    final reopened = await store.execute(OpenPath(comic.path)),
+        inspected = reopened.books.single;
     await rejects(
-      () => store!.call('openPath', {
-        'path': p.absolute('test/fixtures/formats/bad-root.fb2'),
-      }),
+      () => store!.execute(
+        OpenPath(p.absolute('test/fixtures/formats/bad-root.fb2')),
+      ),
       'A failed replacement invalidates its predecessor inspection token',
     );
-    await store.call('prepare', {
-      'id': comic['id'],
-      'path': comic['path'],
-      'validationToken': inspected['validationToken'],
-      'force': true,
-    });
+    await store.execute(
+      PreparePublication(
+        comic.id,
+        comic.path,
+        validationToken: inspected.source.validationToken,
+        force: true,
+      ),
+    );
     check(
-      (await store.call('annotations', comic['id']) as List).isNotEmpty,
+      (await store.execute(LoadAnnotations(comic.id))).isNotEmpty,
       'Reinspection after failed replacement preserves notes',
     );
     final compressed = books.firstWhere(
-      (book) => book['format'] == 'fb2' && book['originalSuffix'] == 'fb2.zip',
+      (book) => book.format == 'fb2' && book.originalSuffix == 'fb2.zip',
     );
     final moved = p.join(owned.path, 'MOVED.FB2.ZIP');
-    await store.call('moveBook', {
-      'id': compressed['id'],
-      'source': compressed['path'],
-      'destination': moved,
-    });
+    await store.execute(MoveBook(compressed.id, compressed.path, moved));
     check(
-      await File(moved).exists() &&
-          !await File(compressed['path'] as String).exists(),
+      await File(moved).exists() && !await File(compressed.path).exists(),
       'Compressed FB2 Move preserves the container suffix',
     );
-    final located = await store.call('relocate', {
-      'id': compressed['id'],
-      'path': moved,
-    }) as Map;
+    final located = await store.execute(RelocateBook(compressed.id, moved));
     check(
-      located['id'] == compressed['id'],
+      located.id == compressed.id,
       'Locate shares the original container identity',
     );
-    final collection = await store.call('createCollection', {
-      'name': 'Format references',
-    }) as Map;
-    await store.call('addBooks', {
-      'collectionId': collection['id'],
-      'paths': [moved, moved],
-    });
+    final collection = await store.execute(
+      CreateCollection('Format references'),
+    );
+    await store.execute(AddBooks(collection.id, [moved, moved]));
     check(
-      ((await store.call('openCollection', {'id': collection['id']})
-                      as Map)['books']
-                  as List)
-              .length ==
-          1,
+      ((await store.execute(OpenCollection(collection.id))).books).length == 1,
       'Duplicate format references share collection membership',
     );
-    final first = books.firstWhere((book) => book['format'] == 'fb2'),
-        original = File(first['path'] as String);
+    final first = books.firstWhere((book) => book.format == 'fb2'),
+        original = File(first.path);
     await Directory(p.join(root, 'cache')).delete(recursive: true);
-    await store.call('prepare', {'id': first['id'], 'path': original.path});
+    await store.execute(PreparePublication(first.id, original.path));
     check(
-      (await store.call('book', first['id']) as Map)['anchor']['section'] ==
+      (await store.execute(LoadBook(first.id))).anchor!['section'] ==
           'body:0/part:1',
       'Cache deletion preserves typed locator',
     );
     final backup = p.join(owned.path, 'reading.busybooks');
-    await store.call('backup', {'path': backup, 'preferences': {}});
+    await store.execute(CreateBackup(backup, preferences: {}));
     final archive = ZipDecoder().decodeBytes(await File(backup).readAsBytes());
     check(
       archive.length == 1 && archive.files.single.name == 'manifest.json',
@@ -315,34 +319,31 @@ Future<void> main() async {
     await store.close();
     store = await ReadingDataStore.open(root);
     check(
-      (await store.call('annotations', first['id']) as List).isNotEmpty,
+      (await store.execute(LoadAnnotations(first.id))).isNotEmpty,
       'Notes survive restart',
     );
     await original.rename('${original.path}.missing');
     await rejects(
-      () => store!.call('prepare', {'id': first['id'], 'path': original.path}),
+      () => store!.execute(PreparePublication(first.id, original.path)),
       'Warm cache cannot replace a missing original',
     );
     check(
-      (await store.call('annotations', first['id']) as List).isNotEmpty,
+      (await store.execute(LoadAnnotations(first.id))).isNotEmpty,
       'Missing originals retain annotations',
     );
     await store.close();
     store = await ReadingDataStore.open(p.join(owned.path, 'restored'));
-    await store.call('restore', backup);
+    await store.execute(RestoreBackup(backup));
     check(
-      (await store.call('book', first['id']) as Map)['anchor']['section'] ==
+      (await store.execute(LoadBook(first.id))).anchor!['section'] ==
           'body:0/part:1',
       'Restore retains FB2 section identity',
     );
-    for (final book in books.where(
-      (b) => isComicFormat(b['format'] as String),
-    )) {
+    for (final book in books.where((b) => isComicFormat(b.format))) {
       check(
-        (await store.call('annotations', book['id']) as List).any(
-          (a) => a['annotationKind'] == 'region',
-        ),
-        'Restore region: ${book['format']}',
+        (await store.execute(LoadAnnotations(book.id)))
+            .any((a) => a.kind.name == 'region'),
+        'Restore region: ${book.format}',
       );
     }
     stdout.writeln(

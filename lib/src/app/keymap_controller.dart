@@ -16,18 +16,11 @@ class KeymapUpdate {
   final List<BusyBooksCommand> conflicts;
 }
 
-/// Validation and publication are synchronous after hydration. A stale editor
-/// can never publish its old copy of the entire map over a newer assignment.
+/// Validate and publish before awaiting disk I/O so a stale editor cannot
+/// overwrite a newer assignment.
 class KeymapController extends Notifier<KeymapUpdateStatus> {
   @override
-  KeymapUpdateStatus build() {
-    ref.listen(shortcutPersistenceOutcomeProvider, (_, saved) {
-      if (saved != null) {
-        state = saved ? KeymapUpdateStatus.saved : KeymapUpdateStatus.failed;
-      }
-    });
-    return KeymapUpdateStatus.saved;
-  }
+  KeymapUpdateStatus build() => KeymapUpdateStatus.saved;
 
   int _generation = 0;
 
@@ -38,16 +31,13 @@ class KeymapController extends Notifier<KeymapUpdateStatus> {
     bool reset = false,
     Set<String> reassign = const {},
   }) async {
-    final settings = ref.read(appSettingsControllerProvider.notifier);
-    await settings.waitUntilLoaded();
-    if (!ref.mounted) return const KeymapUpdate(KeymapUpdateStatus.changed);
     final current = ref.read(appSettingsControllerProvider).shortcutOverrides;
     if (!mapEquals(current, expected)) {
       return const KeymapUpdate(KeymapUpdateStatus.changed);
     }
     final defaults = BusyBooksCommandCatalog.metadata;
     final command = defaults[commandId];
-    if (command == null || !shortcutConfigurable(command)) {
+    if (command == null) {
       return const KeymapUpdate(KeymapUpdateStatus.invalid);
     }
     final candidate = reset ? defaultBinding(command) : binding;
@@ -56,7 +46,7 @@ class KeymapController extends Notifier<KeymapUpdateStatus> {
         !shortcutAssignmentAllowed(command, candidate)) {
       return const KeymapUpdate(KeymapUpdateStatus.invalid);
     }
-    final effective = effectiveCommandRegistry(defaults, current);
+    final resolved = resolveKeymap(defaults, current);
     final candidates = reset
         ? defaults
               .activators(commandId)
@@ -65,14 +55,14 @@ class KeymapController extends Notifier<KeymapUpdateStatus> {
         : [if (candidate != null) candidate];
     final conflicts = {
       for (final value in candidates)
-        for (final other in effective.conflicts(commandId, value))
+        for (final other in resolved.registry.conflicts(commandId, value))
           other.id: other,
     }.values.toList(growable: false);
     if (!setEquals(conflicts.map((c) => c.id).toSet(), reassign) &&
         conflicts.isNotEmpty) {
       return KeymapUpdate(KeymapUpdateStatus.conflict, conflicts);
     }
-    final next = validatedShortcutOverrides(defaults, current);
+    final next = {...resolved.overrides};
     for (final c in conflicts) {
       next[c.id] = null;
     }
@@ -81,35 +71,32 @@ class KeymapController extends Notifier<KeymapUpdateStatus> {
     } else {
       next[commandId] = binding;
     }
-    final generation = ++_generation;
-    final saved = await settings.saveShortcutOverrides(next);
-    if (ref.mounted && generation == _generation) {
-      state = saved ? KeymapUpdateStatus.saved : KeymapUpdateStatus.failed;
-    }
-    return KeymapUpdate(
-      saved ? KeymapUpdateStatus.saved : KeymapUpdateStatus.failed,
-    );
+    return KeymapUpdate(await _save(next));
   }
 
-  Future<bool> resetAll() async {
-    final settings = ref.read(appSettingsControllerProvider.notifier);
-    await settings.waitUntilLoaded();
-    final generation = ++_generation;
-    final saved = await settings.saveShortcutOverrides(const {});
-    if (ref.mounted && generation == _generation) {
-      state = saved ? KeymapUpdateStatus.saved : KeymapUpdateStatus.failed;
-    }
-    return saved;
-  }
+  Future<bool> resetAll() async =>
+      await _save(const {}) == KeymapUpdateStatus.saved;
 
   Future<void> retry() async {
+    await _save(ref.read(appSettingsControllerProvider).shortcutOverrides);
+  }
+
+  Future<KeymapUpdateStatus> _save(
+    Map<String, BusyBooksKeyBinding?> overrides,
+  ) async {
     final generation = ++_generation;
-    final saved = await ref
-        .read(appSettingsControllerProvider.notifier)
-        .retryShortcutSave();
-    if (ref.mounted && generation == _generation) {
-      state = saved ? KeymapUpdateStatus.saved : KeymapUpdateStatus.failed;
+    var outcome = KeymapUpdateStatus.saved;
+    try {
+      await ref.read(appSettingsControllerProvider.notifier).update({
+        'shortcuts': {
+          for (final e in overrides.entries) e.key: e.value?.toJson(),
+        },
+      });
+    } catch (_) {
+      outcome = KeymapUpdateStatus.failed;
     }
+    if (ref.mounted && generation == _generation) state = outcome;
+    return outcome;
   }
 }
 
@@ -124,30 +111,15 @@ BusyBooksKeyBinding? defaultBinding(BusyBooksCommand command) =>
       _ => null,
     };
 
-/// These are local input/traversal operations, not global assignments. Their
-/// existing context-specific behavior remains local to each editor/widget.
-bool shortcutConfigurable(BusyBooksCommand command) => true;
-
-/// Invalid, unknown or conflicting persisted records are ignored individually.
-/// Defaults are never mutated. No unvalidated entry becomes executable.
 BusyBooksCommandRegistry effectiveCommandRegistry(
   BusyBooksCommandRegistry defaults,
   Map<String, BusyBooksKeyBinding?> overrides,
-) {
-  final valid = validatedShortcutOverrides(defaults, overrides);
-  final deferred = deferredDefaultConflicts(defaults, valid);
-  return valid.isEmpty && deferred.isEmpty
-      ? defaults
-      : defaults.withOverrides({
-          ...valid,
-          for (final id in deferred.keys) id: null,
-        });
-}
+) => resolveKeymap(defaults, overrides).registry;
 
 /// Newly supplied defaults must not take a previously saved user binding.
 /// This is derived runtime state, never an extra persisted override. Settings
 /// exposes these conflicts and resolves them through the usual transaction.
-Map<String, List<BusyBooksCommand>> deferredDefaultConflicts(
+Map<String, List<BusyBooksCommand>> _deferredDefaultConflicts(
   BusyBooksCommandRegistry defaults,
   Map<String, BusyBooksKeyBinding?> overrides,
 ) {
@@ -177,7 +149,12 @@ Map<String, List<BusyBooksCommand>> deferredDefaultConflicts(
 /// Resolve all assignments together: a later override may free an earlier
 /// command's default. Conflicting loaded custom records are rejected together,
 /// then checked again against any defaults restored by that rejection.
-Map<String, BusyBooksKeyBinding?> validatedShortcutOverrides(
+({
+  BusyBooksCommandRegistry registry,
+  Map<String, BusyBooksKeyBinding?> overrides,
+  Map<String, List<BusyBooksCommand>> deferred,
+})
+resolveKeymap(
   BusyBooksCommandRegistry defaults,
   Map<String, BusyBooksKeyBinding?> overrides,
 ) {
@@ -185,13 +162,12 @@ Map<String, BusyBooksKeyBinding?> validatedShortcutOverrides(
   for (final e in overrides.entries) {
     final command = defaults[e.key];
     if (command != null &&
-        shortcutConfigurable(command) &&
         (e.value == null || shortcutAssignmentAllowed(command, e.value!))) {
       valid[e.key] = e.value;
     }
   }
-  while (true) {
-    final deferred = deferredDefaultConflicts(defaults, valid);
+  while (valid.isNotEmpty) {
+    final deferred = _deferredDefaultConflicts(defaults, valid);
     final bindings = <BusyBooksKeyBinding, List<BusyBooksCommand>>{};
     for (final command in defaults.commands) {
       final effective = valid.containsKey(command.id)
@@ -221,11 +197,21 @@ Map<String, BusyBooksKeyBinding?> validatedShortcutOverrides(
         }
       }
     }
-    if (rejected.isEmpty) return valid;
+    if (rejected.isEmpty) {
+      return (
+        registry: defaults.withOverrides({
+          ...valid,
+          for (final id in deferred.keys) id: null,
+        }),
+        overrides: Map.unmodifiable(valid),
+        deferred: Map.unmodifiable(deferred),
+      );
+    }
     for (final id in rejected) {
       valid.remove(id);
     }
   }
+  return (registry: defaults, overrides: const {}, deferred: const {});
 }
 
 bool shortcutAssignmentAllowed(
@@ -235,21 +221,7 @@ bool shortcutAssignmentAllowed(
   if (BusyBooksKeyBinding.fromJson(binding.toJson()) != binding) return false;
   if (BusyBooksKeyBinding.modifierKeys.contains(binding.key)) return false;
   if (binding == defaultBinding(command)) return true;
-  if (binding.control &&
-      !binding.alt &&
-      !binding.meta &&
-      !binding.shift &&
-      {
-        LogicalKeyboardKey.keyA,
-        LogicalKeyboardKey.keyC,
-        LogicalKeyboardKey.keyV,
-        LogicalKeyboardKey.keyX,
-        LogicalKeyboardKey.keyZ,
-        LogicalKeyboardKey.keyY,
-        LogicalKeyboardKey.insert,
-      }.contains(binding.key)) {
-    return false;
-  }
+  if (binding.isEditingShortcut && !binding.shift) return false;
   final key = binding.key;
   if (key == LogicalKeyboardKey.escape ||
       key == LogicalKeyboardKey.contextMenu ||
@@ -271,9 +243,8 @@ bool shortcutAssignmentAllowed(
           }.contains(key)) {
     return false;
   }
-  if (binding.control || binding.alt || binding.meta) return true;
+  if (binding.modified) return true;
   // Preserve local tree deletion; ordinary typing, traversal and dismissal
   // cannot become application-wide assignments.
-  return binding.key.keyId >= LogicalKeyboardKey.f1.keyId &&
-      binding.key.keyId <= LogicalKeyboardKey.f24.keyId;
+  return binding.isFunctionKey;
 }

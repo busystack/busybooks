@@ -2,7 +2,8 @@
 import './vendor/foliate/view.js'
 import { textWalker } from './vendor/foliate/text-walker.js'
 import { literalRanges, literalTextMatches, excerptParts } from './literal_search.mjs'
-import { fitScale, validPage, cssColor, tabTarget } from './reading_geometry.mjs'
+import { fitScale, validPage, cssColor } from './reading_geometry.mjs'
+import { isTextInput, publicationKey, isNavigationKey, extendSelection, publicationTabTarget } from './publication_keys.mjs'
 import { noTypography, reflowableTypography, createLocalFont, prepareLocalFont, installLocalFont, typographyCSS, protectSpecializedFonts, applyFontFamily, validateTypographyUpdate, TypographyWork } from './typography.mjs'
 import * as CFI from './vendor/foliate/epubcfi.js'
 import { makePreparedFB2 } from './prepared_book.mjs'
@@ -265,13 +266,13 @@ function publishOutline(entries,revision){
     emit('metadata',{toc:chunk,tocOffset:offset,tocComplete:true,outlineRevision:revision})
 }
 async function resolveOutline(entries,resolve,revision,owner){
-    let index=0,pending=[]
+    let index=0,pending=[],incomplete=false
     const current=()=>owner===session&&revision===outlineRevision
-    const publish=complete=>{if(current()&&(pending.length||complete)){emit('metadata',{tocUpdates:pending,outlineRevision:revision,tocResolved:complete});pending=[]}}
+    const publish=complete=>{if(current()&&(pending.length||complete)){emit('metadata',{tocUpdates:pending,outlineRevision:revision,tocResolved:complete,tocIncomplete:incomplete});pending=[]}}
     async function worker(){while(index<entries.length&&current()){
         const i=index++,entry=entries[i]
         try{const update=await resolve(entry,i);if(current()&&update){Object.assign(entry,update);pending.push({...entry})}}
-        catch{} // An unusable optional destination never disables its siblings.
+        catch{incomplete=true} // Keep usable siblings visible, but protect a previous complete snapshot.
         if(pending.length>=128)publish(false)
         if(i%16===0)await new Promise(resolve=>setTimeout(resolve,0))
     }}
@@ -308,10 +309,27 @@ function reportLocation(data) {
     emit('location', position)
     reportNavigation()
 }
-function reportNavigation(){
-    const index=location.anchor?.page??location.anchor?.index??0
-    const shown=fixedLayout?Math.max(index,...fixedLayout.visibleContents().map(x=>x.index)):index
-    emit('navigation',{speechNext:isComic()?false:view?(view.isFixedLayout?index<view.book.sections.length-1:!view.renderer.atEnd):index<(pdf?.numPages??0)-1,back:fixedLayout?historyIndex>0:view?view.history.canGoBack:historyIndex>0,forward:fixedLayout?historyIndex<history.length-1:view?view.history.canGoForward:historyIndex<history.length-1,previous:view?(view.isFixedLayout?index>0:!view.renderer.atStart):index>0,next:view?(view.isFixedLayout?shown<view.book.sections.length-1:!view.renderer.atEnd):index+(prefs.spread?1:0)<(pdf?.numPages??0)-1})
+function reportNavigation() {
+    const index = location.anchor?.page ?? location.anchor?.index ?? 0
+    const navigation = view && !fixedLayout
+        ? { back: view.history.canGoBack, forward: view.history.canGoForward }
+        : { back: historyIndex > 0, forward: historyIndex < history.length - 1 }
+
+    if (view && !view.isFixedLayout) {
+        navigation.previous = !view.renderer.atStart
+        navigation.next = !view.renderer.atEnd
+        navigation.speechNext = !isComic() && navigation.next
+    } else {
+        // A final spread may still have a second page to read aloud.
+        const last = (view ? view.book.sections.length : pdf?.numPages ?? 0) - 1
+        const shown = fixedLayout
+            ? Math.max(index, ...fixedLayout.visibleContents().map(part => part.index))
+            : index + (!view && prefs.spread ? 1 : 0)
+        navigation.previous = index > 0
+        navigation.next = shown < last
+        navigation.speechNext = !isComic() && index < last
+    }
+    emit('navigation', navigation)
 }
 function reportFixedLocation({index,range}){
     currentRange=range
@@ -854,7 +872,7 @@ function confirmVisualRegion(){
 }
 function visualRegionKey(event){
     const state=visualRegionMode
-    if(!state)return false
+    if(!state||event.isComposing)return false
     const key=event.key
     if(!['Escape','Enter','ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(key))return false
     event.preventDefault();event.stopPropagation()
@@ -1297,8 +1315,8 @@ async function openPdf(config){
     // Get the saved passage onto the screen before optional metadata, a full
     // outline traversal or a second render of the cover. Large publications and
     // malformed optional entries must not hold first-page readiness hostage.
-    const details={pages:pdf.numPages,labels,fixed:true}
-    emit('metadata',details)
+    const details={pages:pdf.numPages,fixed:true}
+    emit('metadata',{...details,labels,labelsPending:true})
     annotations=config.annotations??annotations;prefs=config.appearance??{};css(prefs)
     let layout=relayoutPdf(config.anchor??{page:0,y:0}),usable=await layout
     while(!usable&&pdfLayout&&pdfLayout!==layout){layout=pdfLayout;usable=await layout}
@@ -1328,7 +1346,7 @@ async function openPdf(config){
 async function enrichPdf(details,generateCover){
     const optional=(stage,work)=>work().catch(error=>{if(stage==='outline')emit('metadata',{outlineFailed:true});emit('diagnostic',{stage,message:'Optional publication metadata unavailable'})})
     await Promise.all([
-        optional('labels',async()=>{const value=await pdf.getPageLabels();if(value){labels=value;details.labels=value;emit('metadata',details)}}),
+        optional('labels',async()=>{labels=await pdf.getPageLabels()??labels;emit('metadata',{labels})}),
         optional('metadata',async()=>{const {info={}}=await pdf.getMetadata();Object.assign(details,{title:info.Title,author:info.Author,language:info.Lang});emit('metadata',details)}),
         optional('outline',enrichPdfOutline),
         ...(generateCover?[optional('cover',async()=>{
@@ -1350,7 +1368,8 @@ async function enrichPdfOutline(){
             await resolveOutline(toc,async(entry,i)=>{const dest=sources[i].item.dest;if(!dest)return null
                 let position
                 const anchor=await destinationAnchor(dest,value=>position=value)
-                if(owner!==session||revision!==outlineRevision||pdf!==publication||!validPage(anchor.page,publication.numPages))return null
+                if(owner!==session||revision!==outlineRevision||pdf!==publication)return null
+                if(!validPage(anchor.page,publication.numPages))throw Error('PDF outline destination outside publication')
                 pdfOutlinePositions.set(entry.id,position)
                 return {anchor,href:String(anchor.page)}
             },revision,owner)
@@ -1749,46 +1768,44 @@ async function search(query,queryId,token,offset=0,limit=200){
         flush();result('searchDone',{total,offset,limit})
     }catch(error){flush();result('searchError',{message:String(error),total,offset,limit,incomplete:true})}
 }
-function keys(e){
-    if(visualRegionMode&&visualRegionKey(e))return
-    if(regionSelection&&regionKey(e))return
-    if(isComic()&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&['Home','End'].includes(e.key)){e.preventDefault();dispatch({action:'goto',anchor:{page:e.key==='Home'?0:view.book.sections.length-1}});return}
-    if(['PageDown','PageUp','ArrowRight','ArrowLeft','ArrowUp','ArrowDown','Home','End'].includes(e.key))userNavigation()
-    if(e.target?.isContentEditable||['INPUT','TEXTAREA','SELECT'].includes(e.target?.tagName))return
-    if(e.key==='Escape'&&document.querySelector('dialog[open]')){e.preventDefault();[...document.querySelectorAll('dialog[open]')].at(-1).close();return}
-    const modified=e.ctrlKey||e.altKey||e.metaKey
-    if(document.querySelector('dialog[open]')&&!modified)return
-    if(e.shiftKey&&!modified&&['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','PageUp','PageDown'].includes(e.key)){
-        const doc=e.currentTarget,selected=doc.getSelection?.()??document.getSelection()
-        if(!selected.rangeCount){
-            if(currentRange&&currentRange.startContainer.ownerDocument===doc){const caret=currentRange.cloneRange();caret.collapse(true);selected.addRange(caret)}
-            else{const visible=pdf?pages[location.anchor?.page??0]?.element.querySelector('.textLayer'):null,body=visible??doc.body??content,walker=doc.createTreeWalker(body,NodeFilter.SHOW_TEXT);const first=walker.nextNode();if(first){const caret=doc.createRange();caret.setStart(first,0);caret.collapse(true);selected.addRange(caret)}}
+function keys(event) {
+    if (isTextInput(event)) return
+    const doc = event.currentTarget
+    if (doc !== document && (!view || !getContents(view).some(part => part.doc === doc))) return
+    if (visualRegionMode && visualRegionKey(event)) return
+    if (regionSelection && regionKey(event)) return
+
+    const action = publicationKey(event, {
+        comic: isComic(),
+        dialogOpen: !!document.querySelector('dialog[open]'),
+    })
+    if (!action) return
+    if (action !== 'comicEdge' && isNavigationKey(event.key)) userNavigation()
+    if (action === 'native') return
+    event.preventDefault()
+    switch (action) {
+        case 'closeDialog':
+            return [...document.querySelectorAll('dialog[open]')].at(-1).close()
+        case 'comicEdge': {
+            const page = event.key === 'Home' ? 0 : view.book.sections.length - 1
+            dispatch({ action: 'goto', anchor: { page } })
+            return
         }
-        const style=getComputedStyle(selected.anchorNode?.parentElement??doc.documentElement),vertical=style.writingMode.startsWith('vertical')
-        const inline=vertical?['ArrowUp','ArrowDown'].includes(e.key):['ArrowLeft','ArrowRight'].includes(e.key)
-        const direction=e.key==='ArrowLeft'?'left':e.key==='ArrowRight'?'right':['ArrowUp','PageUp'].includes(e.key)?'backward':'forward'
-        selected.modify?.('extend',direction,['PageUp','PageDown'].includes(e.key)?'paragraph':inline?'character':'line')
-        e.preventDefault();return
-    }
-    if(e.key===' '&&e.target?.matches?.('.annotation-indicator'))return
-    if(!modified&&['ArrowRight','ArrowLeft','PageDown','PageUp',' '].includes(e.key)){
-        e.preventDefault();emit('key',{key:e.key,control:false,alt:false,shift:e.shiftKey,meta:false})
-    } else if(modified||/^F(?:[1-9]|1[0-9]|2[0-4])$/.test(e.key)||e.key==='Escape'||e.key==='Tab'){
-        if(e.key==='Tab'){
-            if(document.querySelector('dialog[open]'))return
-            e.preventDefault()
-            const doc=e.currentTarget,frame=doc.defaultView?.frameElement,origin=frame?.getBoundingClientRect(),sx=origin&&frame.clientWidth?origin.width/frame.clientWidth:1,sy=origin&&frame.clientHeight?origin.height/frame.clientHeight:1
-            const items=[...doc.querySelectorAll('a[href],[tabindex]:not([tabindex="-1"]),button:not([disabled])')].filter(el=>{
-                if(el===doc.body||el===content)return false
-                const r=el.getBoundingClientRect(),left=(origin?.left??0)+r.left*sx,top=(origin?.top??0)+r.top*sy
-                return r.width>0&&r.height>0&&left+r.width*sx>0&&top+r.height*sy>0&&left<content.clientWidth&&top<content.clientHeight
+        case 'extend': {
+            const text = pdf ? pages[location.anchor?.page ?? 0]?.element.querySelector('.textLayer') : null
+            return extendSelection(event, currentRange, text ?? doc.body ?? content)
+        }
+        case 'tab': {
+            const target = publicationTabTarget(doc, event.shiftKey, content, annotationIndicators)
+            if (target) target.focus({ preventScroll: true })
+            else emit('focusChrome', { backwards: event.shiftKey })
+            return
+        }
+        case 'command':
+            emit('key', {
+                key: event.key, code: event.code, repeat: event.repeat,
+                control: event.ctrlKey, alt: event.altKey, shift: event.shiftKey, meta: event.metaKey,
             })
-            const target=tabTarget(items,doc.activeElement,e.shiftKey)??(
-                frame&&!e.shiftKey?[...annotationIndicators.values()].find(marker=>!marker.disabled):null)
-            if(target)target.focus({preventScroll:true});else emit('focusChrome',{backwards:e.shiftKey});return
-        }
-        if(e.ctrlKey&&!e.shiftKey&&!e.altKey&&!e.metaKey&&['c','a'].includes(e.key.toLowerCase()))return
-        e.preventDefault();emit('key',{key:e.key,control:e.ctrlKey,alt:e.altKey,shift:e.shiftKey,meta:e.metaKey})
     }
 }
 document.addEventListener('keydown',keys)

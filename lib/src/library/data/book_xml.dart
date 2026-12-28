@@ -5,6 +5,8 @@ import 'dart:typed_data';
 import 'package:xml/xml.dart';
 import 'package:xml/xml_events.dart';
 
+import '../../core/operation_failure.dart';
+
 // The worker is the character-decoding authority. Prepared XML is UTF-8;
 // inspection and rendering never guess differently about a declaration.
 String decodeBookXml(Uint8List bytes, {bool fictionBook = false}) {
@@ -47,7 +49,8 @@ String decodeBookXml(Uint8List bytes, {bool fictionBook = false}) {
     } else if (fictionBook && ['windows-1251', 'cp1251'].contains(encoding)) {
       result = _decodeWindows1251(bytes);
     } else {
-      throw FormatException(
+      throw PublicationException(
+        FailureKind.unsupported,
         'Unsupported XML encoding: $encoding. Use UTF-8 or UTF-16${fictionBook ? ' or Windows-1251' : ''}.',
       );
     }
@@ -75,7 +78,10 @@ XmlDocument boundedBookXml(
   int maximumBytes = 32 * 1024 * 1024,
 }) {
   if (bytes.length > maximumBytes) {
-    throw const FormatException('XML resource limit exceeded');
+    throw const PublicationException(
+      FailureKind.limit,
+      'XML resource limit exceeded',
+    );
   }
   final text = decodeBookXml(bytes, fictionBook: fictionBook);
   validateBookXmlStructure(text);
@@ -84,7 +90,10 @@ XmlDocument boundedBookXml(
 
 void validateBookXmlStructure(String text, {int maximumNodes = 500000}) {
   if (RegExp(r'<!ENTITY', caseSensitive: false).hasMatch(text)) {
-    throw const FormatException('XML entity declarations are unsupported');
+    throw const PublicationException(
+      FailureKind.unsupported,
+      'XML entity declarations are unsupported',
+    );
   }
   _boundXmlTags(text);
   var nodes = 0, depth = 0;
@@ -103,7 +112,10 @@ void validateBookXmlStructure(String text, {int maximumNodes = 500000}) {
     if (nodes > maximumNodes ||
         event is XmlStartElementEvent &&
             (depth >= 128 || event.attributes.length > 256)) {
-      throw const FormatException('XML structure resource limit exceeded');
+      throw const PublicationException(
+        FailureKind.limit,
+        'XML structure resource limit exceeded',
+      );
     }
     if (event is XmlStartElementEvent && !event.isSelfClosing) depth++;
   }
@@ -133,12 +145,18 @@ void _boundXmlTags(String text, {int? maximumNodes}) {
     }
     if (!text.startsWith('</', offset)) nodes++;
     if (maximumNodes != null && nodes > maximumNodes) {
-      throw const FormatException('Markup structure resource limit exceeded');
+      throw const PublicationException(
+        FailureKind.limit,
+        'Markup structure resource limit exceeded',
+      );
     }
     var cursor = offset + 1, quote = 0, attributes = 0;
     for (; cursor < text.length; cursor++) {
       if (cursor - offset >= 256 * 1024) {
-        throw const FormatException('XML tag resource limit exceeded');
+        throw const PublicationException(
+          FailureKind.limit,
+          'XML tag resource limit exceeded',
+        );
       }
       final char = text.codeUnitAt(cursor);
       if (quote != 0) {
@@ -149,7 +167,8 @@ void _boundXmlTags(String text, {int? maximumNodes}) {
         attributes++;
         nodes++;
         if (attributes > 256 || maximumNodes != null && nodes > maximumNodes) {
-          throw const FormatException(
+          throw const PublicationException(
+            FailureKind.limit,
             'Markup attribute resource limit exceeded',
           );
         }
@@ -190,7 +209,8 @@ Future<XmlDocument> streamedFb2Xml(
     if (first.isEmpty) throw const FormatException('Empty FB2 document');
     final encodedLimit = fb2EncodedByteLimit(first);
     if (declaredBytes != null && declaredBytes > encodedLimit) {
-      throw const FormatException(
+      throw const PublicationException(
+        FailureKind.limit,
         'FB2 document exceeds the supported text size',
       );
     }
@@ -211,12 +231,13 @@ Future<XmlDocument> streamedFb2Xml(
       }
 
       await for (final chunk in replay()) {
-        if (cancelled()) {
-          throw const FormatException('FB2 preparation cancelled');
-        }
+        if (cancelled()) throw const PublicationException.cancelled();
         count += chunk.length;
         if (count > encodedLimit) {
-          throw const FormatException('FB2 source exceeds 64 MiB');
+          throw const PublicationException(
+            FailureKind.limit,
+            'FB2 source exceeds 64 MiB',
+          );
         }
         yield chunk;
       }
@@ -240,7 +261,10 @@ Future<XmlDocument> streamedFb2Xml(
       } else if (['windows-1251', 'cp1251'].contains(encoding)) {
         text = chunks().map(_decodeWindows1251);
       } else {
-        throw FormatException('Unsupported XML encoding: $encoding');
+        throw PublicationException(
+          FailureKind.unsupported,
+          'Unsupported XML encoding: $encoding',
+        );
       }
     }
     final lexical = _XmlStreamBudget();
@@ -248,7 +272,8 @@ Future<XmlDocument> streamedFb2Xml(
     final checked = text.map((chunk) {
       units += chunk.length;
       if (units > fb2DecodedUnits) {
-        throw const FormatException(
+        throw const PublicationException(
+          FailureKind.limit,
           'FB2 decoded text exceeds 16 Mi UTF-16 units',
         );
       }
@@ -270,7 +295,8 @@ Future<XmlDocument> streamedFb2Xml(
           if (event is XmlTextEvent) {
             textLength += event.value.length;
             if (textLength > (inBinary ? 8 * 1024 * 1024 : 1024 * 1024)) {
-              throw const FormatException(
+              throw const PublicationException(
+                FailureKind.limit,
                 'FB2 text token resource limit exceeded',
               );
             }
@@ -285,7 +311,8 @@ Future<XmlDocument> streamedFb2Xml(
           }
           if (event is XmlStartElementEvent) {
             if (depth >= 128 || event.attributes.length > 256) {
-              throw const FormatException(
+              throw const PublicationException(
+                FailureKind.limit,
                 'FB2 XML structure resource limit exceeded',
               );
             }
@@ -302,7 +329,8 @@ Future<XmlDocument> streamedFb2Xml(
             nodes++;
           }
           if (nodes > 100000) {
-            throw const FormatException(
+            throw const PublicationException(
+              FailureKind.limit,
               'FB2 XML structure resource limit exceeded',
             );
           }
@@ -391,7 +419,10 @@ class _XmlStreamBudget {
           terminator = null;
           quote = 0;
         } else if (++length > 8 * 1024 * 1024) {
-          throw const FormatException('FB2 XML text token limit exceeded');
+          throw const PublicationException(
+            FailureKind.limit,
+            'FB2 XML text token limit exceeded',
+          );
         }
         continue;
       }
@@ -402,7 +433,10 @@ class _XmlStreamBudget {
       if (prefix == '<![CDATA[') terminator = ']]>';
       if (prefix == '<?') terminator = '?>';
       if (length > (terminator == null ? 65536 : 8 * 1024 * 1024)) {
-        throw const FormatException('FB2 XML token limit exceeded');
+        throw const PublicationException(
+          FailureKind.limit,
+          'FB2 XML token limit exceeded',
+        );
       }
       if (terminator != null) {
         tail += char;

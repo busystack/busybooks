@@ -31,14 +31,14 @@ with tempfile.TemporaryDirectory(prefix='busybooks-rar-qualification-') as direc
             source=fixtures/(f'comic-rar4-{name}.cbr' if generation==4 else f'comic-{name}.cbr')
             stage=owned/f'{generation}-{name}';stage.mkdir()
             result=subprocess.run([decoder,source,stage],capture_output=True,text=True,encoding="utf-8",timeout=10)
-            assert result.returncode!=0 and 'ncrypted' in result.stderr,result
+            assert result.returncode==4 and 'ncrypted' in result.stderr,result
             checks+=1
         original=fixtures/f'comic-rar{generation}-stored.cbr'
         data=bytearray(original.read_bytes());at=data.index(b'\xff\xd8\xff');data[at+20]^=1
         corrupt=owned/f'corrupt-{generation}.cbr';corrupt.write_bytes(data)
         stage=owned/f'corrupt-{generation}';stage.mkdir()
         result=subprocess.run([decoder,corrupt,stage],capture_output=True,text=True,encoding="utf-8",timeout=10)
-        assert result.returncode!=0 and 'Damaged' in result.stderr,result
+        assert result.returncode==2 and 'Damaged' in result.stderr,result
         checks+=1
     # Stored RAR4 fixtures allow header-only mutations without implementing
     # or invoking a compressor. Recalculate the header checksum, then require
@@ -70,6 +70,6 @@ with tempfile.TemporaryDirectory(prefix='busybooks-rar-qualification-') as direc
         checks+=1
     stage=owned/'multipart';stage.mkdir()
     result=subprocess.run([decoder,fixtures/'comic-multipart.part1.cbr',stage],capture_output=True,text=True,encoding="utf-8",timeout=10)
-    assert result.returncode!=0 and 'Multipart' in result.stderr,result
+    assert result.returncode==5 and 'Multipart' in result.stderr,result
     checks+=1
 print(json.dumps({'status':'passed','checks':checks,'decoderSha256':hashlib.sha256(decoder.read_bytes()).hexdigest(),'scope':'RAR4/RAR5 stored, compressed and solid exact decoded bytes; encrypted headers/data, multipart and CRC rejection'}))

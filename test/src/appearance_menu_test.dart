@@ -20,11 +20,14 @@ void main() {
   }) => readingAppearanceMenuItems(
     l: l,
     preferences: {...defaultReadingAppearance, ...changes},
-    capabilities: text
-        ? TypographyCapabilities.reflowable
-        : TypographyCapabilities.none,
-    pdf: pdf,
-    comic: comic,
+    rules: AppearanceRules(
+      pdf
+          ? ReadingProfile.pdf
+          : comic
+          ? ReadingProfile.comic
+          : ReadingProfile.reflowable,
+      text ? TypographyCapabilities.reflowable : TypographyCapabilities.none,
+    ),
     noText: noText,
   );
   List<String> labels(List<PopupMenuEntry<ReadingAppearanceChoice>> rows) => [
@@ -122,8 +125,10 @@ void main() {
             home: Scaffold(
               body: ReadingAppearanceControls(
                 preferences: defaultPdfAppearance,
-                capabilities: TypographyCapabilities.none,
-                pdf: pdf,
+                rules: AppearanceRules(
+                  pdf ? ReadingProfile.pdf : ReadingProfile.reflowable,
+                  TypographyCapabilities.none,
+                ),
                 defaults: defaults,
                 noText: noText,
                 onChanged: (_) async {},

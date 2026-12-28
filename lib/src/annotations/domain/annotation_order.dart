@@ -7,12 +7,16 @@ int compareAnnotations(
   ReadingAnnotation b,
   AnnotationSort sort,
 ) {
-  int recent() =>
-      (b.data['created'] as int).compareTo(a.data['created'] as int);
+  int recent() => (b.created ?? 0).compareTo(a.created ?? 0);
   final primary = switch (sort) {
-    AnnotationSort.bookOrder => compareAnnotationLocations(a.data, b.data),
+    AnnotationSort.bookOrder => _compareLocations(
+      a.anchor,
+      b.anchor,
+      a.created ?? 0,
+      b.created ?? 0,
+    ),
     AnnotationSort.recentlyAdded => recent(),
-    AnnotationSort.type => a.kind.compareTo(b.kind),
+    AnnotationSort.type => a.kind.name.compareTo(b.kind.name),
   };
   if (primary != 0) return primary;
   if (sort == AnnotationSort.type) {
@@ -23,8 +27,14 @@ int compareAnnotations(
 }
 
 // The same ordering is used by the sidebar and portable annotation export.
-int compareAnnotationLocations(Map first, Map second) {
-  final a = first['anchor'] as Map, b = second['anchor'] as Map;
+int compareAnnotationLocations(Map first, Map second) => _compareLocations(
+  first['anchor'] as Map,
+  second['anchor'] as Map,
+  first['created'] as num? ?? 0,
+  second['created'] as num? ?? 0,
+);
+
+int _compareLocations(Map a, Map b, num firstCreated, num secondCreated) {
   final page = ((a['page'] ?? a['index'] ?? 0) as num).compareTo(
     (b['page'] ?? b['index'] ?? 0) as num,
   );
@@ -41,9 +51,7 @@ int compareAnnotationLocations(Map first, Map second) {
       if (horizontal != 0) return horizontal;
     }
     // Image locations never have PDF coordinates, even in older malformed data.
-    return (first['created'] as num? ?? 0).compareTo(
-      second['created'] as num? ?? 0,
-    );
+    return firstCreated.compareTo(secondCreated);
   }
   if (a['page'] != null && b['page'] != null) {
     final left = (a['segments'] as List?)?.firstOrNull as Map?;
@@ -85,9 +93,7 @@ int compareAnnotationLocations(Map first, Map second) {
     final horizontal = (left[0] as num).compareTo(right[0] as num);
     if (horizontal != 0) return horizontal;
   }
-  return (first['created'] as num? ?? 0).compareTo(
-    second['created'] as num? ?? 0,
-  );
+  return firstCreated.compareTo(secondCreated);
 }
 
 List<num> _cfiSteps(String cfi, bool end) {

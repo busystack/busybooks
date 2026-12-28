@@ -9,6 +9,7 @@ project(runner LANGUAGES CXX)
 add_executable(${BINARY_NAME} WIN32
   "flutter_window.cpp"
   "reader_host.cpp"
+  "speech_host.cpp"
   "annotation_popover.cpp"
   "reading_fonts.cpp"
   "reading_font_channel.cpp"

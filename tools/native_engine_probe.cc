@@ -4,6 +4,7 @@
 #include <webkit2/webkit2.h>
 #include <string>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -23,22 +24,55 @@ static long web_rss(int pid){
 }
 static bool image_only(){return format=="cbz"||format=="cbr"||original_name.find("image-only.pdf")!=std::string::npos;}
 static void js(const char* text){webkit_web_view_evaluate_javascript(view,text,-1,nullptr,nullptr,nullptr,nullptr,nullptr);}
+// Only the interactive format proofs require input injection. Diagnose
+// prerequisites before opening a book instead of timing out in JavaScript.
+[[noreturn]] static void input_failure(const char* reason) {
+  std::fprintf(stderr, "PROBE_INPUT_UNAVAILABLE %s\n", reason);
+  std::exit(2);
+}
+
+struct ProbeInput {
+  using Motion = int (*)(Display*, int, int, int, unsigned long);
+  using Input = int (*)(Display*, unsigned int, int, unsigned long);
+  using Focus = int (*)(Display*, Window, int, Time);
+  using Query = Bool (*)(Display*, int*, int*, int*, int*);
+
+  Display* display;
+  Motion motion;
+  Input button;
+  Input keyboard;
+  Focus focus;
+
+  ProbeInput() {
+    auto* gdk = gdk_display_get_default();
+    if (!GDK_IS_X11_DISPLAY(gdk))
+      input_failure("Use an X11 display with GDK_BACKEND=x11 under Xvfb");
+    display = gdk_x11_display_get_xdisplay(gdk);
+    auto* xtest = dlopen("libXtst.so.6", RTLD_NOW | RTLD_LOCAL);
+    if (!xtest) input_failure("Missing libXtst.so.6");
+    motion = reinterpret_cast<Motion>(dlsym(xtest, "XTestFakeMotionEvent"));
+    button = reinterpret_cast<Input>(dlsym(xtest, "XTestFakeButtonEvent"));
+    keyboard = reinterpret_cast<Input>(dlsym(xtest, "XTestFakeKeyEvent"));
+    focus = reinterpret_cast<Focus>(dlsym(RTLD_DEFAULT, "XSetInputFocus"));
+    auto query = reinterpret_cast<Query>(dlsym(xtest, "XTestQueryExtension"));
+    if (!motion || !button || !keyboard || !focus || !query)
+      input_failure("Missing X11 or XTest input functions");
+    int event, error, major, minor;
+    if (!query(display, &event, &error, &major, &minor))
+      input_failure("The X server does not support the XTEST extension");
+  }
+};
+
+static const ProbeInput& probe_input() {
+  static const ProbeInput input;
+  return input;
+}
+
 static void annotation_input(JSCValue* message) {
  auto* window=gtk_widget_get_window(GTK_WIDGET(view));
  auto* display=gtk_widget_get_display(GTK_WIDGET(view));
- if(!window||!GDK_IS_X11_DISPLAY(display))return;
- static auto* xtest=dlopen("libXtst.so.6",RTLD_NOW|RTLD_LOCAL);
- if(!xtest)return;
- using Motion=int(*)(Display*,int,int,int,unsigned long);
- using Input=int(*)(Display*,unsigned int,int,unsigned long);
- using Focus=int(*)(Display*,Window,int,Time);
- const auto motion=reinterpret_cast<Motion>(dlsym(xtest,"XTestFakeMotionEvent"));
- const auto button=reinterpret_cast<Input>(dlsym(xtest,"XTestFakeButtonEvent"));
- const auto keyboard=reinterpret_cast<Input>(dlsym(xtest,"XTestFakeKeyEvent"));
- const auto focus=reinterpret_cast<Focus>(dlsym(RTLD_DEFAULT,"XSetInputFocus"));
- if(!motion||!button||!keyboard||!focus)return;
-
- auto* native=gdk_x11_display_get_xdisplay(display);
+ if(!window) input_failure("The reader window is unavailable");
+ const auto& [native, motion, button, keyboard, focus] = probe_input();
  gtk_widget_grab_focus(GTK_WIDGET(view));
  focus(native,gdk_x11_window_get_xid(gtk_widget_get_window(probe_window)),RevertToParent,CurrentTime);
  g_autoptr(JSCValue) key=jsc_value_object_get_property(message,"key");
@@ -49,6 +83,8 @@ static void annotation_input(JSCValue* message) {
   if(gdk_keymap_get_entries_for_keyval(gdk_keymap_get_for_display(display),gdk_keyval_from_name(name),&codes,&count)&&count>0){
    keyboard(native,codes[0].keycode,True,0);
    keyboard(native,codes[0].keycode,False,0);
+  } else {
+    input_failure("No keycode for requested key");
   }
   g_free(codes);
  }else{
@@ -62,7 +98,7 @@ static void annotation_input(JSCValue* message) {
    return x>=0&&y>=0&&x<gdk_window_get_width(window)&&y<gdk_window_get_height(window);
   };
   const int x=coordinate("x"),y=coordinate("y"),end_x=coordinate("endX"),end_y=coordinate("endY");
-  if(!valid(x,y))return;
+  if(!valid(x,y)) input_failure("Input coordinates outside the reader window");
   motion(native,DefaultScreen(native),origin_x+x,origin_y+y,0);
   button(native,1,True,0);
   if(valid(end_x,end_y)){
@@ -91,4 +127,6 @@ static void message(WebKitUserContentManager*,WebKitJavascriptResult* result,gpo
 }
 static void scheme(WebKitURISchemeRequest* r,gpointer){const char* rel=webkit_uri_scheme_request_get_path(r);std::string path; if(strcmp(rel,"/publication")==0)path=book; else if(strcmp(rel,"/book-index")==0||strncmp(rel,"/book/",6)==0){path=strcmp(rel,"/book-index")==0?cache_directory+".json":cache_directory+"/"+std::string(rel+6);}else path=std::string(assets)+rel;g_autoptr(GFile) file=g_file_new_for_path(path.c_str());g_autoptr(GError) error=nullptr;auto* stream=g_file_read(file,nullptr,&error);if(!stream){webkit_uri_scheme_request_finish_error(r,error);return;}const char* mime=g_str_has_suffix(rel,".html")?"text/html":g_str_has_suffix(rel,".css")?"text/css":g_str_has_suffix(rel,".js")||g_str_has_suffix(rel,".mjs")?"text/javascript":"application/octet-stream";webkit_uri_scheme_request_finish(r,G_INPUT_STREAM(stream),-1,mime);g_object_unref(stream);}
 static gboolean timeout(gpointer){fprintf(stderr,"PROBE_TIMEOUT\n");gtk_main_quit();return G_SOURCE_REMOVE;}
-int main(int argc,char**argv){if(argc<5)return 2;book=argv[1];format=argv[2];assets=argv[3];cache_directory=argv[4];if(argc>5)proof=argv[5];if(argc>7)original_name=argv[7];else original_name=book;if(argc>6&&*argv[6]){std::ifstream file(argv[6]);saved=std::string((std::istreambuf_iterator<char>(file)),{});}gtk_init(&argc,&argv);auto* context=webkit_web_context_new_ephemeral();webkit_web_context_set_cache_model(context,WEBKIT_CACHE_MODEL_DOCUMENT_VIEWER);webkit_web_context_register_uri_scheme(context,"busybooks",scheme,nullptr,nullptr);auto* security=webkit_web_context_get_security_manager(context);webkit_security_manager_register_uri_scheme_as_secure(security,"busybooks");webkit_security_manager_register_uri_scheme_as_cors_enabled(security,"busybooks");auto* manager=webkit_user_content_manager_new();webkit_user_content_manager_register_script_message_handler(manager,"busybooks");g_signal_connect(manager,"script-message-received::busybooks",G_CALLBACK(message),nullptr);view=WEBKIT_WEB_VIEW(g_object_new(WEBKIT_TYPE_WEB_VIEW,"web-context",context,"user-content-manager",manager,nullptr));probe_window=gtk_window_new(GTK_WINDOW_TOPLEVEL);gtk_window_set_title(GTK_WINDOW(probe_window),"BusyBooks Engine Probe");gtk_window_set_default_size(GTK_WINDOW(probe_window),1000,700);gtk_container_add(GTK_CONTAINER(probe_window),GTK_WIDGET(view));gtk_widget_show_all(probe_window);started=g_get_monotonic_time();webkit_web_view_load_uri(view,"busybooks://reader/index_linux.html");g_timeout_add_seconds(proof.empty()?35:120,timeout,nullptr);gtk_main();gtk_widget_destroy(probe_window);g_object_unref(manager);g_object_unref(context);return opened&&location&&search?0:1;}
+int main(int argc,char**argv){if(argc<5)return 2;book=argv[1];format=argv[2];assets=argv[3];cache_directory=argv[4];if(argc>5)proof=argv[5];if(argc>7)original_name=argv[7];else original_name=book;if(argc>6&&*argv[6]){std::ifstream file(argv[6]);saved=std::string((std::istreambuf_iterator<char>(file)),{});}gtk_init(&argc,&argv);
+ if (!proof.empty() && proof.rfind("reject:", 0) != 0) probe_input();
+ auto* context=webkit_web_context_new_ephemeral();webkit_web_context_set_cache_model(context,WEBKIT_CACHE_MODEL_DOCUMENT_VIEWER);webkit_web_context_register_uri_scheme(context,"busybooks",scheme,nullptr,nullptr);auto* security=webkit_web_context_get_security_manager(context);webkit_security_manager_register_uri_scheme_as_secure(security,"busybooks");webkit_security_manager_register_uri_scheme_as_cors_enabled(security,"busybooks");auto* manager=webkit_user_content_manager_new();webkit_user_content_manager_register_script_message_handler(manager,"busybooks");g_signal_connect(manager,"script-message-received::busybooks",G_CALLBACK(message),nullptr);view=WEBKIT_WEB_VIEW(g_object_new(WEBKIT_TYPE_WEB_VIEW,"web-context",context,"user-content-manager",manager,nullptr));probe_window=gtk_window_new(GTK_WINDOW_TOPLEVEL);gtk_window_set_title(GTK_WINDOW(probe_window),"BusyBooks Engine Probe");gtk_window_set_default_size(GTK_WINDOW(probe_window),1000,700);gtk_container_add(GTK_CONTAINER(probe_window),GTK_WIDGET(view));gtk_widget_show_all(probe_window);started=g_get_monotonic_time();webkit_web_view_load_uri(view,"busybooks://reader/index_linux.html");g_timeout_add_seconds(proof.empty()?35:120,timeout,nullptr);gtk_main();gtk_widget_destroy(probe_window);g_object_unref(manager);g_object_unref(context);return opened&&location&&search?0:1;}

@@ -3,8 +3,9 @@ import 'package:flutter/material.dart';
 import '../../../l10n/generated/app_localizations.dart';
 import '../../app/busybooks_design.dart';
 import '../../app/localization.dart';
-import '../../core/typography.dart';
+import '../../core/appearance_rules.dart';
 import '../application/reader_controller.dart';
+import 'appearance_labels.dart';
 
 /// A quick preference transaction or entry into the existing Reading Settings.
 class ReadingAppearanceChoice {
@@ -14,17 +15,11 @@ class ReadingAppearanceChoice {
   final bool more;
 }
 
-String _number(num value) => value == value.roundToDouble()
-    ? value.toInt().toString()
-    : value.toString();
-
 /// Semantic menu rows shared by every invocation of the appearance command.
 List<PopupMenuEntry<ReadingAppearanceChoice>> readingAppearanceMenuItems({
   required AppLocalizations l,
   required Map<String, dynamic> preferences,
-  required TypographyCapabilities capabilities,
-  required bool pdf,
-  required bool comic,
+  required AppearanceRules rules,
   bool noText = false,
 }) {
   final p = preferences;
@@ -33,41 +28,46 @@ List<PopupMenuEntry<ReadingAppearanceChoice>> readingAppearanceMenuItems({
     Object value,
     String label,
   ) => BusyBooksPopupMenuItem(
-    value: ReadingAppearanceChoice.change({
-      key: value,
-      if (key == 'size' || key == 'line') 'publisher': false,
-    }),
+    value: ReadingAppearanceChoice.change(appearanceChange(key, value)),
     label: label,
     trailingCheck: true,
     checked: p[key] == value,
   );
   BusyBooksSubmenuItem<ReadingAppearanceChoice> choices(
-    String key,
-    String label,
-    List<(String, String)> values,
+    AppearanceOption field,
   ) => BusyBooksSubmenuItem(
-    label: label,
-    items: [for (final (value, title) in values) choice(key, value, title)],
+    label: field.title(l),
+    items: [
+      for (final value in field.choices)
+        choice(field.name, value, field.label(l, value)),
+    ],
   );
+
   BusyBooksSubmenuItem<ReadingAppearanceChoice> numbers(
+    AppearanceMetric field,
+  ) => BusyBooksSubmenuItem(
+    label: field.title(l),
+    items: [
+      for (final value in field.choices(p[field.name] as num))
+        choice(field.name, value, field.label(l, value)),
+    ],
+  );
+
+  BusyBooksPopupMenuItem<ReadingAppearanceChoice> toggle(
     String key,
     String label,
-    List<num> presets,
-    String unit,
-  ) {
-    final values = {...presets, if (p[key] is num) p[key] as num}.toList()
-      ..sort();
-    return BusyBooksSubmenuItem(
-      label: label,
-      items: [
-        for (final value in values)
-          choice(key, value, '${_number(value)}$unit'),
-      ],
-    );
-  }
+  ) => BusyBooksPopupMenuItem(
+    value: ReadingAppearanceChoice.change(
+      appearanceChange(key, p[key] != true),
+    ),
+    label: label,
+    trailingCheck: true,
+    checked: p[key] == true,
+    mutuallyExclusive: false,
+  );
 
   return [
-    if (pdf && noText) ...[
+    if (rules.profile == ReadingProfile.pdf && noText) ...[
       BusyBooksPopupMenuItem(
         value: const ReadingAppearanceChoice.change({}),
         label: l.noTextPageStatus,
@@ -75,73 +75,26 @@ List<PopupMenuEntry<ReadingAppearanceChoice>> readingAppearanceMenuItems({
       ),
       const PopupMenuDivider(),
     ],
-    if (!comic)
-      choices('color', l.pageColor, [
-        ('system', l.system),
-        ('light', l.light),
-        ('dark', l.dark),
-        ('sepia', l.sepia),
-      ]),
-    if (capabilities.textMetrics) ...[
-      numbers('size', l.fontSize, [
-        12,
-        14,
-        16,
-        18,
-        20,
-        22,
-        24,
-        28,
-        32,
-        36,
-        40,
-      ], ' px'),
-      numbers('line', l.lineSpacing, [1, 1.2, 1.4, 1.5, 1.6, 1.8, 2, 2.2], '×'),
-      numbers('width', l.readingWidth, [
-        400,
-        520,
-        640,
-        720,
-        840,
-        960,
-        1200,
-      ], ' px'),
-      numbers('margin', l.margins, [0, 12, 20, 32, 48, 64, 80], ' px'),
-      BusyBooksPopupMenuItem(
-        value: ReadingAppearanceChoice.change({
-          'publisher': p['publisher'] != true,
-        }),
-        label: l.publisher,
-        trailingCheck: true,
-        checked: p['publisher'] == true,
-        mutuallyExclusive: false,
-      ),
-    ] else ...[
-      choices('zoom', l.zoom, [
-        ('fit-page', l.fitPage),
-        ('fit-width', l.fitWidth),
-        ('.5', '50%'),
-        ('.75', '75%'),
-        ('1', '100%'),
-        ('1.25', '125%'),
-        ('1.5', '150%'),
-        ('2', '200%'),
-        ('3', '300%'),
-      ]),
-      if (pdf) numbers('rotation', l.rotation, [0, 90, 180, 270], '°'),
-      BusyBooksPopupMenuItem(
-        value: ReadingAppearanceChoice.change({'spread': p['spread'] != true}),
-        label: l.twoPages,
-        trailingCheck: true,
-        checked: p['spread'] == true,
-        mutuallyExclusive: false,
-      ),
-      if (comic)
-        choices('direction', l.readingDirection, [
-          ('auto', l.directionAuto),
-          ('ltr', l.directionLtr),
-          ('rtl', l.directionRtl),
-        ]),
+    if (rules.pageColor) choices(AppearanceOption.color),
+    if (rules.typography.textMetrics) ...[
+      numbers(AppearanceMetric.size),
+      numbers(AppearanceMetric.line),
+      numbers(AppearanceMetric.width),
+      numbers(AppearanceMetric.margin),
+      toggle('publisher', l.publisher),
+    ],
+    if (rules.zoom) ...[
+      choices(AppearanceOption.zoom),
+      if (rules.rotation)
+        BusyBooksSubmenuItem(
+          label: l.rotation,
+          items: [
+            for (final value in pageRotations)
+              choice('rotation', value, '$value°'),
+          ],
+        ),
+      toggle('spread', l.twoPages),
+      if (rules.direction) choices(AppearanceOption.direction),
     ],
     const PopupMenuDivider(),
     BusyBooksPopupMenuItem(
@@ -158,17 +111,21 @@ Future<void> showReadingAppearanceMenu(
 }) async {
   final menu = BusyBooksMenuSession();
   final previousFocus = FocusManager.instance.primaryFocus;
-  final owner = await reader.prepareAppearanceMenu(dismiss: menu.dismiss);
+  final owner = await reader.controls.prepareAppearanceMenu(
+    dismiss: menu.dismiss,
+  );
   if (owner == null) return;
   Future<void>? applying;
   try {
-    if (!context.mounted || !isCurrent() || !reader.ownsAppearanceMenu(owner)) {
+    if (!context.mounted ||
+        !isCurrent() ||
+        !reader.controls.ownsAppearanceMenu(owner)) {
       return;
     }
     // Evaluate the live trigger only after sealing/dismissing the old surface
     // and settling any feedback layout. Overflow and keyboard commands share it.
     final anchor =
-        reader.appearanceAnchor?.call() ??
+        reader.controls.appearanceAnchor?.call() ??
         Rect.fromLTWH(reader.viewport.right - 48, reader.viewport.top, 1, 1);
     if (!anchor.isFinite || anchor.isEmpty) return;
     final selection = await showBusyBooksMenu<ReadingAppearanceChoice>(
@@ -178,9 +135,7 @@ Future<void> showReadingAppearanceMenu(
       items: readingAppearanceMenuItems(
         l: context.l10n,
         preferences: reader.appearance,
-        capabilities: reader.typographyCapabilities,
-        pdf: reader.book?.format == 'pdf',
-        comic: reader.capabilities.comicPresentation,
+        rules: reader.appearanceRules,
         noText: reader.currentPageHasNoText,
       ),
       focusFirst: true,
@@ -188,19 +143,19 @@ Future<void> showReadingAppearanceMenu(
     if (selection == null ||
         menu.dismissed ||
         !isCurrent() ||
-        !reader.ownsAppearanceMenu(owner)) {
+        !reader.controls.ownsAppearanceMenu(owner)) {
       return;
     }
     if (selection.more) {
-      reader.openAppearanceSettings(owner);
+      reader.controls.openAppearanceSettings(owner);
     } else {
       // Capture the existing transaction synchronously while this owner is
       // current; release menu input ownership before waiting for render/SQL.
       applying = reader.setAppearance(selection.changes);
     }
   } finally {
-    final restore = isCurrent() && reader.ownsAppearanceMenu(owner);
-    reader.finishAppearanceMenu(owner);
+    final restore = isCurrent() && reader.controls.ownsAppearanceMenu(owner);
+    reader.controls.finishAppearanceMenu(owner);
     if (restore && previousFocus?.context?.mounted == true) {
       previousFocus!.requestFocus();
     }

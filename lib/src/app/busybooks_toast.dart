@@ -4,8 +4,10 @@ import 'dart:collection';
 
 import 'package:flutter/material.dart';
 
-import 'busybooks_design.dart';
 import 'busybooks_glyphs.dart';
+import 'design/colors.dart';
+import 'design/header_buttons.dart';
+import 'design/tokens.dart';
 
 /// Controls how a toast is ordered when another toast is already visible.
 enum BusyBooksToastPriority { normal, high }

@@ -1,16 +1,21 @@
 import 'book_paths.dart';
 import 'cover_image.dart';
 import '../domain/annotation_limits.dart';
+import '../../core/appearance_rules.dart';
 import '../../core/typography.dart';
 import '../domain/book_format.dart';
 
 final bookIdentity = RegExp(r'^[a-f0-9]{64}$');
 final collectionIdentity = RegExp(r'^collection:[a-f0-9]{32}$');
 final annotationIdentity = RegExp(r'^annotation-[a-zA-Z0-9-]{1,100}$');
-const annotationColors = ['yellow', 'green', 'blue', 'pink'];
 
 Never invalid(String field) =>
     throw FormatException('Invalid reading data: $field');
+
+void checkCollectionName(dynamic name) {
+  boundedText(name, 'collection name', limit: 256, empty: false);
+}
+
 void boundedText(
   dynamic value,
   String field, {
@@ -339,8 +344,9 @@ void validateAnnotationAnchor(dynamic value, String format, String kind) {
       fields.addAll(['elementPath', 'elementKind']);
       if (format == 'fb2') {
         fields.add('section');
-        if (value['spineItem'] != value['section'])
+        if (value['spineItem'] != value['section']) {
           invalid('region FB2 section');
+        }
       }
       final path = value['elementPath'];
       if (path is! List ||
@@ -370,54 +376,43 @@ void validateBookAppearance(dynamic appearance) {
       FontChoice.parse(appearance['font']) == null) {
     invalid('appearance font');
   }
-  for (final field in ['publisher', 'hyphenate', 'spread']) {
+  for (final field in appearanceSwitches) {
     if (appearance[field] != null && appearance[field] is! bool) {
       invalid('appearance $field');
     }
   }
-  for (final entry in {
-    'size': (12.0, 40.0),
-    'weight': (300.0, 700.0),
-    'line': (1.0, 2.2),
-    'paragraph': (0.0, 2.0),
-    'margin': (0.0, 80.0),
-    'width': (400.0, 1200.0),
-  }.entries) {
-    if (appearance[entry.key] != null) {
+  for (final field in AppearanceMetric.values) {
+    final value = appearance[field.name];
+    if (value != null) {
       finiteNumber(
-        appearance[entry.key],
-        'appearance ${entry.key}',
-        min: entry.value.$1,
-        max: entry.value.$2,
+        value,
+        'appearance ${field.name}',
+        min: field.minimum,
+        max: field.maximum,
       );
     }
   }
-  for (final entry in {
-    'direction': ['auto', 'ltr', 'rtl'],
-    'align': ['start', 'justify', 'center'],
-    'color': ['system', 'light', 'dark', 'sepia'],
-    'flow': ['paginated', 'scrolled'],
-    'zoom': [
-      'fit-page',
-      'fit-width',
-      '.5',
-      '.75',
-      '1',
-      '1.25',
-      '1.5',
-      '2',
-      '3',
-    ],
-  }.entries) {
-    if (appearance[entry.key] != null &&
-        !entry.value.contains(appearance[entry.key])) {
-      invalid('appearance ${entry.key}');
+  for (final field in AppearanceOption.values) {
+    final value = appearance[field.name];
+    if (value != null && !field.choices.contains(value)) {
+      invalid('appearance ${field.name}');
     }
   }
   if (appearance['rotation'] != null &&
-      ![0, 90, 180, 270].contains(appearance['rotation'])) {
+      !pageRotations.contains(appearance['rotation'])) {
     invalid('appearance rotation');
   }
+}
+
+/// Reading updates change only these fields on an existing, validated book.
+void validateReadingProgress(Map value) {
+  if (value['read'] != null) validateTimestamp(value['read'], 'read');
+  if (value['reference'] != null) boundedText(value['reference'], 'reference');
+  if (!['unread', 'reading', 'finished'].contains(value['state'])) {
+    invalid('reading state');
+  }
+  finiteNumber(value['progress'] ?? 0, 'progress', min: 0, max: 1);
+  if (value['anchor'] != null) validateAnchor(value['anchor'], value['format']);
 }
 
 void validateBook(Map value) {
@@ -432,7 +427,8 @@ void validateBook(Map value) {
               value['format'])) {
     invalid('original representation');
   }
-  for (final field in ['read', 'added', 'membershipOrder']) {
+  validateReadingProgress(value);
+  for (final field in ['added', 'membershipOrder']) {
     if (value[field] != null) validateTimestamp(value[field], field);
   }
   if (value['cover'] != null) validateLibraryCover(value['cover']);
@@ -456,13 +452,9 @@ void validateBook(Map value) {
   for (final field in ['title', 'author']) {
     boundedText(value[field], field);
   }
-  for (final field in ['series', 'language', 'reference']) {
+  for (final field in ['series', 'language']) {
     if (value[field] != null) boundedText(value[field], field);
   }
-  if (!['unread', 'reading', 'finished'].contains(value['state'])) {
-    invalid('reading state');
-  }
-  finiteNumber(value['progress'] ?? 0, 'progress', min: 0, max: 1);
   finiteNumber(value['seriesOrder'] ?? 0, 'series order');
   if (value['paths'] is! List || (value['paths'] as List).length > 10000) {
     invalid('paths');
@@ -470,7 +462,6 @@ void validateBook(Map value) {
   for (final path in value['paths']) {
     validatePath(path);
   }
-  if (value['anchor'] != null) validateAnchor(value['anchor'], value['format']);
   for (final key in ['metadataEdited', 'engineValidated', 'coverEdited']) {
     if (value[key] != null && value[key] is! bool) invalid(key);
   }
@@ -539,7 +530,9 @@ void validateAnnotation(Map value, Map book) {
   if (value['id'] is! String ||
       !annotationIdentity.hasMatch(value['id']) ||
       value['bookId'] != book['id'] ||
-      !['highlight', 'bookmark', 'region'].contains(value['annotationKind'])) {
+      !AnnotationKind.values.any(
+        (kind) => kind.name == value['annotationKind'],
+      )) {
     invalid('annotation identity/type');
   }
   validateAnnotationAnchor(
@@ -561,7 +554,7 @@ void validateAnnotation(Map value, Map book) {
     boundedText(value[field], field, limit: maxAnnotationTextLength);
   }
   boundedText(value['reference'] ?? '', 'reference');
-  if (!annotationColors.contains(value['color'])) invalid('highlight color');
+  if (!AnnotationColor.supports(value['color'])) invalid('highlight color');
   if (value['created'] is! int || value['created'] < 0) {
     invalid('annotation time');
   }

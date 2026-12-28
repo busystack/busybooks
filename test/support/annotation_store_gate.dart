@@ -2,32 +2,29 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:busybooks/src/library/data/library_store.dart';
+import 'package:busybooks/src/library/domain/book_edit.dart';
 
-class AnnotationStoreGate implements ReadingDataStore {
-  AnnotationStoreGate(this.inner);
-  final ReadingDataStore inner;
+import 'forwarding_store.dart';
+
+class AnnotationStoreGate extends ForwardingStore {
+  AnnotationStoreGate(super.inner);
   bool fail = false, failDelete = false, failPut = false;
   bool failAfterProceed = false;
   Completer<void>? entered, proceed;
   Completer<void>? putEntered, putProceed;
-  final calls = <String>[];
+  final calls = <Type>[];
   final successfulPuts = <Object?>[];
   bool failBook = false, failAppearance = false;
+  bool failPosition = false;
   Completer<void>? appearanceEntered, appearanceProceed;
   Completer<void>? bookEntered, bookProceed;
   @override
-  String get root => inner.root;
-  @override
-  Stream<Map<String, dynamic>> get progress => inner.progress;
-  @override
-  Stream<int> get changes => inner.changes;
-  @override
-  int get searchRevision => inner.searchRevision;
-  @override
-  Future<dynamic> call(String action, [Object? argument]) async {
-    calls.add(action);
-    if (action == 'updateBook' &&
-        ((argument as Map)['changes'] as Map).containsKey('appearance')) {
+  Future<T> execute<T>(StoreRequest<T> request) async {
+    calls.add(request.runtimeType);
+    if (request case SaveReading(position: != null) when failPosition) {
+      throw const FileSystemException('Injected position failure');
+    }
+    if (request case UpdateBook(edit: BookAppearance())) {
       if (appearanceEntered?.isCompleted == false) {
         appearanceEntered!.complete();
       }
@@ -36,7 +33,7 @@ class AnnotationStoreGate implements ReadingDataStore {
         throw const FileSystemException('Injected appearance write failure');
       }
     }
-    if (action == 'book') {
+    if (request is LoadBook) {
       if (bookEntered != null && !bookEntered!.isCompleted) {
         bookEntered!.complete();
       }
@@ -45,7 +42,7 @@ class AnnotationStoreGate implements ReadingDataStore {
         throw const FileSystemException('Injected book-data failure');
       }
     }
-    if (action == 'putAnnotation') {
+    if (request is InsertAnnotation) {
       if (putEntered != null && !putEntered!.isCompleted) {
         putEntered!.complete();
       }
@@ -54,10 +51,10 @@ class AnnotationStoreGate implements ReadingDataStore {
         throw const FileSystemException('Injected insertion failure');
       }
     }
-    if (action == 'deleteAnnotation' && failDelete) {
+    if (request is DeleteAnnotation && failDelete) {
       throw const FileSystemException('Injected delete failure');
     }
-    if (action == 'updateAnnotation') {
+    if (request is UpdateAnnotation) {
       if (fail) throw const FileSystemException('Injected full database');
       if (entered != null && !entered!.isCompleted) entered!.complete();
       if (proceed != null) await proceed!.future;
@@ -65,13 +62,10 @@ class AnnotationStoreGate implements ReadingDataStore {
         throw const FileSystemException('Injected delayed update failure');
       }
     }
-    final result = await inner.call(action, argument);
-    if (action == 'putAnnotation') successfulPuts.add(argument);
+    final result = await super.execute(request);
+    if (request case InsertAnnotation(:final annotation)) {
+      successfulPuts.add(annotation);
+    }
     return result;
   }
-
-  @override
-  void cancel() => inner.cancel();
-  @override
-  Future<void> close() => inner.close();
 }

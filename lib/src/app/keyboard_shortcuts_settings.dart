@@ -30,38 +30,22 @@ class _KeyboardShortcutsSettingsState
   @override
   Widget build(BuildContext context) {
     final settings = ref.watch(appSettingsControllerProvider);
-    final registry = effectiveCommandRegistry(
+    final resolved = resolveKeymap(
       BusyBooksCommandCatalog.metadata,
       settings.shortcutOverrides,
     );
+    final registry = resolved.registry;
     final l10n = context.l10n;
-    final categories = registry.commands
-        .map((c) => c.category(context))
-        .toSet()
-        .toList();
-    final commands = registry.commands.toList()
-      ..sort((a, b) {
-        final group = categories
-            .indexOf(a.category(context))
-            .compareTo(categories.indexOf(b.category(context)));
-        if (group != 0) return group;
+    final groups = <String, List<BusyBooksCommand>>{};
+    for (final command in registry.commands) {
+      (groups[command.category(context)] ??= []).add(command);
+    }
+    for (final commands in groups.values) {
+      commands.sort((a, b) {
         final name = a.label(context).compareTo(b.label(context));
         return name != 0 ? name : a.id.compareTo(b.id);
       });
-    final groups = <String, List<BusyBooksCommand>>{
-      for (final category in categories)
-        if (commands.any((c) => c.category(context) == category))
-          category: commands
-              .where((c) => c.category(context) == category)
-              .toList(),
-    };
-    final deferred = deferredDefaultConflicts(
-      BusyBooksCommandCatalog.metadata,
-      validatedShortcutOverrides(
-        BusyBooksCommandCatalog.metadata,
-        settings.shortcutOverrides,
-      ),
-    );
+    }
     return ListView(
       key: const ValueKey('settings-shortcut-list'),
       padding: BusyBooksInsets.settingsPage,
@@ -79,7 +63,12 @@ class _KeyboardShortcutsSettingsState
             filled: true,
             children: [
               for (final command in group.value)
-                _commandRow(context, registry, command, deferred[command.id]),
+                _commandRow(
+                  context,
+                  registry,
+                  command,
+                  resolved.deferred[command.id],
+                ),
             ],
           ),
         BusyBooksGroupedList(
@@ -103,10 +92,8 @@ class _KeyboardShortcutsSettingsState
     BusyBooksCommand command,
     List<BusyBooksCommand>? conflicts,
   ) {
-    final configurable = shortcutConfigurable(command);
     final description = [
       commandContextLabel(context, command),
-      if (!configurable) context.l10n.shortcutFixed,
       if (conflicts != null) context.l10n.shortcutDefaultConflict,
       for (final a
           in registry
@@ -120,19 +107,16 @@ class _KeyboardShortcutsSettingsState
       title: command.label(context),
       subtitle: description,
       tooltip: '${command.label(context)}\n$description',
-      enabled: configurable,
       trailing: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 160),
         child: BusyBooksKeyboardShortcutBadge(
           command.shortcut?.label ?? context.l10n.shortcutUnassigned,
         ),
       ),
-      onTap: configurable
-          ? () => showBusyBooksModalDialog<void>(
-              context,
-              builder: (_) => _ShortcutEditor(command: command),
-            )
-          : null,
+      onTap: () => showBusyBooksModalDialog<void>(
+        context,
+        builder: (_) => _ShortcutEditor(command: command),
+      ),
     );
   }
 
@@ -188,13 +172,10 @@ class _ShortcutEditorState extends ConsumerState<_ShortcutEditor> {
     super.initState();
     _expected = ref.read(appSettingsControllerProvider).shortcutOverrides;
     _conflicts =
-        deferredDefaultConflicts(
+        resolveKeymap(
           BusyBooksCommandCatalog.metadata,
-          validatedShortcutOverrides(
-            BusyBooksCommandCatalog.metadata,
-            _expected,
-          ),
-        )[widget.command.id] ??
+          _expected,
+        ).deferred[widget.command.id] ??
         const [];
     if (_conflicts.isNotEmpty) {
       _candidate = defaultBinding(
@@ -417,6 +398,4 @@ String commandContextLabel(
 ) => switch (command.scope) {
   BusyBooksCommandScope.application => context.l10n.shortcutContextApplication,
   BusyBooksCommandScope.documentView => context.l10n.shortcutContextDocument,
-  BusyBooksCommandScope.textEditing => context.l10n.shortcutContextEditor,
-  BusyBooksCommandScope.sidebar => context.l10n.shortcutContextWorkspace,
 };

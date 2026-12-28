@@ -17,7 +17,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
-      version: ${{ steps.identity.outputs.version }}
+      release_version: ${{ steps.identity.outputs.release_version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -42,7 +42,7 @@ jobs:
             libgtk-3-dev libhandy-1-dev libwebkit2gtk-4.1-dev librsvg2-common \
             libspeechd2 speech-dispatcher-espeak-ng libxtst6 libxml2-utils \
             fonts-lato xvfb dbus-x11 desktop-file-utils
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
           channel: stable
           flutter-version: '3.50.1'
@@ -61,7 +61,7 @@ jobs:
           persist-credentials: false
       - name: Verify prerequisites and download official Microsoft runtimes
         run: ./tools/prepare_windows.ps1
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
           channel: stable
           flutter-version: '3.50.1'
@@ -78,7 +78,7 @@ jobs:
           ./tools/package_windows.ps1 -QualificationDirectory build/release/windows -InnoCompiler $env:BUSYBOOKS_ISCC -WebViewRuntimeInstaller "$env:BUSYBOOKS_RUNTIME_DIRECTORY/MicrosoftEdgeWebView2RuntimeInstallerX64.exe" -VisualCppRuntimeInstaller "$env:BUSYBOOKS_RUNTIME_DIRECTORY/VC_redist.x64.exe"
       - name: Install, inspect, launch and uninstall Windows package
         env:
-          RELEASE_VERSION: ${{ needs.identity.outputs.version }}
+          RELEASE_VERSION: ${{ needs.identity.outputs.release_version }}
         run: |
           try {
             ./tools/qualify_windows_installer.ps1 -Installer "build/distributions/BusyBooks-$env:RELEASE_VERSION-windows-x64.exe"
@@ -94,7 +94,7 @@ jobs:
           }
       - name: Record package provenance and stage Windows artifact
         env:
-          RELEASE_VERSION: ${{ needs.identity.outputs.version }}
+          RELEASE_VERSION: ${{ needs.identity.outputs.release_version }}
         run: |
           python tools/release_metadata.py --check-event --toolchain-receipt build/release/windows/flutter-version.json --evidence build/release/windows --package "build/distributions/BusyBooks-$env:RELEASE_VERSION-windows-x64.exe"
           if ($LASTEXITCODE) { throw 'Installer provenance failed' }
@@ -110,7 +110,7 @@ jobs:
       - name: Upload qualified Windows packages
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: BusyBooks-${{ needs.identity.outputs.version }}-Windows
+          name: BusyBooks-${{ needs.identity.outputs.release_version }}-Windows
           path: build/artifacts/Windows/
           if-no-files-found: error
           overwrite: true
@@ -158,7 +158,7 @@ jobs:
       - name: Upload qualified Linux package
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: BusyBooks-${{ needs.identity.outputs.version }}-Linux
+          name: BusyBooks-${{ needs.identity.outputs.release_version }}-Linux
           path: build/artifacts/Linux/
           if-no-files-found: error
           overwrite: true

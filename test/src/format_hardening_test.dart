@@ -85,17 +85,18 @@ void main() {
         .copy(p.join(owned.path, 'book.pdf'));
     final store = await ReadingDataStore.open(p.join(owned.path, 'profile'));
     try {
-      final workspace =
-          await store.call('openPath', {'path': source.path}) as Map;
-      final book = (workspace['books'] as List).single as Map;
-      final descriptor = await store.call('prepare', {
-        'id': book['id'],
-        'path': book['path'],
-        'validationToken': book['validationToken'],
-      }) as Map;
+      final workspace = await store.execute(OpenPath(source.path));
+      final book = workspace.books.single;
+      final descriptor = await store.execute(
+        PreparePublication(
+          book.id,
+          book.path,
+          validationToken: book.source.validationToken,
+        ),
+      );
       final bytes = await source.readAsBytes(),
           modified = await source.lastModified();
-      expect(descriptor['sourceInstance'], fileInstance(source.path));
+      expect(descriptor.sourceInstance, fileInstance(source.path));
       final replacement = File(p.join(owned.path, 'replacement.pdf'));
       final changed = Uint8List.fromList(bytes);
       changed[20] ^= 1;
@@ -105,13 +106,13 @@ void main() {
       await replacement.rename(source.path);
       expect(await source.length(), bytes.length);
       expect(await source.lastModified(), modified);
-      expect(fileInstance(source.path), isNot(descriptor['sourceInstance']));
-      final rendered = File(descriptor['publicationPath'] as String);
+      expect(fileInstance(source.path), isNot(descriptor.sourceInstance));
+      final rendered = File(descriptor.publicationPath);
       expect(rendered.path, isNot(source.path));
       expect(await rendered.readAsBytes(), bytes);
-      expect(await fileSha256(rendered, () => false), book['id']);
+      expect(await fileSha256(rendered, () => false), book.id);
       await expectLater(
-        store.call('prepare', {'id': book['id'], 'path': source.path}),
+        store.execute(PreparePublication(book.id, source.path)),
         throwsException,
       );
     } finally {

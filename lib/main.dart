@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import 'package:window_manager/window_manager.dart';
 import 'package:yaru/yaru.dart';
 
+import 'src/app/app_router.dart';
 import 'src/app/app_settings.dart';
 import 'src/app/busybooks_app.dart';
 import 'src/app/startup_path.dart';
@@ -46,12 +47,10 @@ Future<void> _bootstrap(List<String> args) async {
   final store = await ReadingDataStore.open(directory.path);
   var presented = false;
   try {
-    final pendingPreferences = await store.call('pendingPreferences');
-    if (pendingPreferences is Map) {
-      await settingsStore.save(pendingPreferences.cast<String, dynamic>());
-      await store.call('acknowledgePreferences');
-    }
-    final settings = await StartupAppSettings.load(settingsStore);
+    final settings = await StartupAppSettings.load(
+      settingsStore,
+      database: store,
+    );
     final accent = LinuxAccentCoordinator(
       sources: Platform.isLinux
           ? [const LinuxGtkAccentService(), const LinuxPortalAppearance()]
@@ -77,6 +76,7 @@ Future<void> _bootstrap(List<String> args) async {
     runApp(
       ProviderScope(
         overrides: [
+          busyBooksRouting,
           startupAppSettingsProvider.overrideWithValue(settings),
           readingDataStoreProvider.overrideWithValue(store),
           startupPathsProvider.overrideWithValue(

@@ -8,6 +8,7 @@ import 'app_theme.dart';
 import 'busybooks_design.dart';
 import 'busybooks_toast.dart';
 import 'desktop_frame.dart';
+import 'failure_messages.dart';
 import 'localization.dart';
 import 'system_accent.dart';
 
@@ -61,7 +62,7 @@ class BusyBooksStartupFailure extends StatelessWidget {
                     const SizedBox(height: BusyBooksSpacing.md),
                     SelectableText(
                       contextMenuBuilder: busyBooksTextContextMenu,
-                      error.toString(),
+                      failureMessage(context.l10n, error),
                     ),
                   ],
                 ),

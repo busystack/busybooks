@@ -45,17 +45,18 @@ def appstream_version(path):
 
 
 def versions():
-    package = match('pubspec.yaml', rf'^version: ({VERSION}\+[0-9]+)\s*$')
-    version, build = package.split('+')
+    package = match('pubspec.yaml', rf'^version: ({VERSION}(?:\+[0-9]+)?)\s*$')
+    version, _, build = package.partition('+')
+    release_version = f'v{version}'
     declared = {
         'Dart application': match('lib/src/app/app_metadata.dart', r"^const busyBooksAppVersion = '([^']+)';$"),
-        'Snap': match('snap/snapcraft.yaml', r"^version: '([^']+)'$"),
+        'Snap': match('snap/snapcraft.yaml', r'^version: "([^"]+)"$'),
         'Inno Setup': match('packaging/windows/busybooks.iss', r'^#define MyAppVersion "([^"]+)"$'),
         'Linux AppStream': appstream_version(ROOT / 'linux/io.busystack.busybooks.metainfo.xml'),
     }
     for source, value in declared.items():
-        if value != version:
-            raise ValueError(f'{source} version {value!r} differs from pubspec {version!r}')
+        if value != release_version:
+            raise ValueError(f'{source} version {value!r} differs from pubspec release version {release_version!r}')
     if match('pubspec.yaml', r'^  flutter: (\S+)$') != FLUTTER:
         raise ValueError('pubspec Flutter constraint differs from the pinned toolchain')
     if match('pubspec.yaml', r"^  sdk: '>=([^ ]+) <4\.0\.0'$") != DART:
@@ -64,7 +65,7 @@ def versions():
         raise ValueError('Dependency lockfile Flutter constraint differs from the pinned toolchain')
     if match('snap/snapcraft.yaml', r"^      - BUSYBOOKS_FLUTTER_VERSION: '([^']+)'$") != FLUTTER:
         raise ValueError('Snap Flutter toolchain differs from the release toolchain')
-    return version, build
+    return version, build or None
 
 
 def git(*arguments):
@@ -73,10 +74,13 @@ def git(*arguments):
 
 def context(check_event=False):
     version, build = versions()
+    release_version = f'v{version}'
     revision = git('rev-parse', 'HEAD')
     event_name = os.environ.get('GITHUB_EVENT_NAME', 'local')
     event = json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text(encoding='utf-8')) if os.environ.get('GITHUB_EVENT_PATH') else {}
-    result = dict(version=version, buildNumber=build, sourceRevision=revision,
+    result = dict(version=version, releaseVersion=release_version,
+                  flutterVersion=f'{version}+{build}' if build is not None else version,
+                  buildNumber=build, sourceRevision=revision,
                   lockfileSha256=sha256(ROOT / 'pubspec.lock'),
                   vendorManifestSha256=sha256(ROOT / 'tools/vendor-manifest.json'),
                   event=event_name, approved=False)
@@ -91,8 +95,8 @@ def context(check_event=False):
         tag = os.environ.get('GITHUB_REF', '').removeprefix('refs/tags/')
         if os.environ.get('GITHUB_REF_TYPE') != 'tag' or not re.fullmatch('v' + VERSION, tag):
             raise ValueError('Final release requires a stable Semantic Versioning tag vMAJOR.MINOR.PATCH (no prerelease/build suffix)')
-        if tag != 'v' + version:
-            raise ValueError(f'Tag {tag!r} does not match application version v{version}')
+        if tag != release_version:
+            raise ValueError(f'Tag {tag!r} does not match application version {release_version}')
         if git('rev-parse', f'{tag}^{{commit}}') != revision:
             raise ValueError('Checkout is not the tagged commit')
         subprocess.run(['git', 'merge-base', '--is-ancestor', revision, 'origin/main'], cwd=ROOT, check=True)
@@ -177,7 +181,8 @@ def main():
             shutil.copyfile(ROOT / 'tools/vendor-manifest.json', args.evidence / 'vendor-manifest.json')
         if args.github_output:
             with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
-                output.write(f"version={data['version']}\nprefix={data['artifactPrefix']}\n")
+                output.write(f"version={data['version']}\nrelease_version={data['releaseVersion']}\n"
+                             f"prefix={data['artifactPrefix']}\n")
         print(json.dumps(data, indent=2))
     except (ValueError, OSError, subprocess.CalledProcessError) as error:
         parser.exit(1, f'Release validation failed: {error}\n')

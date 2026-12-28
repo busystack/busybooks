@@ -30,14 +30,12 @@ class ReadingFontChooser extends StatefulWidget {
     required this.preferences,
     required this.onSelected,
     required this.onDismiss,
-    this.escapeRevision = 0,
   });
   final ReadingFontService service;
   final FontChoice selected;
   final Map<String, dynamic> preferences;
   final Future<void> Function(FontChoice) onSelected;
   final VoidCallback onDismiss;
-  final int escapeRevision;
   @override
   State<ReadingFontChooser> createState() => _ReadingFontChooserState();
 }
@@ -56,17 +54,6 @@ class _ReadingFontChooserState extends State<ReadingFontChooser> {
   void initState() {
     super.initState();
     unawaited(_load());
-  }
-
-  @override
-  void didUpdateWidget(covariant ReadingFontChooser oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.escapeRevision != widget.escapeRevision && !_composing) {
-      final revision = widget.escapeRevision;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && widget.escapeRevision == revision) widget.onDismiss();
-      });
-    }
   }
 
   @override

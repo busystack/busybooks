@@ -18,6 +18,56 @@ IDs independent of names and paths. Books retain SHA-256 identities and existing
 reading/annotation records. An annotation cannot replace a book or change its
 owning book. Membership/collection removal leaves books and annotations intact.
 
+The workspace records a Recent visit after accepting a book or collection.
+Preparing a file, loading a candidate and refreshing a collection leave visit
+history unchanged. Title edits update the existing Recent row on Home and in
+search without moving it or restoring an entry the user removed.
+
+Collection rows omit outlines and page labels. The reader can hold full
+details for its current book and one candidate during a switch. It releases
+the previous details on activation and reloads them from SQLite on a revisit.
+Pending annotation drafts have their own lifetime.
+
+## Worker operations
+
+`ReadingDataStore.execute<T>` takes a sealed `StoreRequest<T>`. Each request
+defines its inputs, result and handler together. The operation name is for
+diagnostics. Requests and domain results cross the isolate port directly.
+The transport checks each reply against the pending request's result type.
+
+The files in `lib/src/library/data/worker/` separate transport, database
+lifecycle, catalog, publications, location changes, reading, annotations,
+saved search and transfers. They share one database connection and one queue.
+Only cancellation signals bypass the queue. Closing the store drains accepted
+requests and rejects new ones.
+
+`SaveReading` applies progress and status transitions to the committed book.
+`UpdateBook` accepts only a `BookEdit` for properties, publication metadata or
+appearance. Requests that affect saved search declare that effect or advance
+the revision when a searchable field changes. Reading progress alone leaves
+active searches intact.
+
+## Failure recovery
+
+The storage worker sends an operation name, a stable failure kind and any
+available native error code. Book failures also carry the path and expected
+book ID when known. Diagnostic text can contain SQL or platform details.
+Presentation code selects localized messages and actions from the typed
+failure, without parsing or displaying the diagnostic.
+
+* Retrying a file open repeats the original identity checks. Opening changed
+  contents requires a separate choice.
+* A collection check publishes completed batches and resumes at the first
+  failed batch. Replacing the collection invalidates outstanding checks.
+* Each reader warning belongs to one operation in one session. Position
+  recovery writes the latest pending location. Appearance recovery replays
+  the rejected choice only while it is still current.
+* Backup and export wait for draft writes. If a write fails, the draft stays
+  available and the destination is untouched. If preferences fail after a
+  restore commits, startup retries the pending preferences independently.
+
+## Saved-library search
+
 Saved-library search reads these records through the same worker. Books searches
 stored title, author, series and known filename/location references. Annotations and
 Bookmarks search quotations, effective personal notes and source references,
@@ -58,6 +108,8 @@ current membership and a digest of its effective source, including draft text;
 it cannot substitute a nearby result or similarly named book. Restore advances
 the source generation even when it restores identical text. Normal opening and
 Locate continue to validate original-file identity through their existing paths.
+
+## Migration and publication loading
 
 The additive migration within `reading-data.sqlite` preserves existing
 book/annotation data and turns known book paths into unverified locations.
@@ -121,6 +173,12 @@ Known paths are references, including foreign-platform paths. Accessibility is
 separate from verified identity. Locate checks the full SHA-256 and updates the
 preferred location globally without moving anything or creating a new identity.
 Failure to find a path does not establish whether a file was moved or deleted.
+PDFs can display a provisional chapter tree and numeric page labels during
+startup. The stored outline changes when destination resolution succeeds or
+the publication reports an empty tree. An interrupted or failed resolution
+preserves the previous snapshot. Page labels update independently after
+the renderer finishes reading them.
+
 The annotation service reads stored quotations, notes, locations and structural metadata.
 Stored outline records retain optional stable IDs, ordered depths, exact
 destinations and publisher labels. Restore validates their types, uniqueness

@@ -17,6 +17,7 @@ void main() {
     final book = Book({
       'id': 'book',
       'title': 'Reference work',
+      'format': 'pdf',
       'path': '/books/library.pdf',
     });
     final resources = [
@@ -30,6 +31,7 @@ void main() {
             'id': kind,
             'bookId': 'book',
             'annotationKind': kind,
+            'anchor': {'page': 0},
             'text': 'Recorded passage',
             'reference': 'Page 1',
           }),
@@ -121,7 +123,7 @@ void main() {
       });
       final historical = BookMetadataSearchResult(
         owner,
-        match: {'field': 'path', 'text': '/old/retained_%.*.pdf'},
+        excerpt: '/old/retained_%.*.pdf',
       );
       expect(
         bookMetadataSearchContext(historical, 'retained_%.*'),
@@ -129,7 +131,7 @@ void main() {
       );
       final clipped = BookMetadataSearchResult(
         owner,
-        match: {'field': 'title', 'text': '…Unicode 東京 at the end…'},
+        excerpt: '…Unicode 東京 at the end…',
       );
       expect(
         bookMetadataSearchContext(clipped, '東京'),

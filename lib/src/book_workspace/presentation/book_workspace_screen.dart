@@ -11,6 +11,7 @@ import '../../app/busybooks_search_field.dart';
 import '../../app/command_registry.dart';
 import '../../app/linux/linux_page_frame.dart';
 import '../../app/localization.dart';
+import '../../app/failure_messages.dart';
 import '../../reading/application/reader_controller.dart';
 import '../../reading/presentation/reader_screen.dart';
 import '../../reading/presentation/reader_sidebar.dart';
@@ -35,7 +36,7 @@ class BookWorkspaceScreen extends ConsumerStatefulWidget {
 }
 
 class _BookWorkspaceScreenState extends ConsumerState<BookWorkspaceScreen> {
-  String? _error;
+  Object? _error;
   bool _loading = true;
   int _loadRevision = 0;
   bool? _readerVisible;
@@ -89,7 +90,7 @@ class _BookWorkspaceScreenState extends ConsumerState<BookWorkspaceScreen> {
       if (!mounted || revision != _loadRevision) return;
       await _openRequestedSidebar();
     } catch (error) {
-      if (mounted && revision == _loadRevision) _error = error.toString();
+      if (mounted && revision == _loadRevision) _error = error;
     }
     if (mounted && revision == _loadRevision) setState(() => _loading = false);
   }
@@ -129,7 +130,7 @@ class _BookWorkspaceScreenState extends ConsumerState<BookWorkspaceScreen> {
           mainAxisSize: MainAxisSize.min,
           children: [
             BusyBooksStatusBox(
-              message: '${l.bookError}\n$_error',
+              message: failureMessage(l, _error!),
               kind: BusyBooksStatusKind.error,
             ),
             BusyBooksPushButton.standard(

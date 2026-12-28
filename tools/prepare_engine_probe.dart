@@ -35,19 +35,18 @@ Future<void> main(List<String> arguments) async {
         for (final profile in ['stored', 'compressed', 'solid'])
           'formats/comic-rar$generation-$profile.cbr',
     ]) {
-      final workspace = await store.call('openPath', {
-        'path': p.absolute('test', 'fixtures', name),
-      }) as Map;
-      final book = (workspace['books'] as List).single as Map;
-      final descriptor = await store.call('prepare', {
-        'id': book['id'],
-        'path': book['path'],
-        'validationToken': book['validationToken'],
-      }) as Map;
-      descriptors.add({
-        ...descriptor.cast<String, dynamic>(),
-        'format': book['format'],
-      });
+      final workspace = await store.execute(
+        OpenPath(p.absolute('test', 'fixtures', name)),
+      );
+      final book = workspace.books.single;
+      final descriptor = await store.execute(
+        PreparePublication(
+          book.id,
+          book.path,
+          validationToken: book.source.validationToken,
+        ),
+      );
+      descriptors.add({...descriptor.toJson(), 'format': book.format});
     }
     stdout.writeln(jsonEncode(descriptors));
   } finally {

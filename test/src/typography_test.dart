@@ -8,6 +8,7 @@ import 'package:busybooks/src/core/typography.dart';
 import 'package:busybooks/src/library/data/library_store.dart';
 import 'package:busybooks/src/library/data/record_validation.dart';
 import 'package:busybooks/src/library/domain/book.dart';
+import 'package:busybooks/src/library/domain/book_edit.dart';
 import 'package:busybooks/src/reading/fonts/reading_font_service.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -31,6 +32,55 @@ Map<String, dynamic> _nativeResolution(String family) => {
   ],
 };
 void main() {
+  test('appearance presets, normalization and strict record limits agree', () {
+    for (final field in AppearanceMetric.values) {
+      for (final value in field.presets) {
+        final edit = {field.name: value};
+        validateBookAppearance(edit);
+        expect(normalizeReadingAppearance(edit)[field.name], value);
+      }
+      for (final (value, boundary) in [
+        (field.minimum - 1, field.minimum),
+        (field.maximum + 1, field.maximum),
+      ]) {
+        final edit = {field.name: value};
+        expect(() => validateBookAppearance(edit), throwsFormatException);
+        expect(normalizeReadingAppearance(edit)[field.name], boundary);
+      }
+    }
+    for (final field in AppearanceOption.values) {
+      for (final value in field.choices) {
+        final edit = {field.name: value};
+        validateBookAppearance(edit);
+        expect(normalizeReadingAppearance(edit)[field.name], value);
+      }
+      expect(
+        () => validateBookAppearance({field.name: 'unknown'}),
+        throwsFormatException,
+      );
+    }
+  });
+
+  test('fixed EPUB, PDF and comics share zoom but keep distinct controls', () {
+    const fixed = AppearanceRules(
+      ReadingProfile.reflowable,
+      TypographyCapabilities.none,
+    );
+    final pdf = AppearanceRules.defaults(ReadingProfile.pdf);
+    final comic = AppearanceRules.defaults(ReadingProfile.comic);
+    for (final rules in [fixed, pdf, comic]) {
+      expect(rules.permits(['spread', 'zoom']), isTrue);
+      expect(rules.permits(['size']), isFalse);
+      expect(rules.permits(['unknown']), isFalse);
+    }
+    expect(fixed.permits(['rotation']), isFalse);
+    expect(pdf.permits(['flow', 'color', 'rotation']), isTrue);
+    expect(pdf.permits(['direction']), isFalse);
+    expect(comic.permits(['direction']), isTrue);
+    expect(comic.permits(['color']), isFalse);
+    expect(comic.permits(['flow']), isFalse);
+  });
+
   TestWidgetsFlutterBinding.ensureInitialized();
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -103,8 +153,18 @@ void main() {
         });
         expect(FontChoice.parse(p['font']), choice);
         validateBookAppearance(p);
-        expect(Book({'appearance': jsonDecode(jsonEncode(p))}).appearance, p);
-        expect(AppSettings({'reading': p}).reading, p);
+        expect(
+          Book({
+            'id': 'test',
+            'format': 'epub',
+            'appearance': jsonDecode(jsonEncode(p)),
+          }).appearance,
+          p,
+        );
+        expect(
+          AppSettings({'reading': p}).appearanceFor(ReadingProfile.reflowable),
+          p,
+        );
         expect(p['size'], 27);
         expect(p['spread'], true);
       }
@@ -137,13 +197,20 @@ void main() {
     },
   );
   test('capabilities describe behavior independently of document format', () {
-    const familyOnly = TypographyCapabilities(fontFamily: true);
+    const familyOnly = AppearanceRules(
+      ReadingProfile.reflowable,
+      TypographyCapabilities(fontFamily: true),
+    );
     expect(familyOnly.permits(['font', 'color']), true);
     expect(familyOnly.permits(['size']), false);
-    expect(TypographyCapabilities.none.permits(['font']), false);
+    expect(
+      AppearanceRules.defaults(ReadingProfile.pdf).permits(['font']),
+      false,
+    );
     expect(TypographyCapabilities.fromJson(null).fontFamily, false);
     expect(
-      TypographyCapabilities.fromJson(familyOnly.toJson()).fontFamily,
+      TypographyCapabilities.fromJson(familyOnly.typography.toJson())
+          .fontFamily,
       true,
     );
   });
@@ -154,42 +221,36 @@ void main() {
     addTearDown(() => directory.delete(recursive: true));
     final profile = '${directory.path}/profile';
     var store = await ReadingDataStore.open(profile);
-    final opened = await store.call('openPath', {
-      'path': File('test/fixtures/reflowable.epub').absolute.path,
-    });
-    // The existing open-book worker returns its direct-file book record.
-    final record = ((opened as Map)['books'] as List).single as Map;
-    final id = record['id'] as String;
+    final opened = await store.execute(
+      OpenPath(File('test/fixtures/reflowable.epub').absolute.path),
+    );
+    final id = opened.books.single.id;
     final appearance = {
       ...defaultReadingAppearance,
       'publisher': false,
       'font': FontChoice.named(_names[2]).toJson(),
     };
-    await store.call('updateBook', {
-      'id': id,
-      'changes': {'appearance': appearance},
-    });
+    await store.execute(UpdateBook(id, BookAppearance(appearance)));
     final backup = '${directory.path}/reading.zip';
-    await store.call('backup', {
-      'path': backup,
-      'preferences': AppSettings({'reading': appearance}).data,
-    });
+    await store.execute(
+      CreateBackup(
+        backup,
+        preferences: AppSettings({'reading': appearance}).data,
+      ),
+    );
     await store.close();
     store = await ReadingDataStore.open(profile);
     try {
-      expect((await store.call('book', id) as Map)['appearance'], appearance);
+      expect((await store.execute(LoadBook(id))).appearance, appearance);
     } finally {
       await store.close();
     }
     final restored = await ReadingDataStore.open('${directory.path}/restore');
     try {
-      await restored.call('restore', backup);
+      await restored.execute(RestoreBackup(backup));
+      expect((await restored.execute(LoadBook(id))).appearance, appearance);
       expect(
-        (await restored.call('book', id) as Map)['appearance'],
-        appearance,
-      );
-      expect(
-        (await restored.call('pendingPreferences') as Map)['reading'],
+        (await restored.execute(const PendingPreferences()))!.values['reading'],
         appearance,
       );
     } finally {
@@ -200,7 +261,8 @@ void main() {
     );
     await settings.save(AppSettings({'reading': appearance}).data);
     expect(
-      (await StartupAppSettings.load(settings)).settings.reading,
+      (await StartupAppSettings.load(settings)).settings
+          .appearanceFor(ReadingProfile.reflowable),
       appearance,
     );
     expect((await File(backup).length()), lessThan(10000));

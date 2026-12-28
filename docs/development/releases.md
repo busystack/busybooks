@@ -7,6 +7,9 @@ reopened and ready-for-review events, and pushes of `v*` tags. There are no bran
 push, schedule, dispatch, release-publishing or Snap Store-publishing triggers.
 A broad tag filter only starts validation: the identity gate accepts exactly
 `vMAJOR.MINOR.PATCH`, without leading zeroes, prerelease or build suffixes.
+Use `MAJOR.MINOR.PATCH` in `pubspec.yaml` and `vMAJOR.MINOR.PATCH` in the Dart app
+metadata, Snap, AppStream, and Inno Setup. The About dialog displays the Dart
+metadata value directly.
 
 A workflow in an eligible PR can run before it exists on the default branch.
 Manual workflow dispatch has a separate default-branch requirement and is not
@@ -35,7 +38,7 @@ toolchain. The analysis gate still rejects warnings and errors. Flutter 3.50.1
 reports informational deprecations for existing desktop design and localization
 imports, which remain visible in the logs.
 Windows validates the staged and installed executable's native `VERSIONINFO`,
-including `VERSION+BUILD`, product name and publisher. Linux additionally checks
+including the Flutter package version, product name and publisher. Linux checks
 its packaged Flutter `version.json` and AppStream metadata. No metadata is invented
 for a build platform that does not generate it.
 Native architecture inspection requires x64 PE application executables and DLLs
@@ -55,9 +58,9 @@ fixtures were relaxed.
 
 ## Artifacts and provenance
 
-Successful runs produce exactly two artifacts, named from the validated source
-version: `BusyBooks-VERSION-Linux` and `BusyBooks-VERSION-Windows`. PR and final-tag
-builds use the same names. PR packages remain **unapproved candidates**; provenance
+Successful runs produce `BusyBooks-vVERSION-Linux` and `BusyBooks-vVERSION-Windows`
+using the validated release version. PR and final-tag builds use the same names.
+PR packages remain **unapproved candidates**. Provenance
 records the classification, PR head, tested GitHub merge revision, run URL and
 attempt. Artifact names do not imply manual acceptance.
 
@@ -76,9 +79,9 @@ successful attempt. See [artifact replacement](https://github.com/actions/upload
 
 Expected package files for the declared source version:
 
-- `busybooks_VERSION_amd64.snap`
-- `BusyBooks-VERSION-windows-x64.exe`
-- `busybooks-VERSION-windows-x64.zip`
+- `busybooks_vVERSION_amd64.snap`
+- `BusyBooks-vVERSION-windows-x64.exe`
+- `busybooks-vVERSION-windows-x64.zip`
 - A `.sha256` file for each package.
 
 Use the workflow run's **Artifacts** section to download (30-day retention).
@@ -143,7 +146,7 @@ On a disposable supported Ubuntu 24.04 desktop with snapd, download the candidat
 verify SHA-256, then run:
 
 ```sh
-sudo snap install --dangerous busybooks_VERSION_amd64.snap
+sudo snap install --dangerous busybooks_vVERSION_amd64.snap
 snap info busybooks
 snap connections busybooks
 snap run busybooks

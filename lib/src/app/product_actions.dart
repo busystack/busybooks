@@ -8,24 +8,32 @@ import 'package:path/path.dart' as p;
 import 'package:url_launcher/url_launcher.dart';
 
 import '../book_workspace/application/book_presentation.dart';
+import '../library/data/reading_operations.dart';
 import '../library/domain/book.dart';
+import '../library/domain/book_edit.dart';
 import '../library/domain/book_format.dart';
 import '../annotations/application/annotation_drafts.dart';
 import '../book_workspace/presentation/book_navigation.dart';
-import '../reading/application/narration_controller.dart';
+import '../book_workspace/presentation/workspace_navigation.dart';
 import '../reading/application/reader_controller.dart';
 import '../workspace/workspace_controller.dart';
 import '../workspace/workspace_model.dart';
-import 'app_router.dart';
+import 'app_navigation.dart';
 import 'app_settings.dart';
 import 'busybooks_design.dart';
 import 'busybooks_dialogs.dart';
 import 'busybooks_glyphs.dart';
 import 'busybooks_toast.dart';
+import 'failure_messages.dart';
 import 'localization.dart';
 import 'settings_page.dart';
 
-Future<void> showError(BuildContext context, Object error) =>
+Future<void> showError(BuildContext context, Object error) async {
+  if (FailureKind.classify(error) == FailureKind.cancelled) return;
+  await showErrorMessage(context, failureMessage(context.l10n, error));
+}
+
+Future<void> showErrorMessage(BuildContext context, String message) =>
     showBusyBooksModalDialog<void>(
       context,
       builder: (c) => BusyBooksDialogShell(
@@ -37,10 +45,7 @@ Future<void> showError(BuildContext context, Object error) =>
           ),
         ],
         children: [
-          SelectableText(
-            contextMenuBuilder: busyBooksTextContextMenu,
-            error.toString(),
-          ),
+          SelectableText(contextMenuBuilder: busyBooksTextContextMenu, message),
         ],
       ),
     );
@@ -148,74 +153,27 @@ Iterable<String> _suffixCases(String suffix) sync* {
   }
 }
 
-/// Each opening operation owns its original route and its explicit commits.
-/// An excursion remains invalid even if the user returns to the same URI.
-class _ProductRouteOrigin {
-  _ProductRouteOrigin(this.source)
-    : origin = source.value.uri,
-      _current = source.value.uri {
-    source.addListener(_changed);
-  }
-  final RouteInformationProvider source;
-  final Uri origin;
-  Uri _current;
-  Uri? _target;
-  bool _valid = true;
-  bool get current => _valid && source.value.uri == _current;
-
-  void _changed() {
-    final value = source.value.uri;
-    if (_valid && _target != null && value == _target) {
-      _current = value;
-      _target = null;
-    } else if (value != _current) {
-      _valid = false;
-    }
-  }
-
-  bool allowTarget(String path) {
-    if (!current) return false;
-    _target = Uri(path: path);
-    return true;
-  }
-
-  void dispose() => source.removeListener(_changed);
-}
-
-final _pendingFileOpens = Expando<Set<_ProductRouteOrigin>>();
-
-void _announceFileOpening(_ProductRouteOrigin owner, String target) {
-  // Only explicit serialized file requests follow a predecessor's owned
-  // commit. User route changes and guarded result/recovery activations never
-  // opt in, and an invalidated owner cannot become current again.
-  final operations = _pendingFileOpens[owner.source];
-  if (operations == null || !operations.contains(owner)) return;
-  for (final pending in operations) {
-    if (!identical(pending, owner) && pending.current) {
-      pending.allowTarget(target);
-    }
-  }
-}
-
-Future<bool> _readerLocation(
-  ProviderContainer container,
-  String id, {
-  required String target,
-  required _ProductRouteOrigin owner,
+Future<void> _withNavigation(
+  BuildContext context,
+  Future<void> Function(WorkspaceNavigation) action, {
+  bool Function()? canActivate,
+  Future<bool> Function()? validateActivation,
+  bool followFileOpenings = false,
 }) async {
-  if (!owner.current) return false;
-  if (bookIdForRoute(target) != id) {
-    throw StateError('The prepared book does not match its opening target');
+  final container = ProviderScope.containerOf(context, listen: false);
+  final guard = NavigationGuard(
+    container.read(appRouterProvider),
+    canActivate: () => context.mounted && (canActivate?.call() ?? true),
+    validateActivation: validateActivation,
+    followFileOpenings: followFileOpenings,
+  );
+  try {
+    await action(WorkspaceNavigation(container, guard));
+  } catch (error) {
+    if (context.mounted && guard.current) await showError(context, error);
+  } finally {
+    guard.dispose();
   }
-  final router = container.read(appRouterProvider);
-  if (router.routeInformationProvider.value.uri.path == target) {
-    await container.read(readerControllerProvider.notifier).open(id);
-    return owner.current;
-  }
-  if (!owner.allowTarget(target)) return false;
-  _announceFileOpening(owner, target);
-  router.go(target);
-  return owner.current;
 }
 
 Future<void> openPaths(
@@ -223,97 +181,47 @@ Future<void> openPaths(
   WidgetRef ref, {
   List<String>? paths,
   String? expectedId,
-  String? expectedKind,
   bool acceptChanged = false,
   bool Function()? canActivate,
   Future<bool> Function()? validateActivation,
 }) async {
-  final container = ProviderScope.containerOf(context, listen: false);
-  final navigation = container.read(workspaceControllerProvider.notifier);
-  final owner = _ProductRouteOrigin(
-    container.read(appRouterProvider).routeInformationProvider,
-  );
   final guarded = canActivate != null || validateActivation != null;
   final operationContext = guarded
       ? context
       : rootNavigatorKey.currentState?.overlay?.context ?? context;
-  final pending = _pendingFileOpens[owner.source] ??= {};
-  if (!guarded) pending.add(owner);
-  bool current() =>
-      operationContext.mounted &&
-      owner.current &&
-      (canActivate?.call() ?? true);
-  Future<bool> valid() async =>
-      current() &&
-      (validateActivation == null || await validateActivation()) &&
-      current();
-  try {
-    if (!await valid()) return;
-    final selected =
-        paths ??
-        [
-          if (await openFile(acceptedTypeGroups: [bookFileTypes])
-              case final file?)
-            file.path,
-        ];
-    for (final path in selected) {
-      if (!await valid()) return;
-      var opened = false;
-      try {
-        await navigation.navigate(() async {
-          if (!await valid()) return;
-          final workspace = await container
-              .read(workspaceControllerProvider.notifier)
-              .preparePath(
-                path,
-                expectedId: expectedId,
-                expectedKind: expectedKind,
-                acceptChanged: acceptChanged,
-              );
-          if (!await valid()) return;
-          await container.read(annotationDraftsProvider.notifier).flush();
-          if (!await valid()) return;
-          await container.read(readerControllerProvider.notifier).close();
-          if (!await valid()) return;
-          await container
-              .read(workspaceControllerProvider.notifier)
-              .activateWorkspace(workspace);
-          if (!await valid()) return;
-          if (workspace.isBook) {
-            final id = workspace.books.single.id;
-            opened = await _readerLocation(
-              container,
-              id,
-              target: readingRoute(id),
-              owner: owner,
-            );
-          } else if (owner.allowTarget('/workspace')) {
-            _announceFileOpening(owner, '/workspace');
-            container.read(appRouterProvider).go('/workspace');
-            opened = owner.current;
-          }
-        });
-        if (!opened) return;
-      } on WorkspaceException catch (error) {
-        if (operationContext.mounted && current()) {
-          await unavailableFile(
-            operationContext,
-            ref,
-            error,
-            canActivate: canActivate,
-            validateActivation: validateActivation,
-          );
-        }
-      } catch (error) {
-        if (operationContext.mounted && current()) {
-          await showError(operationContext, error);
-        }
+  await _withNavigation(
+    operationContext,
+    (navigation) async {
+      final guard = navigation.guard;
+      if (!await guard.valid()) return;
+      final selected =
+          paths ??
+          [
+            if (await openFile(acceptedTypeGroups: [bookFileTypes])
+                case final file?)
+              file.path,
+          ];
+      for (final path in selected) {
+        if (!operationContext.mounted) return;
+        final proceed = await _openWithRecovery(
+          operationContext,
+          ref,
+          navigation.guard,
+          () => navigation.open(
+            () => navigation.workspace.preparePath(
+              path,
+              expectedId: expectedId,
+              acceptChanged: acceptChanged,
+            ),
+          ),
+        );
+        if (!proceed) return;
       }
-    }
-  } finally {
-    pending.remove(owner);
-    owner.dispose();
-  }
+    },
+    canActivate: canActivate,
+    validateActivation: validateActivation,
+    followFileOpenings: !guarded,
+  );
 }
 
 Future<void> openCollection(BuildContext context, WidgetRef ref) async {
@@ -339,10 +247,10 @@ Future<void> openCollection(BuildContext context, WidgetRef ref) async {
             children: [
               for (final collection in collections)
                 BusyBooksActionRow(
-                  title: collection['name'] as String,
-                  subtitle: '${collection['count']} · ${c.l10n.books}',
+                  title: collection.name,
+                  subtitle: '${collection.count} · ${c.l10n.books}',
                   leading: const Icon(BusyBooksGlyphs.folder),
-                  onTap: () => Navigator.pop(c, collection['id'] as String),
+                  onTap: () => Navigator.pop(c, collection.id),
                 ),
             ],
           ),
@@ -359,32 +267,14 @@ Future<void> openCollectionId(
   String id, {
   bool Function()? canActivate,
   Future<bool> Function()? validateActivation,
-}) async {
-  final container = ProviderScope.containerOf(context, listen: false);
-  bool current() => context.mounted && (canActivate?.call() ?? true);
-  Future<bool> valid() async =>
-      current() &&
-      (validateActivation == null || await validateActivation()) &&
-      current();
-  try {
-    await container.read(workspaceControllerProvider.notifier).navigate(
-      () async {
-        if (!await valid()) return;
-        await container.read(annotationDraftsProvider.notifier).flush();
-        if (!await valid()) return;
-        await container.read(readerControllerProvider.notifier).close();
-        if (!await valid()) return;
-        await container
-            .read(workspaceControllerProvider.notifier)
-            .openCollection(id);
-        if (!await valid()) return;
-        container.read(appRouterProvider).go('/workspace');
-      },
-    );
-  } catch (error) {
-    if (context.mounted) await showError(context, error);
-  }
-}
+}) => _withNavigation(
+  context,
+  (navigation) async {
+    await navigation.open(() => navigation.workspace.loadCollection(id));
+  },
+  canActivate: canActivate,
+  validateActivation: validateActivation,
+);
 
 Future<void> openRecent(
   BuildContext context,
@@ -392,73 +282,42 @@ Future<void> openRecent(
   RecentResource resource, {
   bool Function()? canActivate,
   Future<bool> Function()? validateActivation,
-}) async {
-  final container = ProviderScope.containerOf(context, listen: false);
-  final owner = _ProductRouteOrigin(
-    container.read(appRouterProvider).routeInformationProvider,
-  );
-  bool current() =>
-      context.mounted && owner.current && (canActivate?.call() ?? true);
-  Future<bool> valid() async =>
-      current() &&
-      (validateActivation == null || await validateActivation()) &&
-      current();
-  Book? book;
-  try {
-    if (!await valid() || !context.mounted) return;
+}) => _withNavigation(
+  context,
+  (navigation) async {
     if (!resource.isBook) {
-      await openCollectionId(
-        context,
-        ref,
-        resource.resourceId,
-        canActivate: current,
-        validateActivation: validateActivation,
+      await navigation.open(
+        () => navigation.workspace.loadCollection(resource.resourceId),
       );
       return;
     }
-    book = await container
-        .read(workspaceControllerProvider.notifier)
-        .loadBook(resource.resourceId);
-    if (!await valid()) return;
+    if (!await navigation.guard.valid()) return;
+    final book = await navigation.workspace.loadBook(
+      resource.resourceId,
+      isCurrent: () => navigation.guard.current,
+    );
+    if (!await navigation.guard.valid() || !context.mounted) return;
     if (book.id != resource.resourceId) {
       throw StateError('The recent resource no longer identifies this book');
     }
-  } finally {
-    owner.dispose();
-  }
-  if (context.mounted) {
-    await openBook(
-      context,
-      ref,
-      book,
-      canActivate: canActivate,
-      validateActivation: validateActivation,
-    );
-  }
-}
+    await _openMember(context, ref, navigation, book);
+  },
+  canActivate: canActivate,
+  validateActivation: validateActivation,
+);
 
 Future<void> createCollection(BuildContext context, WidgetRef ref) async {
-  final container = ProviderScope.containerOf(context, listen: false);
   final name = await textPrompt(
     context,
     context.l10n.createCollection,
     help: context.l10n.createCollectionHelp,
   );
   if (name == null || name.trim().isEmpty || !context.mounted) return;
-  try {
-    await container.read(workspaceControllerProvider.notifier).navigate(
-      () async {
-        final controller = container.read(workspaceControllerProvider.notifier);
-        final workspace = await controller.prepareCollection(name.trim());
-        await container.read(annotationDraftsProvider.notifier).flush();
-        await container.read(readerControllerProvider.notifier).close();
-        await controller.activateWorkspace(workspace);
-        container.read(appRouterProvider).go('/workspace');
-      },
+  await _withNavigation(context, (navigation) async {
+    await navigation.open(
+      () => navigation.workspace.prepareCollection(name.trim()),
     );
-  } catch (error) {
-    if (context.mounted) await showError(context, error);
-  }
+  });
 }
 
 Future<void> renameCollection(BuildContext context, WidgetRef ref) async {
@@ -493,24 +352,37 @@ Future<void> deleteCollection(BuildContext context, WidgetRef ref) async {
       await ref
           .read(workspaceControllerProvider.notifier)
           .deleteCollection(workspace.id);
-      if (context.mounted) ref.read(appRouterProvider).go('/');
+      if (context.mounted &&
+          ref.read(workspaceControllerProvider).workspace == null) {
+        ref.read(appRouterProvider).go('/');
+      }
     });
   }
 }
 
 Future<void> addExistingBooks(BuildContext context, WidgetRef ref) async {
   final container = ProviderScope.containerOf(context, listen: false);
+  final collectionId = container.read(workspaceControllerProvider).collectionId;
+  if (collectionId == null) return;
   final files = await openFiles(acceptedTypeGroups: [bookFileTypes]);
   if (files.isEmpty || !context.mounted) return;
   try {
     final results = await container
         .read(workspaceControllerProvider.notifier)
-        .addBooks(files.map((f) => f.path).toList());
-    final failures = results.where((r) => r['status'] == 'failed');
+        .addBooks(
+          files.map((f) => f.path).toList(),
+          collectionId: collectionId,
+        );
+    final failures = results.where((r) => r.status == ImportStatus.failed);
     if (failures.isNotEmpty && context.mounted) {
-      await showError(
+      await showErrorMessage(
         context,
-        failures.map((r) => '${r['path']}\n${r['message']}').join('\n\n'),
+        failures
+            .map(
+              (r) =>
+                  '${r.path}\n${failureMessage(context.l10n, r.failure ?? FailureKind.unexpected)}',
+            )
+            .join('\n\n'),
       );
     }
   } catch (error) {
@@ -524,73 +396,26 @@ Future<void> openBook(
   Book book, {
   bool Function()? canActivate,
   Future<bool> Function()? validateActivation,
-}) async {
-  final container = ProviderScope.containerOf(context, listen: false);
-  final navigation = container.read(workspaceControllerProvider.notifier);
-  final owner = _ProductRouteOrigin(
-    container.read(appRouterProvider).routeInformationProvider,
+}) => _withNavigation(
+  context,
+  (navigation) => _openMember(context, ref, navigation, book),
+  canActivate: canActivate,
+  validateActivation: validateActivation,
+);
+
+Future<void> _openMember(
+  BuildContext context,
+  WidgetRef ref,
+  WorkspaceNavigation navigation,
+  Book book,
+) async {
+  await _openWithRecovery(
+    context,
+    ref,
+    navigation.guard,
+    () => navigation.openBook(book),
+    entry: book,
   );
-  final target = readingRoute(book.id);
-  bool current() =>
-      context.mounted && owner.current && (canActivate?.call() ?? true);
-  Future<bool> valid() async =>
-      current() &&
-      (validateActivation == null || await validateActivation()) &&
-      current();
-  try {
-    if (!current()) return;
-    if (!book.available && book.status != 'unverified') {
-      await unavailableFile(
-        context,
-        ref,
-        WorkspaceException(
-          book.status,
-          book.path,
-          book.data['fileError']?.toString() ?? context.l10n.fileUnavailable,
-          bookId: RegExp(r'^[a-f0-9]{64}$').hasMatch(book.id) ? book.id : null,
-        ),
-        entry: book,
-        canActivate: canActivate,
-        validateActivation: validateActivation,
-      );
-      return;
-    }
-    try {
-      await navigation.navigate(() async {
-        if (!await valid()) return;
-        final controller = container.read(workspaceControllerProvider.notifier);
-        final prepared = await controller.prepareBook(book);
-        if (!await valid()) return;
-        await container.read(annotationDraftsProvider.notifier).flush();
-        if (!await valid()) return;
-        await container.read(readerControllerProvider.notifier).close();
-        if (!await valid()) return;
-        await controller.activateBook(prepared);
-        if (!await valid()) return;
-        await _readerLocation(
-          container,
-          prepared.id,
-          target: target,
-          owner: owner,
-        );
-      });
-    } on WorkspaceException catch (error) {
-      if (context.mounted && owner.current) {
-        await unavailableFile(
-          context,
-          ref,
-          error,
-          entry: book,
-          canActivate: canActivate,
-          validateActivation: validateActivation,
-        );
-      }
-    } catch (error) {
-      if (context.mounted && owner.current) await showError(context, error);
-    }
-  } finally {
-    owner.dispose();
-  }
 }
 
 Future<void> locateBook(
@@ -600,48 +425,35 @@ Future<void> locateBook(
   Book? entry,
   bool Function()? canActivate,
   Future<bool> Function()? validateActivation,
-}) async {
-  final container = ProviderScope.containerOf(context, listen: false);
-  final owner = _ProductRouteOrigin(
-    container.read(appRouterProvider).routeInformationProvider,
-  );
-  bool current() =>
-      context.mounted && owner.current && (canActivate?.call() ?? true);
-  Future<bool> valid() async =>
-      current() &&
-      (validateActivation == null || await validateActivation()) &&
-      current();
-  try {
-    if (!await valid() || !context.mounted) return;
+}) => _withNavigation(
+  context,
+  (navigation) async {
+    final guard = navigation.guard;
+    if (!await guard.valid() || !context.mounted) return;
     final file = await openFile(
       acceptedTypeGroups: [bookFileTypes],
       confirmButtonText: context.l10n.locateBook,
     );
-    if (file == null || !await valid()) return;
-    try {
-      await container
-          .read(workspaceControllerProvider.notifier)
-          .relocate(id, file.path, entry: entry);
-      if (await valid() && bookIdForRoute(owner.origin.path) == id) {
-        await container.read(readerControllerProvider.notifier).close();
-        if (await valid()) {
-          await container.read(readerControllerProvider.notifier).open(id);
-        }
+    if (file == null || !await guard.valid()) return;
+    await navigation.workspace.navigate(() async {
+      if (!await guard.valid()) return;
+      await navigation.workspace.relocate(id, file.path, entry: entry);
+      if (await guard.valid() && bookIdForRoute(guard.origin.path) == id) {
+        await navigation.reader.close();
+        if (await guard.valid()) await navigation.reader.open(id);
       }
       final target = rootNavigatorKey.currentState?.overlay?.context;
-      if (target != null && target.mounted) {
+      if (guard.current && target != null && target.mounted) {
         BusyBooksToastOverlay.show(
           target,
           message: target.l10n.locationUpdated,
         );
       }
-    } catch (error) {
-      if (context.mounted && current()) await showError(context, error);
-    }
-  } finally {
-    owner.dispose();
-  }
-}
+    });
+  },
+  canActivate: canActivate,
+  validateActivation: validateActivation,
+);
 
 Future<void> moveBook(BuildContext context, WidgetRef ref, Book book) async {
   final destination = await getDirectoryPath(
@@ -663,7 +475,7 @@ Future<void> moveBook(BuildContext context, WidgetRef ref, Book book) async {
 Future<void> resumeMove(
   BuildContext context,
   WidgetRef ref,
-  Map<String, dynamic> operation,
+  PendingMove operation,
 ) async {
   await runAppAction(context, () async {
     final choice = await showBusyBooksModalDialog<String>(
@@ -689,7 +501,7 @@ Future<void> resumeMove(
           Text(c.l10n.moveRecoveryHelp),
           SelectableText(
             contextMenuBuilder: busyBooksTextContextMenu,
-            '${operation['source']} → ${operation['destination']}${operation['quarantine'] == null ? '' : '\n${operation['quarantine']}'}',
+            '${operation.source} → ${operation.destination}${operation.quarantine == null ? '' : '\n${operation.quarantine}'}',
           ),
         ],
       ),
@@ -698,18 +510,18 @@ Future<void> resumeMove(
     if (choice == 'keep') {
       await ref
           .read(workspaceControllerProvider.notifier)
-          .dismissMove(operation['id'] as String);
+          .dismissMove(operation.id);
       return;
     }
     final book = await ref
         .read(workspaceControllerProvider.notifier)
-        .loadBook(operation['bookId'] as String);
+        .loadBook(operation.bookId);
     if (context.mounted) {
       await _performMove(
         context,
         ref,
-        book.copy({'path': operation['source']}),
-        operation['destination'] as String,
+        book.withSource(BookSource(operation.source)),
+        operation.destination,
       );
     }
   });
@@ -722,9 +534,7 @@ Future<void> _performMove(
   String target,
 ) async {
   final container = ProviderScope.containerOf(context, listen: false);
-  final owner = _ProductRouteOrigin(
-    container.read(appRouterProvider).routeInformationProvider,
-  );
+  final owner = NavigationGuard(container.read(appRouterProvider));
   final reader = container.read(readerControllerProvider.notifier);
   final capturedSession = reader.sessionId;
   String? releasedSession;
@@ -750,7 +560,7 @@ Future<void> _performMove(
           if (feedback != null && feedback.mounted) {
             BusyBooksToastOverlay.show(
               feedback,
-              message: moved.data['moveStatus'] == 'unchanged'
+              message: moved == MoveStatus.unchanged
                   ? feedback.l10n.moveUnchanged
                   : feedback.l10n.moveComplete,
             );
@@ -771,30 +581,56 @@ Future<void> _performMove(
   }
 }
 
-Future<void> unavailableFile(
+enum _FileAction { retry, locate, annotations, changed }
+
+/// Keep the original request and identity checks across retries. An unavailable
+/// collection snapshot can prompt once, but a retry must consult the disk.
+Future<bool> _openWithRecovery(
   BuildContext context,
   WidgetRef ref,
-  WorkspaceException error, {
+  NavigationGuard guard,
+  Future<bool> Function() open, {
   Book? entry,
-  bool Function()? canActivate,
-  Future<bool> Function()? validateActivation,
 }) async {
-  final container = ProviderScope.containerOf(context, listen: false);
-  final owner = _ProductRouteOrigin(
-    container.read(appRouterProvider).routeInformationProvider,
-  );
-  bool current() =>
-      context.mounted && owner.current && (canActivate?.call() ?? true);
-  Future<bool> valid() async =>
-      current() &&
-      (validateActivation == null || await validateActivation()) &&
-      current();
-  try {
-    if (!await valid() || !context.mounted) return;
-    final choice = await showBusyBooksModalDialog<String>(
+  final status = entry?.source.status;
+  final unavailable = switch (status) {
+    BookAvailability.missing => FailureKind.missing,
+    BookAvailability.denied => FailureKind.denied,
+    BookAvailability.changed => FailureKind.changed,
+    BookAvailability.available || BookAvailability.unverified || null => null,
+  };
+  var snapshot = unavailable == null || entry == null
+      ? null
+      : WorkspaceException(
+          unavailable,
+          entry.path,
+          entry.source.error ?? context.l10n.fileUnavailable,
+          bookId: RegExp(r'^[a-f0-9]{64}$').hasMatch(entry.id)
+              ? entry.id
+              : null,
+        );
+  while (guard.current && context.mounted) {
+    final WorkspaceException error;
+    if (snapshot != null) {
+      error = snapshot;
+      snapshot = null;
+    } else {
+      try {
+        return await open();
+      } on WorkspaceException catch (failure) {
+        if (failure.kind == FailureKind.cancelled) return false;
+        error = failure;
+      } catch (failure) {
+        if (guard.current && context.mounted) await showError(context, failure);
+        return guard.current &&
+            FailureKind.classify(failure) != FailureKind.cancelled;
+      }
+    }
+    if (!await guard.valid() || !context.mounted) return false;
+    final choice = await showBusyBooksModalDialog<_FileAction>(
       context,
       builder: (c) => BusyBooksDialogShell(
-        title: error.code == 'changed'
+        title: error.kind == FailureKind.changed
             ? c.l10n.fileChanged
             : c.l10n.fileUnavailable,
         actions: [
@@ -802,138 +638,133 @@ Future<void> unavailableFile(
             label: c.l10n.cancel,
             onPressed: () => Navigator.pop(c),
           ),
+          if (const {
+            FailureKind.missing,
+            FailureKind.denied,
+            FailureKind.storage,
+            FailureKind.diskFull,
+          }.contains(error.kind))
+            BusyBooksDialogButton(
+              label: c.l10n.retry,
+              onPressed: () => Navigator.pop(c, _FileAction.retry),
+            ),
           if (error.bookId != null)
             BusyBooksDialogButton(
               label: c.l10n.locateBook,
-              onPressed: () => Navigator.pop(c, 'locate'),
+              onPressed: () => Navigator.pop(c, _FileAction.locate),
             ),
           if (error.bookId != null)
             BusyBooksDialogButton(
               label: c.l10n.annotations,
-              onPressed: () => Navigator.pop(c, 'annotations'),
+              onPressed: () => Navigator.pop(c, _FileAction.annotations),
             ),
-          if (error.code == 'changed')
+          if (error.kind == FailureKind.changed && error.bookId != null)
             BusyBooksDialogButton(
               label: c.l10n.openChangedBook,
-              onPressed: () => Navigator.pop(c, 'changed'),
+              onPressed: () => Navigator.pop(c, _FileAction.changed),
             ),
         ],
         children: [
-          Text(
-            error.code == 'changed'
-                ? c.l10n.fileChangedHelp
-                : error.code == 'unsupported'
-                ? c.l10n.unsupportedTarget
-                : error.code == 'protected'
-                ? c.l10n.protectedBookHelp
-                : error.code == 'limit'
-                ? c.l10n.bookResourceLimitHelp
-                : error.code == 'damaged'
-                ? c.l10n.damagedBookHelp
-                : c.l10n.locateBookHelp,
-          ),
+          Text(failureMessage(c.l10n, error)),
           SelectableText(
             contextMenuBuilder: busyBooksTextContextMenu,
-            error.toString(),
+            error.path,
           ),
         ],
       ),
     );
-    if (!await valid() || !context.mounted) return;
-    if (choice == 'locate') {
+    if (!await guard.valid() || !context.mounted) return false;
+    if (choice == _FileAction.retry) continue;
+    if (choice == _FileAction.locate) {
       await locateBook(
         context,
         ref,
         error.bookId!,
         entry: entry,
-        canActivate: canActivate,
-        validateActivation: validateActivation,
+        canActivate: guard.canActivate,
+        validateActivation: guard.validateActivation,
       );
     }
-    if (choice == 'annotations' && error.bookId != null && context.mounted) {
+    if (choice == _FileAction.annotations &&
+        error.bookId != null &&
+        context.mounted) {
       await showAnnotations(
         context,
         ref,
         error.bookId!,
-        canActivate: canActivate,
-        validateActivation: validateActivation,
+        canActivate: guard.canActivate,
+        validateActivation: guard.validateActivation,
       );
     }
-    if (choice == 'changed' && context.mounted) {
+    if (choice == _FileAction.changed && context.mounted) {
       await openPaths(
         context,
         ref,
         paths: [error.path],
         acceptChanged: true,
-        canActivate: canActivate,
-        validateActivation: validateActivation,
+        canActivate: guard.canActivate,
+        validateActivation: guard.validateActivation,
       );
     }
-  } finally {
-    owner.dispose();
+    return guard.current;
   }
+  return false;
 }
 
-Future<void> returnToWorkspace(BuildContext context, WidgetRef ref) async {
-  final controller = ref.read(workspaceControllerProvider.notifier);
-  final container = ProviderScope.containerOf(context, listen: false);
-  await runAppAction(
-    context,
-    () => controller.navigate(() async {
-      await container.read(readerControllerProvider.notifier).flush();
-      await container.read(narrationControllerProvider.notifier).stop();
-      final workspace = container.read(workspaceControllerProvider).workspace;
-      container
-          .read(appRouterProvider)
-          .go(workspace != null && !workspace.isBook ? '/workspace' : '/');
-    }),
-  );
-}
+Future<void> returnToWorkspace(BuildContext context, WidgetRef ref) =>
+    _withNavigation(context, (navigation) {
+      final workspace = ref.read(workspaceControllerProvider).workspace;
+      return navigation.leaveReader(
+        Uri(path: workspace != null && !workspace.isBook ? '/workspace' : '/'),
+      );
+    });
 
 Future<void> openSettings(
   BuildContext context,
   WidgetRef ref, {
   SettingsPage page = SettingsPage.general,
   bool bookPreferences = false,
-}) async {
-  final container = ProviderScope.containerOf(context, listen: false);
-  final router = container.read(appRouterProvider);
-  final origin = router.routeInformationProvider.value.uri;
+}) => _withNavigation(context, (navigation) async {
+  final origin = navigation.guard.origin;
   if (origin.path == '/settings') return;
-  await runAppAction(
-    context,
-    () =>
-        container.read(workspaceControllerProvider.notifier).navigate(() async {
-          if (router.routeInformationProvider.value.uri != origin) return;
-          await container.read(readerControllerProvider.notifier).flush();
-          await container.read(narrationControllerProvider.notifier).stop();
-          if (router.routeInformationProvider.value.uri != origin) return;
-          router.go(
-            Uri(
-              path: '/settings',
-              queryParameters: {
-                'returnTo': safeSettingsReturnTarget(origin.path),
-                'page': page.name,
-                if (bookPreferences) 'scope': 'book',
-              },
-            ).toString(),
-          );
-        }),
+  await navigation.leaveReader(
+    Uri(
+      path: '/settings',
+      queryParameters: {
+        'returnTo': safeSettingsReturnTarget(origin.path),
+        'page': page.name,
+        if (bookPreferences) 'scope': 'book',
+      },
+    ),
   );
+});
+
+Future<void> _flushDrafts(ProviderContainer container) async {
+  try {
+    await container.read(annotationDraftsProvider.notifier).flush();
+  } catch (error) {
+    throw OperationFailure(
+      'saveDrafts',
+      FailureKind.unsavedDraft,
+      error.toString(),
+    );
+  }
+}
+
+// Called inside the navigation queue. A restore keeps that same queue until
+// its database and settings work has completed.
+Future<void> _closeWorkspace(ProviderContainer container) async {
+  await _flushDrafts(container);
+  await container.read(readerControllerProvider.notifier).close();
+  await container.read(workspaceControllerProvider.notifier).closeWorkspace();
+  container.read(appRouterProvider).go('/');
 }
 
 Future<void> closeWorkspace(BuildContext context, WidgetRef ref) async {
   final container = ProviderScope.containerOf(context, listen: false);
   final navigation = ref.read(workspaceControllerProvider.notifier);
   try {
-    await navigation.navigate(() async {
-      await container.read(annotationDraftsProvider.notifier).flush();
-      await container.read(readerControllerProvider.notifier).close();
-      await container
-          .read(workspaceControllerProvider.notifier)
-          .closeWorkspace();
-      container.read(appRouterProvider).go('/');
-    });
+    await navigation.navigate(() => _closeWorkspace(container));
   } catch (error) {
     if (context.mounted) await showError(context, error);
   }
@@ -966,13 +797,13 @@ Future<void> exportBook(
   if (path == null) return;
   try {
     await container.read(readerControllerProvider.notifier).flush();
-    await container.read(annotationDraftsProvider.notifier).flush();
-    await store.call(original ? 'exportOriginal' : 'exportMarkdown', {
-      'id': book.id,
-      'source': book.path,
-      'path': path.path,
-      'overwrite': true,
-    });
+    await _flushDrafts(container);
+    await store.exportBook(
+      book,
+      path.path,
+      original: original,
+      overwrite: true,
+    );
     final target = feedbackContext();
     if (target != null && target.mounted) {
       BusyBooksToastOverlay.show(target, message: target.l10n.exportComplete);
@@ -1015,32 +846,25 @@ Future<void> backupReadingData(
       await container.read(workspaceControllerProvider.notifier).navigate(
         () async {
           await container.read(appSettingsControllerProvider.notifier).flush();
-          await container.read(annotationDraftsProvider.notifier).flush();
-          await container.read(readerControllerProvider.notifier).close();
-          await container
-              .read(workspaceControllerProvider.notifier)
-              .closeWorkspace();
-          container.read(appRouterProvider).go('/');
-          final data =
-              await container
-                      .read(readingDataStoreProvider)
-                      .call('restore', file.path)
-                  as Map;
-          await container
-              .read(workspaceControllerProvider.notifier)
-              .afterRestore();
+          await _closeWorkspace(container);
+          final database = container.read(readingDataStoreProvider);
+          await database.restore(file.path);
           try {
             await container
                 .read(appSettingsControllerProvider.notifier)
-                .update(data.cast<String, dynamic>());
-            await container
-                .read(readingDataStoreProvider)
-                .call('acknowledgePreferences');
+                .applyRestoredPreferences(database);
           } catch (error) {
-            final message =
-                feedbackContext()?.l10n.restorePreferencesPending ??
-                'Reading data was restored; preference replay is pending.';
-            throw StateError('$message\n$error');
+            throw OperationFailure(
+              'applyRestoredPreferences',
+              FailureKind.restorePreferencesPending,
+              error.toString(),
+            );
+          } finally {
+            // Restoring the database already committed, even when the
+            // separate settings publication needs to be retried.
+            await container
+                .read(workspaceControllerProvider.notifier)
+                .afterRestore();
           }
         },
       );
@@ -1065,13 +889,15 @@ Future<void> backupReadingData(
       // The renderer acknowledgement can deliver a final note draft or setting.
       // Snapshot those primary-application edits after the native flush.
       await container.read(readerControllerProvider.notifier).flush();
-      await container.read(annotationDraftsProvider.notifier).flush();
+      await _flushDrafts(container);
       await container.read(appSettingsControllerProvider.notifier).flush();
-      await container.read(readingDataStoreProvider).call('backup', {
-        'path': file.path,
-        'preferences': container.read(appSettingsControllerProvider).data,
-        'overwrite': true,
-      });
+      await container
+          .read(readingDataStoreProvider)
+          .backup(
+            file.path,
+            preferences: container.read(appSettingsControllerProvider).data,
+            overwrite: true,
+          );
       final target = feedbackContext();
       if (target != null && target.mounted) {
         BusyBooksToastOverlay.show(target, message: target.l10n.backupComplete);
@@ -1101,7 +927,7 @@ Future<void> dictionary(
   ReaderSelectionTarget? target,
 }) async {
   final reader = ref.read(readerControllerProvider.notifier);
-  final selection = target ?? await reader.prepareLookup();
+  final selection = target ?? await reader.controls.prepareLookup();
   if (!context.mounted) return;
   if (selection == null) {
     BusyBooksToastOverlay.show(context, message: context.l10n.selectText);
@@ -1113,7 +939,7 @@ Future<void> dictionary(
     '${selection.text}\n\n${context.l10n.dictionarySource}',
     acceptLabel: context.l10n.lookUp,
   )) {
-    if (context.mounted) await reader.lookup(selection);
+    if (context.mounted) await reader.controls.lookup(selection);
   }
 }
 
@@ -1178,11 +1004,9 @@ Future<void> bookProperties(
                     );
                     if (file == null) return;
                     try {
-                      final value =
-                          await ref
-                                  .read(readingDataStoreProvider)
-                                  .call('cover', file.path)
-                              as String?;
+                      final value = await ref
+                          .read(readingDataStoreProvider)
+                          .coverFromFile(file.path);
                       if (!c.mounted) return;
                       if (value == null) {
                         throw FormatException(c.l10n.invalidCover);
@@ -1212,19 +1036,19 @@ Future<void> bookProperties(
       ),
     );
     if (result == true) {
-      await ref.read(workspaceControllerProvider.notifier).updateBook(book.id, {
-        'title': fields['title']!.text.trim(),
-        'author': fields['author']!.text.trim(),
-        'series': fields['series']!.text.trim(),
-        'seriesOrder': num.tryParse(fields['seriesOrder']!.text) ?? 0,
-        'cover': cover,
-        'coverEdited':
-            cover != book.cover ||
-            book.data['coverEdited'] == true ||
-            (book.data['coverEdited'] == null &&
-                book.data['metadataEdited'] == true),
-        'metadataEdited': true,
-      });
+      await ref
+          .read(workspaceControllerProvider.notifier)
+          .updateBook(
+            book.id,
+            BookProperties(
+              title: fields['title']!.text.trim(),
+              author: fields['author']!.text.trim(),
+              series: fields['series']!.text.trim(),
+              seriesOrder: num.tryParse(fields['seriesOrder']!.text) ?? 0,
+              cover: cover,
+              coverEdited: cover != book.cover || book.details.coverEdited,
+            ),
+          );
     }
   } finally {
     for (final field in fields.values) {

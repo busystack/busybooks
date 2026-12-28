@@ -3,9 +3,11 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../library/domain/book.dart';
+import '../../library/domain/book_edit.dart';
+import '../../reading/domain/reading_navigation.dart';
 import '../../workspace/workspace_controller.dart';
 
-class NoteDraft {
+final class NoteDraft {
   const NoteDraft(
     this.text,
     this.revision, {
@@ -28,8 +30,8 @@ class NoteDraft {
   final bool actionFailed;
 }
 
-class AnnotationDraftState {
-  const AnnotationDraftState({
+final class AnnotationDraftState {
+  const AnnotationDraftState._({
     this.drafts = const {},
     this.sources = const {},
     this.resolving = const {},
@@ -43,14 +45,24 @@ class AnnotationDraftState {
     Map<String, ReadingAnnotation>? sources,
     Set<String>? resolving,
     Set<String>? saving,
-  }) => AnnotationDraftState(
-    drafts: drafts ?? this.drafts,
-    sources: sources ?? this.sources,
-    resolving: resolving ?? this.resolving,
-    saving: saving ?? this.saving,
+  }) => AnnotationDraftState._(
+    drafts: drafts == null ? this.drafts : Map.unmodifiable(drafts),
+    sources: sources == null ? this.sources : Map.unmodifiable(sources),
+    resolving: resolving == null ? this.resolving : Set.unmodifiable(resolving),
+    saving: saving == null ? this.saving : Set.unmodifiable(saving),
   );
   String effectiveNote(ReadingAnnotation annotation) =>
       drafts[annotation.id]?.text ?? annotation.note;
+  ReadingAnnotation? pendingAt(String bookId, Map<String, dynamic> anchor) =>
+      sources.values
+          .where(
+            (a) =>
+                a.bookId == bookId &&
+                drafts.containsKey(a.id) &&
+                sameReadingAnchor(a.anchor, anchor),
+          )
+          .firstOrNull;
+
   ReadingAnnotation? findAnnotation(
     String bookId,
     String annotationId,
@@ -95,7 +107,7 @@ class AnnotationDraftController extends Notifier<AnnotationDraftState> {
         timer.cancel();
       }
     });
-    return const AnnotationDraftState();
+    return const AnnotationDraftState._();
   }
 
   void edit(ReadingAnnotation annotation, String text) {
@@ -248,11 +260,15 @@ class AnnotationDraftController extends Notifier<AnnotationDraftState> {
         }
         final workspace = ref.read(workspaceControllerProvider.notifier);
         if (draft.creating && !draft.creationWritten) {
-          await workspace.saveAnnotation(source.copy({'note': draft.text}));
+          await workspace.saveAnnotation(
+            ReadingAnnotation.withNote(source, draft.text),
+          );
         } else {
-          await workspace.updateAnnotation(id, {
-            'note': draft.text,
-          }, bookId: source.bookId);
+          await workspace.updateAnnotation(
+            id,
+            NoteEdit(draft.text),
+            bookId: source.bookId,
+          );
         }
         final current = state.drafts[id];
         if (current != null) {
@@ -345,13 +361,11 @@ class AnnotationDraftController extends Notifier<AnnotationDraftState> {
       // The hold starts before confirmation and settles any insertion. Only
       // this explicit creation can be removed; later edits keep their intent.
       var accepted = false;
-      await ref
-          .read(workspaceControllerProvider.notifier)
-          .deleteAnnotation(
-            id,
-            confirm: () async => accepted = await confirm(),
-            discardedCreationRevision: target.revision,
-          );
+      await _delete(
+        id,
+        confirm: () async => accepted = await confirm(),
+        discardedCreationRevision: target.revision,
+      );
       return accepted;
     }
     // Capture the edit and its baseline before displaying the confirmation.
@@ -364,11 +378,9 @@ class AnnotationDraftController extends Notifier<AnnotationDraftState> {
       await _settleSave(id);
       if (!accepted) return false;
       baseline ??= (await baselineLookup!).note;
-      await ref.read(workspaceControllerProvider.notifier).updateAnnotation(
-        id,
-        {'note': baseline},
-        bookId: source.bookId,
-      );
+      await ref
+          .read(workspaceControllerProvider.notifier)
+          .updateAnnotation(id, NoteEdit(baseline), bookId: source.bookId);
       final current = state.drafts[id];
       if (current?.revision == target.revision) {
         _remove(id);
@@ -404,26 +416,36 @@ class AnnotationDraftController extends Notifier<AnnotationDraftState> {
     }
   }
 
-  // WorkspaceController uses this outside its mutation queue, so an in-flight
-  // note update can finish before the conditional deletion is queued.
-  Future<void> delete(
-    String id,
-    Future<void> Function() remove, {
-    Future<bool> Function()? confirm,
+  Future<void> deleteAnnotation(
+    String id, {
+    required Future<bool> Function() confirm,
+  }) => _delete(id, confirm: confirm);
+
+  // Hold autosave outside the workspace mutation queue so an in-flight
+  // update can finish before the conditional deletion is queued.
+  Future<void> _delete(
+    String id, {
+    required Future<bool> Function() confirm,
     int? discardedCreationRevision,
   }) async {
     if (_resolving.containsKey(id)) await _waitForResolution(id);
+    final revision = discardedCreationRevision ?? state.drafts[id]?.revision;
     final hold = _hold(id);
     Object? failure;
     try {
-      final accepted = await (confirm?.call() ?? Future.value(true));
+      final accepted = await confirm();
       await _settleSave(id);
       if (!accepted) return;
-      await remove();
+      // A confirmation only covers the edit visible when it was requested.
+      if (discardedCreationRevision == null &&
+          state.drafts[id]?.revision != revision) {
+        return;
+      }
+      await ref
+          .read(workspaceControllerProvider.notifier)
+          .removeAnnotationRecord(id);
       final current = state.drafts[id];
-      if (discardedCreationRevision != null &&
-          current != null &&
-          current.revision != discardedCreationRevision) {
+      if (current != null && current.revision != revision) {
         _baselines.remove(id);
         state = state.copy(
           drafts: {

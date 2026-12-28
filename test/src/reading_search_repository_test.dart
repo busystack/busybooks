@@ -3,6 +3,9 @@ import 'dart:io';
 
 import 'package:busybooks/src/library/data/library_store.dart';
 import 'package:busybooks/src/library/data/reading_search.dart';
+import 'package:busybooks/src/library/domain/book.dart';
+import 'package:busybooks/src/library/domain/book_edit.dart';
+import 'package:busybooks/src/search/saved_search.dart';
 import 'package:busybooks/src/workspace/workspace_model.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
@@ -97,7 +100,7 @@ void main() {
       database.close();
     }
     store = await ReadingDataStore.open(root.path);
-    await store.call('snapshot');
+    await store.execute(const LoadSnapshot());
   });
 
   tearDown(() async {
@@ -105,73 +108,117 @@ void main() {
     await root.delete(recursive: true);
   });
 
-  Future<Map> search(
-    String category,
-    String query, [
-    Map<String, dynamic> options = const {},
-  ]) async => await store.call('searchRecords', {
-    'category': category,
-    'query': query,
-    ...options,
-  }) as Map;
+  Future<SavedSearchPage> search(
+    BookSearchCategory category,
+    String query, {
+    String? bookId,
+    String? collectionId,
+    int limit = 100,
+    String? requestToken,
+    SearchCursor? cursor,
+    List<SearchDraft> drafts = const [],
+  }) {
+    final scope = bookId != null
+        ? BookSearchScope(BookSearchScopeKind.thisBook, id: bookId)
+        : collectionId != null
+        ? BookSearchScope(
+            BookSearchScopeKind.currentCollection,
+            id: collectionId,
+          )
+        : const BookSearchScope.all();
+    return store.execute(
+      SearchRecords(
+        SavedSearch(category, query, scope, drafts),
+        limit: limit,
+        token: requestToken,
+        cursor: cursor,
+      ),
+    );
+  }
 
-  Future<List<Map>> all(
-    String category,
-    String query, [
-    Map<String, dynamic> options = const {},
-  ]) async {
-    final result = <Map>[];
-    Map? cursor;
+  Future<List<SavedMatch>> all(
+    BookSearchCategory category,
+    String query, {
+    String? bookId,
+    String? collectionId,
+    int limit = 100,
+    List<SearchDraft> drafts = const [],
+  }) async {
+    final result = <SavedMatch>[];
+    SearchCursor? cursor;
     do {
-      final page = await search(category, query, {
-        ...options,
-        if (cursor != null) 'cursor': cursor,
-      });
-      result.addAll((page['results'] as List).cast<Map>());
-      if (page['hasMore'] != true) break;
-      cursor = page['cursor'] as Map;
+      final page = await search(
+        category,
+        query,
+        bookId: bookId,
+        collectionId: collectionId,
+        limit: limit,
+        drafts: drafts,
+        cursor: cursor,
+      );
+      result.addAll(page.results);
+      if (!page.hasMore) break;
+      cursor = page.cursor!;
     } while (true);
     return result;
   }
 
   test('unopened saved books, annotations and missing originals are independent of Recent and collections', () async {
-    final before = await store.call('snapshot') as Map;
+    final before = await store.execute(const LoadSnapshot());
     final revision = store.searchRevision;
-    final books = await all('books', 'original-350.pdf');
-    expect(books.single['book']['id'], bookId(350));
-    final notes = await all('annotations', 'private note 350');
-    expect(notes.single['annotation']['id'], 'annotation-record-350');
-    expect(notes.single['book']['title'], 'Common title 350');
-    expect(await all('bookmarks', 'private note 350'), hasLength(1));
-    expect(await all('books', 'СЕРИЯ'), hasLength(1));
-    expect(await all('books', '漢字'), hasLength(1));
-    expect(await all('books', 'CAFÉ'), hasLength(1));
-    expect(await all('books', 'Cafe'), isEmpty);
+    final books = await all(BookSearchCategory.books, 'original-350.pdf');
+    expect(books.single.book.id, bookId(350));
+    final notes = await all(BookSearchCategory.annotations, 'private note 350');
+    expect(notes.single.annotation!.id, 'annotation-record-350');
+    expect(notes.single.book.title, 'Common title 350');
+    expect(
+      await all(BookSearchCategory.bookmarks, 'private note 350'),
+      hasLength(1),
+    );
+    expect(await all(BookSearchCategory.books, 'СЕРИЯ'), hasLength(1));
+    expect(await all(BookSearchCategory.books, '漢字'), hasLength(1));
+    expect(await all(BookSearchCategory.books, 'CAFÉ'), hasLength(1));
+    expect(await all(BookSearchCategory.books, 'Cafe'), isEmpty);
     expect(store.searchRevision, revision);
-    expect(await store.call('snapshot'), before);
+    final after = await store.execute(const LoadSnapshot());
+    expect(
+      after.recent.map((r) => (r.resourceId, r.opened)),
+      before.recent.map((r) => (r.resourceId, r.opened)),
+    );
+    expect(
+      after.collections.map((c) => (c.id, c.name, c.count)),
+      before.collections.map((c) => (c.id, c.name, c.count)),
+    );
+    expect(after.moves, isEmpty);
   });
 
   test(
     'actual collection membership deduplicates and changes invalidate cursors',
     () async {
-      final scoped = await all('annotations', 'private', {
-        'collectionId': collection,
-      });
+      final scoped = await all(
+        BookSearchCategory.annotations,
+        'private',
+        collectionId: collection,
+      );
       expect(scoped, hasLength(3));
-      expect(await all('annotations', 'private'), hasLength(350));
-      final first = await search('books', 'Common', {
-        'collectionId': collection,
-        'limit': 1,
-      });
-      await store.call('removeBook', {
-        'collectionId': collection,
-        'bookId': bookId(2),
-      });
       expect(
-        () => search('books', 'Common', {
-          'collectionId': collection,
-          'cursor': first['cursor'],
-        }),
+        await all(BookSearchCategory.annotations, 'private'),
+        hasLength(350),
+      );
+      final first = await search(
+        BookSearchCategory.books,
+        'Common',
+        collectionId: collection,
+        limit: 1,
+      );
+      await store.execute(RemoveBook(collection, bookId(2)));
+      expect(
+        () => search(
+          BookSearchCategory.books,
+          'Common',
+          collectionId: collection,
+          cursor: first.cursor,
+        ),
         throwsA(
           isA<WorkspaceException>().having(
             (e) => e.code,
@@ -181,16 +228,28 @@ void main() {
         ),
       );
       expect(
-        await all('annotations', 'private', {'collectionId': collection}),
+        await all(
+          BookSearchCategory.annotations,
+          'private',
+          collectionId: collection,
+        ),
         hasLength(2),
       );
       expect(
-        await all('annotations', 'private', {'collectionId': otherCollection}),
+        await all(
+          BookSearchCategory.annotations,
+          'private',
+          collectionId: otherCollection,
+        ),
         hasLength(3),
       );
-      await store.call('deleteCollection', collection);
+      await store.execute(DeleteCollection(collection));
       expect(
-        () => search('books', 'Common', {'collectionId': collection}),
+        () => search(
+          BookSearchCategory.books,
+          'Common',
+          collectionId: collection,
+        ),
         throwsA(
           isA<WorkspaceException>().having(
             (e) => e.code,
@@ -203,118 +262,155 @@ void main() {
   );
 
   test('drafts replace saved note matching and protected creations are deduplicated', () async {
-    final edit = {
-      'annotation': annotation(1),
-      'note': 'Unsaved replacement',
-      'creating': false,
-    };
-    final creation = {
-      'annotation': {...annotation(2), 'id': 'annotation-failed-creation'},
-      'note': 'Unsaved replacement',
-      'creating': true,
-    };
+    final edit = (
+      source: ReadingAnnotation(annotation(1)),
+      note: 'Unsaved replacement',
+      creating: false,
+    );
+    final creation = (
+      source: ReadingAnnotation({
+        ...annotation(2),
+        'id': 'annotation-failed-creation',
+      }),
+      note: 'Unsaved replacement',
+      creating: true,
+    );
     final drafts = [edit, creation];
     expect(
-      await all('annotations', 'Stored private note 1', {
-        'bookId': bookId(1),
-        'drafts': drafts,
-      }),
+      await all(
+        BookSearchCategory.annotations,
+        'Stored private note 1',
+        bookId: bookId(1),
+        drafts: drafts,
+      ),
       isEmpty,
     );
     expect(
-      await all('annotations', 'replacement', {'drafts': drafts}),
+      await all(BookSearchCategory.annotations, 'replacement', drafts: drafts),
       hasLength(2),
     );
     expect(
-      await all('annotations', 'Stored private note 1', {'bookId': bookId(1)}),
+      await all(
+        BookSearchCategory.annotations,
+        'Stored private note 1',
+        bookId: bookId(1),
+      ),
       hasLength(1),
     );
-    await store.call('deleteAnnotation', 'annotation-record-1');
+    await store.execute(DeleteAnnotation('annotation-record-1'));
     expect(
-      await all('annotations', 'replacement', {'drafts': drafts}),
+      await all(BookSearchCategory.annotations, 'replacement', drafts: drafts),
       hasLength(1),
     );
-    await store.call('putAnnotation', {
-      ...annotation(2),
-      'id': 'annotation-failed-creation',
-      'note': 'Unsaved replacement',
-    });
+    await store.execute(
+      InsertAnnotation(
+        ReadingAnnotation({
+          ...annotation(2),
+          'id': 'annotation-failed-creation',
+          'note': 'Unsaved replacement',
+        }),
+      ),
+    );
     expect(
-      await all('annotations', 'replacement', {'drafts': drafts}),
+      await all(BookSearchCategory.annotations, 'replacement', drafts: drafts),
       hasLength(1),
     );
-    expect(await store.call('annotations', bookId(1)), isEmpty);
+    expect(await store.execute(LoadAnnotations(bookId(1))), isEmpty);
   });
 
   test('empty queries do not enumerate and batches bound records and results without truncating', () async {
-    final empty = await search('annotations', '');
-    expect(empty['results'], isEmpty);
-    expect(empty['scanned'], 0);
-    expect(empty['hasMore'], false);
-    final first = await search('books', 'Common', {'limit': 17});
-    expect(first['results'], hasLength(17));
-    expect(first['hasMore'], true);
-    expect(first['scanned'], lessThanOrEqualTo(256));
+    final empty = await search(BookSearchCategory.annotations, '');
+    expect(empty.results, isEmpty);
+    expect(empty.scanned, 0);
+    expect(empty.hasMore, false);
+    final first = await search(BookSearchCategory.books, 'Common', limit: 17);
+    expect(first.results, hasLength(17));
+    expect(first.hasMore, true);
+    expect(first.scanned, lessThanOrEqualTo(256));
     expect(
-      () => search('books', 'Different', {'cursor': first['cursor']}),
+      () => search(BookSearchCategory.books, 'Different', cursor: first.cursor),
       throwsA(
         isA<WorkspaceException>().having((e) => e.code, 'code', 'searchStale'),
       ),
     );
-    final noMatches = await search('annotations', 'absent');
-    expect(noMatches['results'], isEmpty);
-    expect(noMatches['scanned'], 256);
-    expect(noMatches['hasMore'], true);
-    final results = await all('books', 'Common', {'limit': 17});
+    final noMatches = await search(BookSearchCategory.annotations, 'absent');
+    expect(noMatches.results, isEmpty);
+    expect(noMatches.scanned, 256);
+    expect(noMatches.hasMore, true);
+    final results = await all(BookSearchCategory.books, 'Common', limit: 17);
     expect(results, hasLength(350));
-    expect(results.map((r) => r['book']['id']).toSet(), hasLength(350));
+    expect(results.map((r) => r.book.id).toSet(), hasLength(350));
+  });
+
+  test('annotation pages preserve order across owner batches and cursor boundaries', () async {
+    for (final limit in [1, 31, 32, 33, 200]) {
+      final hits = await all(
+        BookSearchCategory.annotations,
+        'Stored private',
+        limit: limit,
+      );
+      expect(hits.map((hit) => hit.book.id), [
+        for (var i = 1; i <= 350; i++) bookId(i),
+      ]);
+    }
   });
 
   test('activation validates exact record, scope, effective note and metadata, accepting its own Recent update', () async {
-    final result = (await all('annotations', 'private note 2', {
-      'collectionId': collection,
-    })).single;
-    final args = <String, dynamic>{
-      'category': 'annotations',
-      'query': 'private note 2',
-      'collectionId': collection,
-      'targetBookId': bookId(2),
-      'annotationId': 'annotation-record-2',
-      'sourceDigest': result['sourceDigest'],
-    };
-    await store.call('touchBook', bookId(2));
-    expect(await store.call('validateSearchResult', args), isNotNull);
-    expect(
-      await store.call('validateSearchResult', {
-        ...args,
-        'drafts': [
-          {'annotation': annotation(2), 'note': 'Changed', 'creating': false},
-        ],
-      }),
-      isNull,
-    );
-    await store.call('removeBook', {
-      'collectionId': collection,
-      'bookId': bookId(2),
-    });
-    expect(await store.call('validateSearchResult', args), isNull);
-    await store.call('deleteAnnotation', 'annotation-record-2');
-    expect(
-      await store.call(
-        'validateSearchResult',
-        {...args}..remove('collectionId'),
+    final result = (await all(
+      BookSearchCategory.annotations,
+      'private note 2',
+      collectionId: collection,
+    )).single;
+    Future<bool> validate({
+      bool scoped = true,
+      List<SearchDraft> drafts = const [],
+    }) => store.execute(
+      ValidateSearchResult(
+        SavedSearch(
+          BookSearchCategory.annotations,
+          'private note 2',
+          scoped
+              ? const BookSearchScope(
+                  BookSearchScopeKind.currentCollection,
+                  id: collection,
+                )
+              : const BookSearchScope.all(),
+          drafts,
+        ),
+        bookId(2),
+        annotationId: 'annotation-record-2',
+        sourceDigest: result.sourceDigest,
       ),
-      isNull,
     );
+    await store.execute(RecordVisit(WorkspaceKind.book, bookId(2)));
+    expect(await validate(), isTrue);
+    expect(
+      await validate(
+        drafts: [
+          (
+            source: ReadingAnnotation(annotation(2)),
+            note: 'Changed',
+            creating: false,
+          ),
+        ],
+      ),
+      isFalse,
+    );
+    await store.execute(RemoveBook(collection, bookId(2)));
+    expect(await validate(), isFalse);
+    await store.execute(DeleteAnnotation('annotation-record-2'));
+    expect(await validate(scoped: false), isFalse);
   });
 
   test('request cancellation never cancels unrelated writes, and mutations publish revisions', () async {
     final changes = <int>[];
     final subscription = store.changes.listen(changes.add);
     try {
-      final pending = search('annotations', 'absent', {
-        'requestToken': 'cancel-this-request',
-      });
+      final pending = search(
+        BookSearchCategory.annotations,
+        'absent',
+        requestToken: 'cancel-this-request',
+      );
       final expectation = expectLater(
         pending,
         throwsA(
@@ -325,20 +421,22 @@ void main() {
           ),
         ),
       );
-      await store.call('cancelSearch', 'cancel-this-request');
-      await store.call('updateAnnotation', {
-        'bookId': bookId(1),
-        'id': 'annotation-record-1',
-        'changes': {'note': 'Saved after cancellation'},
-      });
+      await store.cancelRecordSearch('cancel-this-request');
+      await store.execute(
+        UpdateAnnotation(
+          'annotation-record-1',
+          NoteEdit('Saved after cancellation'),
+          bookId: bookId(1),
+        ),
+      );
       await expectation;
       await Future<void>.delayed(Duration.zero);
       expect(changes, isNotEmpty);
       expect(
         (await all(
-          'annotations',
+          BookSearchCategory.annotations,
           'Saved after cancellation',
-        )).single['annotation']['id'],
+        )).single.annotation!.id,
         'annotation-record-1',
       );
     } finally {
@@ -347,41 +445,55 @@ void main() {
   });
 
   test('reading progress and unchanged renderer metadata do not restart repository search', () async {
-    final first = await search('books', 'Common', {'limit': 1});
+    final first = await search(BookSearchCategory.books, 'Common', limit: 1);
     final revision = store.searchRevision;
-    await store.call('updateBook', {
-      'id': bookId(1),
-      'changes': {
-        'progress': .2,
-        'state': 'reading',
-        'anchor': {'kind': 'pdf', 'page': 1},
-        'appearance': {'size': 20},
-      },
-    });
-    await store.call('updateBook', {
-      'id': bookId(1),
-      'changes': {
-        'title': 'Common title 1',
-        'author': 'Author 1',
-        'series': 'Серия 漢字 Café',
-      },
-    });
-    await store.call('touchBook', bookId(1));
+    await store.execute(
+      SaveReading.position(
+        bookId(1),
+        ReadingPosition(anchor: {'kind': 'pdf', 'page': 1}, progress: .2),
+      ),
+    );
+    await store.execute(UpdateBook(bookId(1), BookAppearance({'size': 20})));
+    await store.execute(
+      UpdateBook(
+        bookId(1),
+        const BookProperties(
+          title: 'Common title 1',
+          author: 'Author 1',
+          series: 'Серия 漢字 Café',
+          seriesOrder: 0,
+          cover: null,
+          coverEdited: false,
+        ),
+      ),
+    );
+    await store.execute(RecordVisit(WorkspaceKind.book, bookId(1)));
     expect(store.searchRevision, revision);
     expect(
-      (await search('books', 'Common', {
-        'cursor': first['cursor'],
-        'limit': 1,
-      }))['results'],
+      (await search(
+        BookSearchCategory.books,
+        'Common',
+        cursor: first.cursor,
+        limit: 1,
+      )).results,
       hasLength(1),
     );
-    await store.call('updateBook', {
-      'id': bookId(1),
-      'changes': {'title': 'Renamed'},
-    });
+    await store.execute(
+      UpdateBook(
+        bookId(1),
+        const BookProperties(
+          title: 'Renamed',
+          author: 'Author 1',
+          series: 'Серия 漢字 Café',
+          seriesOrder: 0,
+          cover: null,
+          coverEdited: false,
+        ),
+      ),
+    );
     expect(store.searchRevision, greaterThan(revision));
     expect(
-      () => search('books', 'Common', {'cursor': first['cursor']}),
+      () => search(BookSearchCategory.books, 'Common', cursor: first.cursor),
       throwsA(
         isA<WorkspaceException>().having((e) => e.code, 'code', 'searchStale'),
       ),
@@ -389,61 +501,73 @@ void main() {
   });
 
   test('restore invalidates a cursor and an activation even when source bytes are equal', () async {
-    final first = await search('annotations', 'private', {'limit': 1});
-    final result = (first['results'] as List).single as Map;
+    final first = await search(
+      BookSearchCategory.annotations,
+      'private',
+      limit: 1,
+    );
+    final result = first.results.single;
     final target = p.join(root.path, 'search-backup.busybooks');
-    await store.call('backup', {
-      'path': target,
-      'preferences': <String, dynamic>{},
-    });
+    await store.execute(CreateBackup(target, preferences: <String, dynamic>{}));
     final revision = store.searchRevision;
     final changed = store.changes.first;
-    await store.call('restore', target);
+    await store.execute(RestoreBackup(target));
     expect(await changed, greaterThan(revision));
     expect(
-      () => search('annotations', 'private', {'cursor': first['cursor']}),
+      () => search(
+        BookSearchCategory.annotations,
+        'private',
+        cursor: first.cursor,
+      ),
       throwsA(
         isA<WorkspaceException>().having((e) => e.code, 'code', 'searchStale'),
       ),
     );
     expect(
-      await store.call('validateSearchResult', {
-        'category': 'annotations',
-        'query': 'private',
-        'targetBookId': (result['book'] as Map)['id'],
-        'annotationId': (result['annotation'] as Map)['id'],
-        'sourceDigest': result['sourceDigest'],
-      }),
-      isNull,
+      await store.execute(
+        ValidateSearchResult(
+          SavedSearch(
+            BookSearchCategory.annotations,
+            'private',
+            const BookSearchScope.all(),
+            const [],
+          ),
+          result.book.id,
+          annotationId: result.annotation!.id,
+          sourceDigest: result.sourceDigest,
+        ),
+      ),
+      isFalse,
     );
-    final refreshed = await all('annotations', 'private');
+    final refreshed = await all(BookSearchCategory.annotations, 'private');
     expect(refreshed, hasLength(350));
   });
 
   test('large notes return a small structured excerpt with original Unicode bounds', () async {
     final text = '${'📘' * 10000}Unique phrase${'文' * 10000}';
-    await store.call('updateAnnotation', {
-      'bookId': bookId(1),
-      'id': 'annotation-record-1',
-      'changes': {'note': text},
-    });
-    final result = (await all('annotations', 'unique phrase')).single;
-    final match = result['match'] as Map;
-    expect(match['start'], 20000);
-    expect(match['end'], 20013);
-    expect((match['text'] as String).length, lessThan(500));
-    expect((result['annotation']['note'] as String).length, lessThan(500));
-    expect(match['excerptParts']['match'], 'Unique phrase');
-    expect(match['truncated'], true);
-    expect(
-      text.substring(match['start'] as int, match['end'] as int),
-      'Unique phrase',
+    await store.execute(
+      UpdateAnnotation(
+        'annotation-record-1',
+        NoteEdit(text),
+        bookId: bookId(1),
+      ),
     );
+    final result = (await all(
+      BookSearchCategory.annotations,
+      'unique phrase',
+    )).single;
+    final match = result.match;
+    expect(match.range.start, 20000);
+    expect(match.range.end, 20013);
+    expect(match.text.length, lessThan(500));
+    expect(result.annotation!.note.length, lessThan(500));
+    expect(match.matched, 'Unique phrase');
+    expect(match.truncated, true);
+    expect(text.substring(match.range.start, match.range.end), 'Unique phrase');
     expect(
-      (await store.call('annotation', {
-        'bookId': bookId(1),
-        'id': 'annotation-record-1',
-      }) as Map)['note'],
+      (await store.execute(
+        LoadAnnotation('annotation-record-1', bookId: bookId(1)),
+      )).note,
       text,
     );
   });
@@ -473,8 +597,8 @@ void main() {
       );
     }
     final result = ReadingSearchMatcher('📘').first({'text': 'a📘b'})!;
-    expect(result['start'], 1);
-    expect(result['end'], 3);
+    expect(result.start, 1);
+    expect(result.end, 3);
     expect(
       ReadingSearchMatcher('aa').expression!
           .allMatches('aaaaa')

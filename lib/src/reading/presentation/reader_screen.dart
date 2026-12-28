@@ -10,6 +10,7 @@ import '../../app/busybooks_design.dart';
 import '../../app/busybooks_glyphs.dart';
 import '../../app/busybooks_toast.dart';
 import '../../app/command_focus.dart';
+import '../../app/failure_messages.dart';
 import '../../app/localization.dart';
 import '../../app/product_actions.dart';
 import '../../annotations/application/annotation_drafts.dart';
@@ -18,7 +19,7 @@ import '../../library/domain/book.dart';
 import '../../book_workspace/presentation/book_navigation.dart';
 import '../../search/book_search_session.dart';
 import '../../workspace/workspace_controller.dart';
-import '../application/narration_controller.dart';
+import '../../workspace/workspace_model.dart';
 import '../application/reader_controller.dart';
 import 'selection_menu.dart';
 import 'reader_panel.dart';
@@ -108,7 +109,7 @@ class _ReadingContentState extends ConsumerState<ReadingContent> {
                   event['session'] as String,
                   event['activation'] as int,
                 )) {
-              _reader.requestSelectionMenu(
+              _reader.controls.requestSelectionMenu(
                 annotation: annotation,
                 rect: event['sourceRect'],
               );
@@ -235,6 +236,9 @@ class _ReadingContentState extends ConsumerState<ReadingContent> {
     final state = ref.watch(readerControllerProvider),
         workspace = ref.watch(workspaceControllerProvider);
     final book = workspace.bookById(widget.id), l = context.l10n;
+    final error = state.bookId == widget.id && state.error != null;
+    final openingFailed =
+        state.failures[ReaderOperation.open]?.destination == widget.id;
     final drafts = ref.watch(annotationDraftsProvider);
     final noteFailure = drafts.drafts.entries.any(
       (e) =>
@@ -249,32 +253,38 @@ class _ReadingContentState extends ConsumerState<ReadingContent> {
               actionLabel: l.annotations,
               onAction: () => showAnnotations(context, ref, widget.id),
             ),
-          if (state.warning != null)
+          if (!error)
+            for (final failure in state.failuresFor(widget.id))
+              BusyBooksBanner(
+                key: ValueKey(failure.operation),
+                title: recoveryMessage(l, switch (failure.operation) {
+                  ReaderOperation.open => l.bookError,
+                  ReaderOperation.position => l.positionSaveFailed,
+                  ReaderOperation.appearance => l.appearanceFailed,
+                  ReaderOperation.defaults => l.defaultAppearanceFailed,
+                  ReaderOperation.reconcile => l.readerLayoutFailed,
+                  ReaderOperation.delivery => l.readerDeliveryFailed,
+                  ReaderOperation.viewport => l.readerLayoutFailed,
+                  ReaderOperation.controls => l.readerControlsFailed,
+                  ReaderOperation.update => l.readerUpdateFailed,
+                }, failure.kind),
+                actionLabel: failure.operation.retryable ? l.retry : l.close,
+                onAction: () => _reader.recover(failure),
+              ),
+          if (error)
             BusyBooksBanner(
-              title: '${l.saveWarning}\n${state.warning}',
-              actionLabel: l.retry,
-              onAction: () async {
-                try {
-                  await _reader.flush();
-                } catch (_) {
-                  /* The warning retains the pending save. */
-                }
-                if (mounted) _surface.currentState?.refreshViewport();
-              },
-            ),
-          if (state.error != null)
-            BusyBooksBanner(
-              title: '${l.bookError}\n${state.error}',
+              title:
+                  state.errorKind == null ||
+                      state.errorKind == FailureKind.unexpected
+                  ? l.bookError
+                  : failureMessage(l, state.errorKind!),
               actionLabel: l.retry,
               onAction: () async {
                 try {
                   await _reader.retry(widget.id);
                 } catch (e) {
                   if (context.mounted) {
-                    BusyBooksToastOverlay.show(
-                      context,
-                      message: '${l.bookError}: $e',
-                    );
+                    BusyBooksToastOverlay.show(context, message: l.bookError);
                   }
                 }
               },
@@ -302,7 +312,7 @@ class _ReadingContentState extends ConsumerState<ReadingContent> {
                         state.error == null,
                   ),
                 ),
-                if (state.error != null)
+                if (error)
                   Positioned.fill(
                     child: Center(
                       child: book == null
@@ -320,11 +330,11 @@ class _ReadingContentState extends ConsumerState<ReadingContent> {
                                       showAnnotations(context, ref, book.id),
                                   child: Text(l.annotations),
                                 ),
-                                if ([
-                                  'missing',
-                                  'changed',
-                                  'denied',
-                                ].contains(state.errorCode))
+                                if (const {
+                                  FailureKind.missing,
+                                  FailureKind.changed,
+                                  FailureKind.denied,
+                                }.contains(state.errorKind))
                                   BusyBooksPushButton.standard(
                                     onPressed: () =>
                                         locateBook(context, ref, book.id),
@@ -334,7 +344,8 @@ class _ReadingContentState extends ConsumerState<ReadingContent> {
                             ),
                     ),
                   ),
-                if (state.error == null &&
+                if (!error &&
+                    !openingFailed &&
                     (!state.ready || state.bookId != widget.id))
                   Positioned.fill(
                     child: ColoredBox(
@@ -349,13 +360,7 @@ class _ReadingContentState extends ConsumerState<ReadingContent> {
                               SizedBox(
                                 width: 300,
                                 child: YaruLinearProgressIndicator(
-                                  value:
-                                      (workspace.progress['total'] as int? ??
-                                              0) >
-                                          0
-                                      ? (workspace.progress['done'] as int) /
-                                            (workspace.progress['total'] as int)
-                                      : null,
+                                  value: workspace.progress.fraction,
                                 ),
                               ),
                             Text(
@@ -399,9 +404,7 @@ class _PlaybackBar extends ConsumerWidget {
         l = context.l10n;
     if (state.error != null) {
       return BusyBooksBanner(
-        title: state.error == 'no-text'
-            ? l.noSpeechText
-            : '${l.speechUnavailable}\n${state.error}',
+        title: state.error == 'no-text' ? l.noSpeechText : l.speechUnavailable,
         actionLabel: l.retry,
         onAction: controller.start,
       );
@@ -416,13 +419,9 @@ class _PlaybackBar extends ConsumerWidget {
         child: Row(
           children: [
             BusyBooksHeaderIconButton(
-              tooltip: state.status == 'paused' ? l.resume : l.pause,
-              icon: state.status == 'paused'
-                  ? BusyBooksGlyphs.play
-                  : BusyBooksGlyphs.pause,
-              onPressed: state.status == 'loading'
-                  ? null
-                  : controller.pauseResume,
+              tooltip: state.paused ? l.resume : l.pause,
+              icon: state.paused ? BusyBooksGlyphs.play : BusyBooksGlyphs.pause,
+              onPressed: state.loading ? null : controller.pauseResume,
             ),
             Expanded(
               child: BusyBooksHeaderTooltip(

@@ -20,23 +20,6 @@ class TypographyCapabilities {
     'fontFamily': fontFamily,
     'textMetrics': textMetrics,
   };
-  bool permits(Iterable<String> fields) => fields.every(
-    (f) => f == 'font'
-        ? fontFamily
-        : f == 'publisher'
-        ? (fontFamily || textMetrics)
-        : !metricFields.contains(f) || textMetrics,
-  );
-  static const metricFields = {
-    'size',
-    'weight',
-    'line',
-    'paragraph',
-    'align',
-    'hyphenate',
-    'margin',
-    'width',
-  };
 }
 
 enum GenericFont { serif, sansSerif, monospace }

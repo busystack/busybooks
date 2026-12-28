@@ -8,30 +8,32 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/atomic_file_writer.dart';
 import '../core/reading_preferences.dart';
+import '../library/data/library_store.dart';
+import '../library/data/reading_operations.dart';
+import '../library/domain/immutable_json.dart';
 import 'shortcut_binding.dart';
-export '../core/reading_preferences.dart' show defaultReadingAppearance;
 
 class AppSettings {
   AppSettings([Map<String, dynamic>? value])
-    : data = normalizeAppPreferences(value ?? {});
+    : data = immutableJson(normalizeAppPreferences(value ?? {}));
   final Map<String, dynamic> data;
-  static const defaults = busyBooksSettingsDefaults;
   bool get workspaceSidebarOpen => data['sidebar'] == true;
   ThemeMode get themeMode => switch (data['theme']) {
     'light' => ThemeMode.light,
     'dark' => ThemeMode.dark,
     _ => ThemeMode.system,
   };
-  Map<String, dynamic> get reading => {
-    ...defaultReadingAppearance,
-    ...(data['reading'] as Map? ?? {}).cast<String, dynamic>(),
-  };
-  Map<String, BusyBooksKeyBinding?> get shortcutOverrides => {
-    for (final e in (data['shortcuts'] as Map? ?? {}).entries)
-      e.key.toString(): e.value == null
-          ? null
-          : BusyBooksKeyBinding.fromJson(e.value),
-  };
+  Map<String, dynamic> appearanceFor(ReadingProfile profile) =>
+      data[profile.key] as Map<String, dynamic>;
+
+  late final Map<String, BusyBooksKeyBinding?> shortcutOverrides =
+      Map.unmodifiable({
+        for (final e in (data['shortcuts'] as Map? ?? {}).entries)
+          if (e.value == null)
+            e.key.toString(): null
+          else if (BusyBooksKeyBinding.fromJson(e.value) case final binding?)
+            e.key.toString(): binding,
+      });
   AppSettings copy(Map<String, dynamic> changes) =>
       AppSettings({...data, ...changes});
 }
@@ -49,10 +51,10 @@ class JsonFileLocalSettingsStore implements LocalSettingsStore {
   Future<Map<String, dynamic>> load() async {
     final file = File(path);
     if (!await file.exists()) return {};
-    if (await file.length() > 4 * 1024 * 1024) {
-      throw const FormatException('Settings exceed resource limit');
-    }
     try {
+      if (await file.length() > 4 * 1024 * 1024) {
+        throw const FormatException('Settings exceed resource limit');
+      }
       return (jsonDecode(await file.readAsString()) as Map)
           .cast<String, dynamic>();
     } catch (_) {
@@ -82,32 +84,62 @@ class StartupAppSettings {
   final AppSettings settings;
   final LocalSettingsStore store;
   final Object? error;
-  static Future<StartupAppSettings> load(LocalSettingsStore store) async {
+  static Future<StartupAppSettings> load(
+    LocalSettingsStore store, {
+    ReadingDataStore? database,
+  }) async {
+    final pending = await database?.pendingPreferences();
+    Map<String, dynamic>? saved;
     try {
-      return StartupAppSettings(AppSettings(await store.load()), store);
+      saved = await store.load();
     } catch (e) {
-      return StartupAppSettings(AppSettings(), store, e);
+      if (pending == null) return StartupAppSettings(AppSettings(), store, e);
     }
+    if (pending != null) {
+      final id = pending.id;
+      // A crash between file publication and acknowledgement can leave a
+      // pending row even though the file already contains subsequent edits.
+      // Pre-versioned rows have no ID and still require one replay.
+      if (id == null || saved?['_restoreId'] != id) {
+        saved = pending.values;
+        await store.save(saved);
+      }
+      await database!.acknowledgePreferences(id);
+    }
+    return StartupAppSettings(AppSettings(saved), store);
   }
 }
 
 final startupAppSettingsProvider = Provider<StartupAppSettings>(
   (ref) => throw StateError('Startup settings were not injected'),
 );
-final localSettingsStoreProvider = Provider<LocalSettingsStore>(
-  (ref) => ref.read(startupAppSettingsProvider).store,
-);
 
 class AppSettingsController extends Notifier<AppSettings> {
   Future<void> _tail = Future.value();
   Object? _saveError;
+  ({ReadingDataStore database, String id})? _restore;
   @override
   AppSettings build() => ref.read(startupAppSettingsProvider).settings;
-  Future<void> waitUntilLoaded() => Future.value();
+  Future<void> applyRestoredPreferences(ReadingDataStore database) async {
+    final pending = await database.pendingPreferences();
+    if (pending == null || pending.id == null) {
+      throw StateError('The restored preferences have no revision.');
+    }
+    _restore = (database: database, id: pending.id!);
+    await update(pending.values);
+  }
+
   Future<void> update(Map<String, dynamic> changes) {
     state = state.copy(changes);
-    final snapshot = state.data, store = ref.read(localSettingsStoreProvider);
-    final save = _tail.then((_) => store.save(snapshot));
+    final snapshot = state.data,
+        store = ref.read(startupAppSettingsProvider).store;
+    final restore = _restore;
+    final save = _tail.then((_) async {
+      if (restore == null) return store.save(snapshot);
+      await store.save({...snapshot, '_restoreId': restore.id});
+      await restore.database.acknowledgePreferences(restore.id);
+      if (_restore == restore) _restore = null;
+    });
     _tail = save
         .then<void>((_) {
           _saveError = null;
@@ -119,42 +151,17 @@ class AppSettingsController extends Notifier<AppSettings> {
   }
 
   Future<void> updateReadingDefaults(
-    String key,
+    ReadingProfile profile,
     Map<String, dynamic> appearance,
   ) async {
-    if (key != 'reading' && key != 'pdfReading' && key != 'comicReading') {
-      throw ArgumentError.value(key);
-    }
     final before = state;
-    final operation = update({key: normalizeReadingAppearance(appearance)});
+    final operation = update({profile.key: appearance});
     final snapshot = state;
     try {
       await operation;
     } catch (_) {
       if (ref.mounted && identical(state, snapshot)) state = before;
       rethrow;
-    }
-  }
-
-  Future<bool> saveShortcutOverrides(
-    Map<String, BusyBooksKeyBinding?> value,
-  ) async {
-    try {
-      await update({
-        'shortcuts': {for (final e in value.entries) e.key: e.value?.toJson()},
-      });
-      return true;
-    } catch (_) {
-      return false;
-    }
-  }
-
-  Future<bool> retryShortcutSave() async {
-    try {
-      await update({});
-      return true;
-    } catch (_) {
-      return false;
     }
   }
 
@@ -169,14 +176,4 @@ class AppSettingsController extends Notifier<AppSettings> {
 final appSettingsControllerProvider =
     NotifierProvider<AppSettingsController, AppSettings>(
       AppSettingsController.new,
-    );
-
-class ShortcutPersistenceOutcome extends Notifier<bool?> {
-  @override
-  bool? build() => null;
-}
-
-final shortcutPersistenceOutcomeProvider =
-    NotifierProvider<ShortcutPersistenceOutcome, bool?>(
-      ShortcutPersistenceOutcome.new,
     );

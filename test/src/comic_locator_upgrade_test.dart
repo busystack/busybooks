@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:archive/archive.dart';
 import 'package:busybooks/src/library/data/library_store.dart';
 import 'package:busybooks/src/library/data/record_validation.dart';
+import 'package:busybooks/src/library/domain/book.dart';
+import 'package:busybooks/src/library/domain/book_edit.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
@@ -85,10 +87,12 @@ void main() {
       }
       // Backup must work immediately, without first editing the affected note
       // and without an original publication being available.
-      await store.call('backup', {
-        'path': p.join(owned.path, 'before-edit.busybooks'),
-        'preferences': {},
-      });
+      await store.execute(
+        CreateBackup(
+          p.join(owned.path, 'before-edit.busybooks'),
+          preferences: {},
+        ),
+      );
       for (final (format, index) in [
         ('cbz', 0),
         ('cbz', 2),
@@ -97,26 +101,30 @@ void main() {
       ]) {
         final id = 'annotation-legacy-$format-$index', note = expected[id]!;
         final anchor = jsonDecode(jsonEncode(note['anchor']));
-        final edited = await store.call('updateAnnotation', {
-          'id': id,
-          'bookId': note['bookId'],
-          'changes': {'note': 'Edited after upgrade — $format <&>.'},
-        }) as Map;
-        expect(edited['anchor'], anchor);
-        expect(edited['text'], note['text']);
-        expect(edited['id'], id);
-        expect(edited['created'], note['created']);
-        final colored = await store.call('updateAnnotation', {
-          'id': id,
-          'bookId': note['bookId'],
-          'changes': {'color': 'green'},
-        }) as Map;
-        note['note'] = edited['note'];
+        final edited = await store.execute(
+          UpdateAnnotation(
+            id,
+            NoteEdit('Edited after upgrade — $format <&>.'),
+            bookId: note['bookId'],
+          ),
+        );
+        expect(edited.anchor, anchor);
+        expect(edited.text, note['text']);
+        expect(edited.id, id);
+        expect(edited.created, note['created']);
+        final colored = await store.execute(
+          UpdateAnnotation(
+            id,
+            const ColorEdit(AnnotationColor.green),
+            bookId: note['bookId'],
+          ),
+        );
+        note['note'] = edited.note;
         note['color'] = 'green';
-        expect(colored, note);
+        expect(colored.toJson(), note);
       }
       final backup = p.join(owned.path, 'upgraded.busybooks');
-      await store.call('backup', {'path': backup, 'preferences': {}});
+      await store.execute(CreateBackup(backup, preferences: {}));
       final archive = ZipDecoder().decodeBytes(
         await File(backup).readAsBytes(),
       );
@@ -133,7 +141,7 @@ void main() {
         }
       }
       restored = await ReadingDataStore.open(p.join(owned.path, 'restored'));
-      await restored.call('restore', backup);
+      await restored.execute(RestoreBackup(backup));
       final restoredRows = storedJson(restored.root);
       expect(restoredRows.keys.toSet(), expected.keys.toSet());
       for (final entry in restoredRows.entries) {
@@ -179,7 +187,7 @@ void main() {
             incoming,
           );
           await expectLater(
-            store.call('restore', backup.path),
+            store.execute(RestoreBackup(backup.path)),
             throwsA(
               predicate(
                 (error) => error.toString().contains('comic locator fields'),

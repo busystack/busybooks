@@ -5,204 +5,227 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/app_settings.dart';
 import '../../platform/speech_service.dart';
-import 'reader_controller.dart';
+
+abstract interface class NarrationSource {
+  Stream<Map<String, dynamic>> get passageEvents;
+  Future<void> requestPassage(int revision, {required bool advance});
+  bool get canSpeakNext;
+  Future<void> showSpeakingAnchor(Object? anchor);
+}
+
+enum NarrationStatus { stopped, loading, playing, paused }
 
 class NarrationState {
   const NarrationState({
-    this.status = 'stopped',
+    this.status = NarrationStatus.stopped,
     this.text = '',
     this.error,
-    this.voices = const [],
   });
-  final String status, text;
+
+  final NarrationStatus status;
+  final String text;
   final String? error;
-  final List<String> voices;
-  bool get active =>
-      status == 'playing' || status == 'paused' || status == 'loading';
+  bool get active => status != NarrationStatus.stopped;
+  bool get paused => status == NarrationStatus.paused;
+  bool get loading => status == NarrationStatus.loading;
+
+  NarrationState withStatus(NarrationStatus value) =>
+      NarrationState(status: value, text: text);
 }
 
 /// Owns speech independently of transient UI and stops it before a book changes.
 class NarrationController extends Notifier<NarrationState> {
-  StreamSubscription<String>? _subscription;
+  NarrationController(this._reader);
+  final NarrationSource Function(Ref) _reader;
+  SpeechService get _speech => ref.read(speechServiceProvider);
+  Completer<Map<String, dynamic>?>? _pendingPassage;
   int _revision = 0;
-  bool _speaking = false, _continuous = false;
+  int? _utterance;
+  String _voice = '';
+  bool _continuous = false, _changingPause = false, _restartOnResume = false;
   Map<String, dynamic>? _passage;
+
   @override
   NarrationState build() {
-    _subscription = ref.read(speechServiceProvider).events.stream.listen((
-      status,
-    ) {
-      if (!state.active) return;
-      if (status == 'stopped' &&
-          _continuous &&
-          state.status == 'playing' &&
-          ref.read(readerControllerProvider).canSpeakNext) {
-        _speaking = false;
-        unawaited(_advance());
-        return;
-      }
-      if (status == 'playing' && state.status == 'paused') return;
-      state = NarrationState(
-        status: status,
-        text: state.text,
-        voices: state.voices,
-      );
-      if (status == 'stopped') {
-        _speaking = false;
-        unawaited(
-          ref.read(readerControllerProvider.notifier).send('speaking', {
-            'anchor': null,
-          }),
-        );
+    final subscription = _speech.events.listen(_ended);
+    ref.onDispose(() {
+      ++_revision;
+      _cancelPassage();
+      unawaited(subscription.cancel());
+    });
+    return const NarrationState();
+  }
+
+  void _ended(SpeechEvent event) {
+    if (event.utterance != _utterance) return;
+    _utterance = null;
+    if (event.reason == SpeechEnd.completed &&
+        _continuous &&
+        !state.paused &&
+        _reader(ref).canSpeakNext) {
+      unawaited(_play(advance: true));
+    } else {
+      unawaited(stop());
+    }
+  }
+
+  void _cancelPassage() {
+    final pending = _pendingPassage;
+    if (pending != null && !pending.isCompleted) pending.complete(null);
+  }
+
+  Future<Map<String, dynamic>?> _requestPassage(
+    NarrationSource reader,
+    int revision, {
+    required bool advance,
+  }) async {
+    final timeout = Duration(seconds: advance ? 15 : 5);
+    final reply = _pendingPassage = Completer<Map<String, dynamic>?>();
+    final subscription = reader.passageEvents.listen((event) {
+      if (!reply.isCompleted && event['request'] == revision) {
+        reply.complete(event);
       }
     });
-    ref.onDispose(() => unawaited(_subscription?.cancel()));
-    return const NarrationState();
+    try {
+      // Listen before dispatch so an immediate reply cannot be missed.
+      unawaited(
+        reader.requestPassage(revision, advance: advance).catchError((
+          Object error,
+          StackTrace stack,
+        ) {
+          if (!reply.isCompleted) reply.completeError(error, stack);
+        }),
+      );
+      return await reply.future.timeout(timeout);
+    } finally {
+      if (identical(_pendingPassage, reply)) _pendingPassage = null;
+      await subscription.cancel();
+    }
   }
 
   Future<void> start({
     Map<String, dynamic>? passage,
     bool continueReading = false,
+  }) => _play(passage: passage, continueReading: continueReading);
+
+  Future<void> _play({
+    Map<String, dynamic>? passage,
+    bool continueReading = false,
+    bool advance = false,
   }) async {
     final revision = ++_revision;
-    final reader = ref.read(readerControllerProvider.notifier);
+    _cancelPassage();
+    final reader = _reader(ref);
+    final replacing = _utterance != null;
+    _utterance = null;
+    _changingPause = _restartOnResume = false;
+    state = state.withStatus(NarrationStatus.loading);
     try {
-      state = NarrationState(
-        status: 'loading',
-        text: state.text,
-        voices: state.voices,
-      );
+      if (replacing) {
+        await _speech.stop();
+        if (revision != _revision) return;
+      }
       if (passage == null) {
-        final response = reader.events.stream
-            .firstWhere(
-              (e) => e['type'] == 'passage' && e['request'] == revision,
-            )
-            .timeout(const Duration(seconds: 5));
-        await reader.send('passage', {'request': revision});
-        passage = await response;
+        passage = await _requestPassage(reader, revision, advance: advance);
+        if (passage == null || revision != _revision) return;
         continueReading = passage['selected'] != true;
       }
-      if (revision != _revision) return;
-      if (passage['message'] is String) {
-        throw StateError(passage['message'] as String);
+      if (passage['message'] case final String message) {
+        throw SpeechServiceFailure(message);
       }
       final text = passage['text']?.toString() ?? '';
       if (text.trim().isEmpty) {
-        state = const NarrationState(error: 'no-text');
+        await _finish(error: 'no-text');
         return;
       }
-      final voices =
-          (await ref.read(speechServiceProvider).call('voices') as List)
-              .cast<String>()
-              .toSet()
-              .toList();
-      if (revision != _revision) return;
+      final settings = ref.read(appSettingsControllerProvider).data;
+      final preferred = settings['voice'] as String;
+      // An automatic continuation uses the voice already resolved for the
+      // preceding passage. System speech never needs the installed catalog.
+      if (!advance) {
+        final available =
+            preferred.isEmpty || (await availableVoices()).contains(preferred);
+        if (revision != _revision) return;
+        _voice = available ? preferred : '';
+      }
       _passage = passage;
       _continuous = continueReading;
-      final settings = ref.read(appSettingsControllerProvider).data;
-      _speaking = true;
-      await ref.read(speechServiceProvider).call('speak', {
-        'text': text,
-        'voice': voices.contains(settings['voice']) ? settings['voice'] : '',
-        'speed': settings['speed'],
-      });
-      if (revision != _revision) {
-        await ref.read(speechServiceProvider).call('stop');
-        return;
-      }
-      state = NarrationState(status: 'playing', text: text, voices: voices);
-      await reader.send('speaking', {'anchor': passage['anchor']});
+      // Set ownership before calling native code. Even a very short utterance
+      // can finish before the method reply crosses the platform channel.
+      _utterance = revision;
+      await _speech.speak(
+        utterance: revision,
+        text: text,
+        voice: _voice,
+        speed: settings['speed'] as num,
+      );
+      if (revision != _revision) return;
+      state = NarrationState(status: NarrationStatus.playing, text: text);
+      await reader.showSpeakingAnchor(passage['anchor']);
     } catch (error) {
-      if (revision == _revision) {
-        state = NarrationState(error: error.toString());
-      }
-    }
-  }
-
-  Future<void> _advance() async {
-    final revision = _revision,
-        reader = ref.read(readerControllerProvider.notifier);
-    state = NarrationState(
-      status: 'loading',
-      text: state.text,
-      voices: state.voices,
-    );
-    try {
-      final response = reader.events.stream
-          .firstWhere((e) => e['type'] == 'passage' && e['request'] == revision)
-          .timeout(const Duration(seconds: 15));
-      await reader.send('advanceSpeech', {'request': revision});
-      final passage = await response;
-      if (revision == _revision) {
-        await start(passage: passage, continueReading: true);
-      }
-    } catch (error) {
-      if (revision == _revision) {
-        state = NarrationState(error: error.toString());
-      }
+      if (revision == _revision) await _finish(error: error.toString());
     }
   }
 
   Future<void> pauseResume() async {
+    final revision = _utterance;
+    if (revision == null || state.loading || _changingPause) return;
+    if (state.paused && _restartOnResume) {
+      return start(passage: _passage, continueReading: _continuous);
+    }
+    _changingPause = true;
+    final paused = state.paused;
     try {
-      final paused = state.status == 'paused';
-      await ref.read(speechServiceProvider).call(paused ? 'resume' : 'pause');
-      state = NarrationState(
-        status: paused ? 'playing' : 'paused',
-        text: state.text,
-        voices: state.voices,
+      await (paused ? _speech.resume() : _speech.pause());
+      if (revision != _revision) return;
+      state = state.withStatus(
+        paused ? NarrationStatus.playing : NarrationStatus.paused,
       );
     } catch (error) {
-      state = NarrationState(error: error.toString());
+      if (revision == _revision) await _finish(error: error.toString());
+    } finally {
+      if (revision == _revision) _changingPause = false;
     }
   }
 
-  Future<void> stop() async {
-    ++_revision;
-    _continuous = false;
-    if (!state.active && !_speaking) {
-      state = const NarrationState();
-      _passage = null;
-      return;
-    }
-    SpeechServiceFailure? failure;
+  Future<void> stop() => _finish();
+
+  Future<void> _finish({String? error}) async {
+    final revision = ++_revision;
+    _cancelPassage();
+    final stopNative = _utterance != null, clearAnchor = _passage != null;
+    _utterance = null;
+    _passage = null;
+    _continuous = _changingPause = _restartOnResume = false;
+    state = NarrationState(error: error);
     try {
-      await ref.read(speechServiceProvider).call('stop');
-    } on SpeechServiceFailure catch (error) {
-      failure = error;
-      debugPrint('Read Aloud could not stop its speech service: $error');
+      if (stopNative) await _speech.stop();
+    } on SpeechServiceFailure catch (failure) {
+      if (revision == _revision) {
+        state = NarrationState(error: error ?? failure.message);
+      }
+      debugPrint('Read Aloud could not stop its speech service: $failure');
     } finally {
-      _speaking = false;
-      _passage = null;
-      if (ref.mounted) state = NarrationState(error: failure?.message);
+      if (clearAnchor && revision == _revision) {
+        await _reader(ref).showSpeakingAnchor(null);
+      }
     }
-    if (!ref.mounted) return;
-    await ref.read(readerControllerProvider.notifier).send('speaking', {
-      'anchor': null,
-    });
   }
 
   Future<void> configure({String? voice, num? speed}) async {
+    final revision = _revision;
     await ref.read(appSettingsControllerProvider.notifier).update({
       if (voice != null) 'voice': voice,
       if (speed != null) 'speed': speed,
     });
-    if (state.active && _passage != null) {
-      final paused = state.status == 'paused';
-      await start(passage: _passage, continueReading: _continuous);
-      if (paused && state.status == 'playing') await pauseResume();
+    if (revision != _revision || _utterance == null || _passage == null) return;
+    // Starting audio and immediately pausing can leak the first syllable.
+    if (state.paused) {
+      _restartOnResume = true;
+      return;
     }
+    await start(passage: _passage, continueReading: _continuous);
   }
 
-  Future<List<String>> availableVoices() async {
-    return (await ref.read(speechServiceProvider).call('voices') as List)
-        .cast<String>()
-        .toSet()
-        .toList();
-  }
+  Future<List<String>> availableVoices() => _speech.voices();
 }
-
-final narrationControllerProvider =
-    NotifierProvider<NarrationController, NarrationState>(
-      NarrationController.new,
-    );

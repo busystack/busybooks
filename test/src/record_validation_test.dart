@@ -2,17 +2,18 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:busybooks/src/library/data/library_store.dart';
-import 'package:busybooks/src/library/data/cover_image.dart';
-import 'package:busybooks/src/library/domain/book.dart';
-import 'package:busybooks/src/library/application/collection_view_controller.dart';
-import 'package:busybooks/src/library/presentation/collection_screen.dart';
 import 'package:busybooks/src/app/app_theme.dart';
 import 'package:busybooks/src/app/system_accent.dart';
-import 'package:flutter/material.dart';
-import 'package:path/path.dart' as p;
-import 'package:flutter_test/flutter_test.dart';
+import 'package:busybooks/src/library/application/collection_view_controller.dart';
+import 'package:busybooks/src/library/data/cover_image.dart';
+import 'package:busybooks/src/library/data/library_store.dart';
 import 'package:busybooks/src/library/data/record_validation.dart';
+import 'package:busybooks/src/library/domain/book.dart';
+import 'package:busybooks/src/library/domain/book_edit.dart';
+import 'package:busybooks/src/library/presentation/collection_screen.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
 
 void main() {
   test('publication outline identities, page labels and destination rectangles are typed before restore', () {
@@ -127,17 +128,14 @@ void main() {
           p.join(dir.path, 'restored'),
         );
         try {
-          final opened = await store.call('openPath', {
-            'path': p.absolute('test/fixtures/text.pdf'),
-          }) as Map;
-          final id = (opened['books'] as List).single['id'];
-          final collection = await store.call('createCollection', {
-            'name': 'Validated',
-          }) as Map;
-          await store.call('addBooks', {
-            'collectionId': collection['id'],
-            'paths': [p.absolute('test/fixtures/text.pdf')],
-          });
+          final opened = await store.execute(
+            OpenPath(p.absolute('test/fixtures/text.pdf')),
+          );
+          final id = opened.books.single.id;
+          final collection = await store.execute(CreateCollection('Validated'));
+          await store.execute(
+            AddBooks(collection.id, [p.absolute('test/fixtures/text.pdf')]),
+          );
           final cover = libraryCover(
             Uint8List.fromList(
               utf8.encode(
@@ -146,24 +144,27 @@ void main() {
             ),
             'image/svg+xml',
           );
-          await store.call('updateBook', {
-            'id': id,
-            'changes': {
-              'read': 123,
-              'cover': cover,
-              'coverEdited': true,
-              'appearance': {'size': 24},
-            },
-          });
-          final path = p.join(dir.path, 'data.busybooks');
-          await store.call('backup', {'path': path, 'preferences': {}});
-          await restored.call('restore', path);
-          final value = await restored.call('openCollection', {
-            'id': collection['id'],
-          }) as Map;
-          restoredBook = Book(
-            (value['books'] as List).single.cast<String, dynamic>(),
+          final beforeEdit = await store.execute(LoadBook(id));
+          await store.execute(SaveReading.mark(id, at: 123));
+          await store.execute(UpdateBook(id, BookAppearance({'size': 24})));
+          await store.execute(
+            UpdateBook(
+              id,
+              BookProperties(
+                title: beforeEdit.title,
+                author: beforeEdit.author,
+                series: beforeEdit.series,
+                seriesOrder: beforeEdit.seriesOrder,
+                cover: cover,
+                coverEdited: true,
+              ),
+            ),
           );
+          final path = p.join(dir.path, 'data.busybooks');
+          await store.execute(CreateBackup(path, preferences: {}));
+          await restored.execute(RestoreBackup(path));
+          final value = await restored.execute(OpenCollection(collection.id));
+          restoredBook = value.books.single;
           expect(restoredBook.cover, cover);
           expect(restoredBook.read, 123);
           expect(restoredBook.added, greaterThan(0));

@@ -78,8 +78,6 @@ class _BusyBooksModalShortcutBoundaryState
               scopes: const {
                 BusyBooksCommandScope.application,
                 BusyBooksCommandScope.documentView,
-
-                BusyBooksCommandScope.sidebar,
               },
               intentFor: (_) => const DoNothingAndStopPropagationIntent(),
             ),

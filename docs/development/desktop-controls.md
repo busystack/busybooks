@@ -38,6 +38,53 @@ All BusyMark design symbols in this table refer to
 | Surfaces/status/loading | `BusyMarkSurface`, `BusyMarkGroupedSurface`, `BusyMarkStatusBox`, `BusyMarkBanner`, the reference workspace spelling dialog Yaru spinner and Writerside-template Yaru linear progress: semantic fills, themed shape and native card shadows, semantic action buttons | Retained; startup root now explicitly uses the semantic view fill |
 | Menus | `BusyMarkMenuButton`/header menu composition, with BusyBooks' existing `NativeMenuService` and GTK/Windows hosts | Commands, submenus, separators, checks/radio, disabled entries, icons and shortcut labels stay native. Presentation failure produces the existing notification; no Flutter menu fallback |
 
+## Command availability and shortcuts
+
+`AppCommandPolicy` evaluates the current route, workspace, search and reader
+state. A hidden command has no shortcut in that context. A disabled command
+can still appear in a menu and reserve its Flutter shortcut. The registry
+checks availability again before execution. Native document input prefers
+an enabled document command when a binding also has an application command.
+
+The reader forwards the DOM key, physical code, modifiers and repeat flag.
+Flutter resolves the logical key against the active keymap and honors each
+activator's repeat policy. Physical codes distinguish keypad keys and shifted
+punctuation. Typing, composition, selection and ordinary Tab traversal stay
+inside the publication. The native focus check and shortcut capture still
+apply before a command can run.
+
+`resolveKeymap` computes effective bindings and displaced defaults together.
+The shortcut editor checks its original settings snapshot before publishing
+an assignment. The latest save controls the retry banner. Retry writes the
+current settings so it preserves edits made after a failure.
+
+## Read Aloud
+
+Each spoken passage has an utterance ID. Speech Dispatcher message numbers
+and Windows SAPI stream numbers are scoped to the native adapter. Only a
+matching natural completion can advance continuous reading. Cancellation,
+replacement, a selected passage and the last page all end that sequence.
+Changing voice or speed while paused updates the saved settings immediately
+and restarts the same passage when playback resumes.
+
+The System choice restores the platform default. Linux opens a fresh
+Speech Dispatcher connection when leaving a named voice. Windows clears the
+SAPI voice token. Large voice catalogs open in ranges of up to 128 choices
+per menu so all variants remain reachable within the native menu limit.
+
+## Shared control boundaries
+
+Feature screens import `app/busybooks_design.dart`, which only exports public
+controls and styles. Libraries under `app/design/` import their dependencies
+directly. Tokens and semantic colors support higher-level controls. The toast
+overlay imports tokens, colors and header buttons directly, so native menus can
+report errors through the overlay without bringing the menu code back into it.
+
+The architecture test checks all design libraries for Flutter menu fallbacks.
+It also checks the application's imports and exports for cycles, including
+conditional branches. Flutter generates reciprocal imports for localizations,
+so only cycles entirely within the generated localization directory are exempt.
+
 ## Screen and consumer review
 
 Paths below are relative to `lib/src/`. The named constructions above apply to
@@ -48,7 +95,7 @@ all their normal, empty, loading, error and recovery branches.
 | `app/busybooks_app.dart`, `app/app_theme.dart`, `app/desktop_frame.dart`, `app/linux/*` | Stable router/window/overlay ownership retained. Header and window controls use shared HeaderIconButton/hint; theme geometry follows the reference semantic button, input and surface definitions |
 | `app/startup_failure.dart`, `app/busybooks_toast.dart` | Startup DialogShell with standard/suggested actions on explicit view fill; toast surface/action follows the exact reference above |
 | `app/busybooks_dialogs.dart`, `app/product_actions.dart`, `app/busybooks_main_menu.dart` | Properties, About, confirmations, file recovery, export, error and text prompts all use the shared modal route, DialogShell, semantic actions and grouped entries/rows; native main menu and header trigger |
-| `app/busybooks_about_dialog.dart`, `app/busybooks_design.dart:BusyBooksDialogIdentity` | About follows `busymark_dialogs.dart:_BusyMarkAboutDialog`, `_AboutVersionTag` and `busymark_dialog_identity.dart:BusyMarkInformationalDialog`/`BusyMarkDialogIdentity`: 420px shell, fixed untitled close bar, scrollable 16px content inset, centered 128px existing logo and bold headline, muted tagline, accent version pill and filled License/Website/Source-code action rows. The existing DialogShell supplies the same informational geometry; modal ownership is unchanged |
+| `app/busybooks_about_dialog.dart`, `app/design/dialogs.dart:BusyBooksDialogIdentity` | About follows `busymark_dialogs.dart:_BusyMarkAboutDialog`, `_AboutVersionTag` and `busymark_dialog_identity.dart:BusyMarkInformationalDialog`/`BusyMarkDialogIdentity`: 420px shell, fixed untitled close bar, scrollable 16px content inset, centered 128px existing logo and bold headline, muted tagline, accent version pill and filled License/Website/Source-code action rows. The existing DialogShell supplies the same informational geometry; modal ownership is unchanged |
 | `workspace/presentation/welcome_screen.dart` | Filled Create/Open groups, ActionRow, SidebarNavigationTile, StatusBox, native recent-item context menus and shared search/header controls |
 | `library/presentation/collection_screen.dart` | Grouped book cards/rows, shared sidebar and search controls, neutral PopupSelector for sort/view, semantic file actions and native Book menu; themed progress and status branches |
 | `book_workspace/presentation/book_header.dart`, `reading_location_control.dart`, `book_context_menu.dart`, `book_workspace_screen.dart` | Shared header and native book menu, read-only location, reader and navigation sidebar |

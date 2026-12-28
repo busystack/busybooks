@@ -2,9 +2,11 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:path/path.dart' as p;
+import 'package:busybooks/src/core/operation_failure.dart';
 import 'package:busybooks/src/library/data/comic_book.dart';
 import 'package:busybooks/src/library/data/library_store.dart';
+import 'package:busybooks/src/library/domain/book.dart';
+import 'package:path/path.dart' as p;
 
 Future<void> main(List<String> args) async {
   final root = await Directory.systemTemp.createTemp('busybooks-resources-');
@@ -37,7 +39,7 @@ Future<void> main(List<String> args) async {
         () => cancelled,
       );
     } catch (error) {
-      if (!error.toString().contains('cancelled')) rethrow;
+      if (FailureKind.classify(error) != FailureKind.cancelled) rethrow;
       rejected = true;
     } finally {
       timer.cancel();
@@ -76,15 +78,17 @@ Future<void> main(List<String> args) async {
       final store = await ReadingDataStore.open(p.join(root.path, 'profile'));
       final clock = Stopwatch()..start();
       try {
-        final workspace = await store.call('openPath', {
-              'path': p.absolute(args.single),
-            }) as Map,
-            book = (workspace['books'] as List).single as Map;
-        await store.call('prepare', {
-          'id': book['id'],
-          'path': book['path'],
-          'validationToken': book['validationToken'],
-        });
+        final workspace = await store.execute(
+              OpenPath(p.absolute(args.single)),
+            ),
+            book = workspace.books.single;
+        await store.execute(
+          PreparePublication(
+            book.id,
+            book.path,
+            validationToken: book.source.validationToken,
+          ),
+        );
         final size = await File(args.single).length();
         if (size <= 256 * 1024 * 1024) {
           throw StateError('This stress fixture does not cross the former cap');
@@ -94,7 +98,7 @@ Future<void> main(List<String> args) async {
             'status': 'passed',
             'operation': 'file-backed comic above former source cap',
             'sourceBytes': size,
-            'pages': book['pages'],
+            'pages': book.details.pages,
             'inspectionAndPreparationMs': clock.elapsedMilliseconds,
           }),
         );
@@ -111,26 +115,30 @@ Future<void> _workerCancellation(String root) async {
   final profile = p.join(root, 'worker-cancellation');
   final store = await ReadingDataStore.open(profile);
   try {
-    final baseline = await store.call('openPath', {
-          'path': p.absolute('test/fixtures/text.pdf'),
-        }) as Map,
-        book = (baseline['books'] as List).single as Map;
-    await store.call('putAnnotation', {
-      'id': 'annotation-cancellation-control',
-      'bookId': book['id'],
-      'annotationKind': 'bookmark',
-      'anchor': {'page': 0},
-      'text': '',
-      'note': 'Retained after cancelled comic preparation',
-      'reference': 'Page 1',
-      'color': 'yellow',
-      'created': 1,
-    });
+    final baseline = await store.execute(
+          OpenPath(p.absolute('test/fixtures/text.pdf')),
+        ),
+        book = baseline.books.single;
+    await store.execute(
+      InsertAnnotation(
+        ReadingAnnotation({
+          'id': 'annotation-cancellation-control',
+          'bookId': book.id,
+          'annotationKind': 'bookmark',
+          'anchor': {'page': 0},
+          'text': '',
+          'note': 'Retained after cancelled comic preparation',
+          'reference': 'Page 1',
+          'color': 'yellow',
+          'created': 1,
+        }),
+      ),
+    );
     var finished = false;
     final opening = store
-        .call('openPath', {
-          'path': p.absolute('test/fixtures/formats/comic-cancellable.cbr'),
-        })
+        .execute(
+          OpenPath(p.absolute('test/fixtures/formats/comic-cancellable.cbr')),
+        )
         .then<Object?>(
           (_) {
             finished = true;
@@ -159,21 +167,21 @@ Future<void> _workerCancellation(String root) async {
       }
       if (activeOutput) {
         cancellation.start();
-        await store.call('cancelPrepare');
+        await store.cancelPreparation();
         break;
       }
       await Future<void>.delayed(const Duration(milliseconds: 10));
     }
-    if (!cancellation.isRunning) await store.call('cancelPrepare');
+    if (!cancellation.isRunning) await store.cancelPreparation();
     final result = await opening.timeout(const Duration(seconds: 15));
     if (!cancellation.isRunning ||
         cancellation.elapsedMilliseconds > 2000 ||
         result == null ||
-        !result.toString().toLowerCase().contains('cancel')) {
+        FailureKind.classify(result) != FailureKind.cancelled) {
       throw StateError('Worker cancellation did not interrupt active CBR work');
     }
-    final saved = await store.call('annotations', book['id']) as List;
-    if (saved.single['note'] != 'Retained after cancelled comic preparation') {
+    final saved = await store.execute(LoadAnnotations(book.id));
+    if (saved.single.note != 'Retained after cancelled comic preparation') {
       throw StateError('Cancellation changed existing reading data');
     }
     final interrupted = await cache

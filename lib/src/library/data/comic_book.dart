@@ -8,6 +8,7 @@ import 'package:image/image.dart' as image;
 import 'package:path/path.dart' as p;
 import 'package:xml/xml.dart';
 
+import '../../core/operation_failure.dart';
 import '../../import_export/data/archive_guard.dart';
 import 'book_xml.dart';
 import 'cover_image.dart';
@@ -70,6 +71,7 @@ Future<List<Map<String, dynamic>>> _rarResources(
     stage.path,
   ], runInShell: false);
   var outputSize = 0, errorSize = 0;
+  var exceededBudget = false;
   String? protocolError;
   final entries = <Map<String, dynamic>>[], errors = StringBuffer();
   final stdoutDone = process.stdout
@@ -79,6 +81,7 @@ Future<List<Map<String, dynamic>>> _rarResources(
         if (cancelled()) return;
         outputSize += line.length;
         if (outputSize > 8 * 1024 * 1024 || entries.length >= 20000) {
+          exceededBudget = true;
           process.kill(ProcessSignal.sigkill);
           return;
         }
@@ -107,16 +110,28 @@ Future<List<Map<String, dynamic>>> _rarResources(
   final timer = Timer.periodic(const Duration(milliseconds: 25), (_) {
     if (cancelled()) process.kill(ProcessSignal.sigkill);
   });
-  final deadline = Timer(
-    const Duration(minutes: 3),
-    () => process.kill(ProcessSignal.sigkill),
-  );
+  final deadline = Timer(const Duration(minutes: 3), () {
+    exceededBudget = true;
+    process.kill(ProcessSignal.sigkill);
+  });
   try {
     final code = await process.exitCode;
     await Future.wait([stdoutDone, stderrDone]);
-    if (cancelled()) throw const FormatException('CBR preparation cancelled');
-    if (code != 0 || protocolError != null || outputSize > 8 * 1024 * 1024) {
-      throw FormatException(
+    if (cancelled()) throw const PublicationException.cancelled();
+    if (code != 0 || protocolError != null || exceededBudget) {
+      // Exit codes are owned by ComicError in native/comic_resource_policy.h.
+      final kind = exceededBudget
+          ? FailureKind.limit
+          : switch (code) {
+              3 => FailureKind.limit,
+              4 => FailureKind.protected,
+              5 => FailureKind.unsupported,
+              6 => FailureKind.diskFull,
+              7 => FailureKind.storage,
+              _ => FailureKind.damaged,
+            };
+      throw PublicationException(
+        kind,
         protocolError ??
             (errors.isEmpty
                 ? 'CBR decoding failed or exceeded its resource/time limit'
@@ -202,7 +217,10 @@ Future<Map<String, dynamic>> extractComic(
       entry['file'] = filename;
     }
   } else {
-    throw const FormatException('Unsupported comic format');
+    throw const PublicationException(
+      FailureKind.unsupported,
+      'Unsupported comic format',
+    );
   }
   final pages =
       entries
@@ -225,7 +243,10 @@ Future<Map<String, dynamic>> extractComic(
         (sum, entry) => sum + (entry['name'] as String).length,
       ) >
       4 * 1024 * 1024) {
-    throw const FormatException('Comic resource index limit exceeded');
+    throw const PublicationException(
+      FailureKind.limit,
+      'Comic resource index limit exceeded',
+    );
   }
   if (pages.isEmpty || pages.length > 10000) {
     throw const FormatException(
@@ -305,13 +326,14 @@ Future<Map<String, dynamic>> extractComic(
     }
   }
   for (var index = 0; index < pages.length; index++) {
-    if (cancelled()) throw const FormatException('Comic preparation cancelled');
+    if (cancelled()) throw const PublicationException.cancelled();
     final page = pages[index];
     final bytes = await File(p.join(stage.path, page['file'] as String))
         .readAsBytes();
     final header = boundedImageInfo(bytes, maximumPixels: comicPixels);
     if (header == null) {
-      throw FormatException(
+      throw PublicationException(
+        FailureKind.limit,
         'Comic page ${index + 1} is damaged or exceeds image limits (16000 per side, 32 million pixels)',
       );
     }
@@ -319,12 +341,14 @@ Future<Map<String, dynamic>> extractComic(
     if (decoder is! image.JpegDecoder &&
         decoder is! image.PngDecoder &&
         decoder is! image.WebPDecoder) {
-      throw FormatException(
+      throw PublicationException(
+        FailureKind.unsupported,
         'Unsupported comic page image encoding: ${page['name']}',
       );
     }
     if (info.numFrames > 1) {
-      throw FormatException(
+      throw PublicationException(
+        FailureKind.unsupported,
         'Animated comic pages are unsupported: ${page['name']}',
       );
     }
