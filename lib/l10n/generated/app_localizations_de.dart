@@ -453,6 +453,9 @@ class AppLocalizationsDe extends AppLocalizations {
   String get aboutTagline => 'Persönliche Bibliothek und Leseprogramm';
 
   @override
+  String get aboutAppInformation => 'App-Informationen';
+
+  @override
   String get aboutLicenseLabel => 'Lizenz';
 
   @override

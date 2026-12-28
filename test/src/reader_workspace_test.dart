@@ -182,37 +182,34 @@ void main() {
                   .color,
               Theme.of(tester.element(versionTag)).colorScheme.primary,
             );
-            final rows = find.descendant(
-              of: about,
-              matching: find.byType(BusyBooksActionRow),
-            );
-            expect(
-              tester.widgetList<BusyBooksActionRow>(rows).map((r) => r.title),
-              ['License', 'Website', 'Source code'],
-            );
+            final groups = tester
+                .widgetList<BusyBooksGroupedList>(
+                  find.descendant(
+                    of: about,
+                    matching: find.byType(BusyBooksGroupedList),
+                  ),
+                )
+                .toList();
+            expect(groups.map((group) => group.title), [
+              'App information',
+              'Source Code',
+            ]);
+            expect(groups.every((group) => group.filled), isTrue);
+            final appInfoRows = groups.first.children
+                .cast<BusyBooksActionRow>();
+            expect(appInfoRows.map((row) => row.title), ['License', 'Website']);
             expect(find.text('Apache License 2.0'), findsOneWidget);
-            expect(
-              tester
-                  .widget<BusyBooksGroupedList>(
-                    find.descendant(
-                      of: about,
-                      matching: find.byType(BusyBooksGroupedList),
-                    ),
-                  )
-                  .filled,
-              isTrue,
-            );
+            final sourceRow = groups.last.children.single as BusyBooksActionRow;
+            expect(sourceRow.title, 'busybooks · $busyBooksAppVersion');
             if (dismissal == 'escape') {
-              for (final label in ['License', 'Website', 'Source code']) {
-                await tester.tap(
-                  find.widgetWithText(BusyBooksActionRow, label),
-                );
+              for (final row in [...appInfoRows, sourceRow]) {
+                await tester.tap(find.byWidget(row));
                 await tester.pumpAndSettle();
               }
               expect(launched, [
                 'https://www.apache.org/licenses/LICENSE-2.0',
                 'https://busystack.org',
-                'https://github.com/busystack/busybooks/',
+                'https://github.com/busystack/busybooks',
               ]);
               tester.platformDispatcher.textScaleFactorTestValue = 1.6;
               tester.view.physicalSize = const Size(540, 600);
@@ -226,7 +223,7 @@ void main() {
                 const Offset(0, -500),
               );
               await tester.pumpAndSettle();
-              expect(find.text('Source code').hitTestable(), findsOneWidget);
+              expect(find.text('Source Code').hitTestable(), findsOneWidget);
               expect(
                 find
                     .descendant(

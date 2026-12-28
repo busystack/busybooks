@@ -449,6 +449,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get aboutTagline => 'Personal Library and Reader';
 
   @override
+  String get aboutAppInformation => 'App information';
+
+  @override
   String get aboutLicenseLabel => 'License';
 
   @override
@@ -458,7 +461,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get aboutWebsite => 'Website';
 
   @override
-  String get aboutSourceCode => 'Source code';
+  String get aboutSourceCode => 'Source Code';
 
   @override
   String get accessibility => 'Accessibility';

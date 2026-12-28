@@ -933,6 +933,12 @@ abstract class AppLocalizations {
   /// **'Personal Library and Reader'**
   String get aboutTagline;
 
+  /// No description provided for @aboutAppInformation.
+  ///
+  /// In en, this message translates to:
+  /// **'App information'**
+  String get aboutAppInformation;
+
   /// No description provided for @aboutLicenseLabel.
   ///
   /// In en, this message translates to:
@@ -954,7 +960,7 @@ abstract class AppLocalizations {
   /// No description provided for @aboutSourceCode.
   ///
   /// In en, this message translates to:
-  /// **'Source code'**
+  /// **'Source Code'**
   String get aboutSourceCode;
 
   /// No description provided for @accessibility.
