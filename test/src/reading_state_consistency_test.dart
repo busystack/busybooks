@@ -20,6 +20,7 @@ import 'package:busybooks/src/workspace/workspace_model.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
 
 import '../support/annotation_store_gate.dart';
 
@@ -40,8 +41,10 @@ void main() {
     return failed.future;
   }
 
-  final epub = File('test/fixtures/reflowable.epub').absolute.path;
-  final pdf = File('test/fixtures/text.pdf').absolute.path;
+  final epub = File(p.join('test', 'fixtures', 'reflowable.epub'))
+      .resolveSymbolicLinksSync();
+  final pdf = File(p.join('test', 'fixtures', 'text.pdf'))
+      .resolveSymbolicLinksSync();
   setUp(() async {
     root = await Directory.systemTemp.createTemp('busybooks-state-');
     db = _Store(await ReadingDataStore.open(root.path));
@@ -355,7 +358,11 @@ void main() {
   test(
     'Book search verifies an accessible secondary location on activation',
     () async {
-      final copy = await File(epub).copy('${root.path}/preferred.epub');
+      final preferred = p.join(
+        await root.resolveSymbolicLinks(),
+        'preferred.epub',
+      );
+      final copy = await File(epub).copy(preferred);
       final first = await workspace.openPath(epub);
       await workspace.openPath(copy.path);
       await copy.delete();
@@ -370,7 +377,7 @@ void main() {
       final result = await db.execute(SearchRecords(search));
       final hit = result.results.single.book;
       expect(hit.id, saved.id);
-      expect(hit.path, copy.path);
+      expect(hit.path, preferred);
       final prepared = await workspace.prepareBook(hit);
       expect(prepared.id, saved.id);
       expect(prepared.path, epub);
@@ -855,7 +862,8 @@ void main() {
   });
 
   test('an oversized settings file is preserved before replacement', () async {
-    final path = '${root.path}/settings.json';
+    const filename = 'settings.json';
+    final path = p.join(root.path, filename);
     final settings = JsonFileLocalSettingsStore(path);
     await File(path).writeAsString(' ' * (4194304 + 1));
     final startup = await StartupAppSettings.load(settings);
@@ -864,7 +872,7 @@ void main() {
     expect(
       root
           .listSync()
-          .where((f) => f.path.startsWith('$path.damaged-'))
+          .where((f) => p.basename(f.path).startsWith('$filename.damaged-'))
           .single
           .statSync()
           .size,

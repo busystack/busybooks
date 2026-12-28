@@ -10,6 +10,7 @@ import 'package:busybooks/src/workspace/workspace_model.dart';
 import 'package:busybooks/src/workspace/workspace_service.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
 
 void main() {
   test('book and annotation snapshots own deeply immutable locations', () {
@@ -240,17 +241,21 @@ void main() {
     });
 
     test('the worker preserves typed opening failures for individual and batch imports', () async {
-      final misleading = await File('test/fixtures/damaged.pdf')
-          .copy('${root.path}/encrypted resource limit cancelled.pdf');
+      final directory = await root.resolveSymbolicLinks();
+      final misleading = await File(p.join('test', 'fixtures', 'damaged.pdf'))
+          .copy(p.join(directory, 'encrypted resource limit cancelled.pdf'));
       final rejected = {
         misleading.path: FailureKind.damaged,
-        File('test/fixtures/protected.epub').absolute.path:
+        await File(p.join('test', 'fixtures', 'protected.epub'))
+                .resolveSymbolicLinks():
             FailureKind.protected,
-        File('test/fixtures/formats/comic-animated.cbz').absolute.path:
+        await File(p.join('test', 'fixtures', 'formats', 'comic-animated.cbz'))
+                .resolveSymbolicLinks():
             FailureKind.unsupported,
-        File('test/fixtures/formats/comic-dimensions.cbz').absolute.path:
-            FailureKind.limit,
-        '${root.path}/absent.pdf': FailureKind.missing,
+        await File(
+          p.join('test', 'fixtures', 'formats', 'comic-dimensions.cbz'),
+        ).resolveSymbolicLinks(): FailureKind.limit,
+        p.join(directory, 'absent.pdf'): FailureKind.missing,
       };
       for (final entry in rejected.entries) {
         await expectLater(
