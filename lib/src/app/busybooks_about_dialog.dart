@@ -4,6 +4,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../platform/app_platform.dart';
 import 'app_metadata.dart';
 import 'busybooks_design.dart';
 import 'busybooks_dialogs.dart';
@@ -47,6 +48,13 @@ class _BusyBooksAboutDialog extends StatelessWidget {
     return BusyBooksDialogShell(
       title: l.aboutBusyBooks,
       maxWidth: 420,
+      actions: [
+        if (isIPad)
+          BusyBooksDialogButton(
+            label: l.close,
+            onPressed: () => Navigator.pop(context),
+          ),
+      ],
       header: BusyBooksDialogTitleBar(closeSemanticLabel: l.close),
       children: [
         BusyBooksDialogIdentity(

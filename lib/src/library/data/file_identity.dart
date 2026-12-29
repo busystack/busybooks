@@ -67,7 +67,10 @@ void syncDirectory(String directory) {
     'close',
   );
   final name = directory.toNativeUtf8();
-  final fd = open(name, 0x10000);
+  // Linux arm64 uses 040000 (octal) for O_DIRECTORY. The x86 value
+  // 0200000 requests O_DIRECT there and prevents fsync of the directory.
+  final directoryFlag = Abi.current() == Abi.linuxArm64 ? 0x4000 : 0x10000;
+  final fd = open(name, directoryFlag);
   try {
     if (fd < 0 || fsync(fd) != 0) {
       throw FileSystemException(

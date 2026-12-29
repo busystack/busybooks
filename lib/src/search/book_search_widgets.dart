@@ -6,8 +6,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../app/busybooks_design.dart';
 import '../app/app_navigation.dart';
+import '../app/busybooks_design.dart';
 import '../app/busybooks_glyphs.dart';
 import '../app/busybooks_search_field.dart';
 import '../app/busybooks_toast.dart';
@@ -15,9 +15,10 @@ import '../app/command_registry.dart';
 import '../app/localization.dart';
 import '../app/product_actions.dart';
 import '../book_workspace/application/book_presentation.dart';
+import '../book_workspace/presentation/book_navigation.dart';
 import '../library/application/collection_view_controller.dart';
 import '../library/domain/book.dart';
-import '../book_workspace/presentation/book_navigation.dart';
+import '../platform/app_platform.dart';
 import '../reading/application/reader_controller.dart';
 import 'book_search_session.dart';
 
@@ -880,6 +881,7 @@ class BookSearchSidebarHost extends ConsumerWidget {
   final Widget child;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    if (!hasDesktopHost) return child;
     final active = ref.watch(bookSearchSessionProvider.select((s) => s.active));
     ref.listen(
       bookSearchSessionProvider.select((s) => s.active),

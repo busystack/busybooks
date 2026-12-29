@@ -23,6 +23,19 @@ class AtomicFileWriter {
     Future<void> Function(File)? writeStaged,
     FutureOr<bool> Function(String replacedPath)? acceptReplaced,
   }) async {
+    // Darwin rename(2) replaces a name atomically on the same filesystem.
+    // Only the plain, app-owned byte writer has this contract. External
+    // exports require no-replace or validated exchange semantics.
+    final darwin = Platform.isIOS || Platform.isMacOS;
+    if (darwin &&
+        (!overwrite ||
+            acceptReplaced != null ||
+            validateTarget != null ||
+            writeStaged != null)) {
+      throw UnsupportedError(
+        'External file publication requires a desktop host',
+      );
+    }
     final absoluteTarget = p.normalize(p.absolute(targetPath));
     final parent = Directory(p.dirname(absoluteTarget));
     if (!await parent.exists()) {
@@ -60,8 +73,8 @@ class AtomicFileWriter {
         );
         return;
       }
-      if (!Platform.isLinux) {
-        throw UnsupportedError('BusyBooks supports Linux and Windows');
+      if (!Platform.isLinux && !darwin) {
+        throw UnsupportedError('Unsupported atomic file platform');
       }
       if (overwrite) {
         final targetType = await FileSystemEntity.type(
@@ -173,8 +186,9 @@ class AtomicFileWriter {
         if (!preserveStagedFile && await stagingDirectory.exists()) {
           await stagingDirectory.delete();
         }
-      } on Object {
+      } on Object catch (error) {
         // Cleanup must not hide the write result.
+        stderr.writeln('Failed to remove the staging directory: $error');
       }
     }
   }
@@ -197,8 +211,9 @@ class AtomicFileWriter {
       if (await file.exists()) {
         await file.delete();
       }
-    } on Object {
+    } on Object catch (error) {
       // Cleanup must not hide the write result.
+      stderr.writeln('Failed to remove the staged file: $error');
     }
   }
 }

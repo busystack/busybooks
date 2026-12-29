@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:yaru/yaru.dart';
 
+import '../../platform/app_platform.dart';
 import 'material.dart';
 import 'native_menu.dart';
 
@@ -132,7 +133,7 @@ class _BusyBooksGroupedTextEntryState extends State<BusyBooksGroupedTextEntry> {
   @override
   Widget build(BuildContext context) {
     final row = _buildRow(context);
-    if (!widget.enabled || widget.onSubmitted == null) {
+    if (!hasDesktopHost || !widget.enabled || widget.onSubmitted == null) {
       return row;
     }
     // Linux physical key events are not always translated into the text-input
@@ -198,12 +199,13 @@ class _BusyBooksGroupedTextEntryState extends State<BusyBooksGroupedTextEntry> {
   }
 }
 
-/// Text editing keeps Flutter's editing actions, but uses the same desktop menu
-/// host as every other application command. No adaptive Material toolbar opens.
+/// Desktop editing uses the native menu host. iPad uses the adaptive selection toolbar.
 Widget busyBooksTextContextMenu(
   BuildContext context,
   EditableTextState editable,
-) => _BusyBooksTextContextMenu(editable: editable);
+) => isIPad
+    ? AdaptiveTextSelectionToolbar.editableText(editableTextState: editable)
+    : _BusyBooksTextContextMenu(editable: editable);
 
 class _BusyBooksTextContextMenu extends StatefulWidget {
   const _BusyBooksTextContextMenu({required this.editable});

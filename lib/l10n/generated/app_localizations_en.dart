@@ -534,6 +534,17 @@ class AppLocalizationsEn extends AppLocalizations {
   String get startupFailed => 'Reading data could not be opened';
 
   @override
+  String get iPadStartupRecovery =>
+      'Your reading data has been preserved. If it is in use, wait a moment and tap Retry. If the problem continues, check the available storage on this iPad.';
+
+  @override
+  String get noRecentCollections =>
+      'Recently opened collections will appear here.';
+
+  @override
+  String get emptyCollectionSummary => 'This collection has no books.';
+
+  @override
   String get startupRecovery =>
       'Your existing files have been preserved. Check permissions or close another BusyBooks instance, then retry. To recover damaged reading data, start with an empty BUSYBOOKS_PROFILE and restore a reading-data backup in Settings.';
 

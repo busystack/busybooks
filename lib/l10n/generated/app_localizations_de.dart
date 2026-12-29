@@ -539,6 +539,17 @@ class AppLocalizationsDe extends AppLocalizations {
   String get startupFailed => 'Lesedaten konnten nicht geöffnet werden';
 
   @override
+  String get iPadStartupRecovery =>
+      'Ihre Lesedaten bleiben erhalten. Falls sie gerade verwendet werden, warten Sie kurz und tippen Sie auf „Erneut versuchen“. Prüfen Sie bei anhaltenden Problemen den freien Speicherplatz auf diesem iPad.';
+
+  @override
+  String get noRecentCollections =>
+      'Zuletzt geöffnete Sammlungen erscheinen hier.';
+
+  @override
+  String get emptyCollectionSummary => 'Diese Sammlung enthält keine Bücher.';
+
+  @override
   String get startupRecovery =>
       'Ihre vorhandenen Dateien bleiben erhalten. Prüfen Sie Berechtigungen oder schließen Sie eine andere BusyBooks-Instanz und versuchen Sie es erneut. Starten Sie zur Wiederherstellung beschädigter Lesedaten mit einem leeren BUSYBOOKS_PROFILE und stellen Sie eine Lesedatensicherung in den Einstellungen wieder her.';
 

@@ -3,6 +3,7 @@
 import 'package:flutter/widgets.dart';
 import 'package:yaru/yaru.dart';
 
+import '../../platform/app_platform.dart';
 import 'colors.dart';
 import 'material.dart';
 import 'surfaces.dart';
@@ -34,6 +35,18 @@ class BusyBooksDialogTitleBar extends StatelessWidget {
     final theme = Theme.of(context);
     final colors = BusyBooksSurfaceColors.of(context);
     final dialogSurface = busyBooksDialogSurfaceColor(context);
+    if (isIPad) {
+      return title == null
+          ? const SizedBox.shrink()
+          : Padding(
+              padding: const EdgeInsets.all(BusyBooksSpacing.md),
+              child: DefaultTextStyle(
+                style: theme.textTheme.titleMedium!,
+                textAlign: TextAlign.center,
+                child: title!,
+              ),
+            );
+    }
     return Theme(
       data: theme.copyWith(
         appBarTheme: theme.appBarTheme.copyWith(
@@ -120,6 +133,44 @@ class BusyBooksDialogShell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final dialogSurface = busyBooksDialogSurfaceColor(context);
+    final body = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: children,
+    );
+    final content = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        header ??
+            BusyBooksDialogTitleBar(title: Text(title), closable: closable),
+        if (isIPad)
+          Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: BusyBooksSpacing.lg,
+            ),
+            child: body,
+          )
+        else
+          Flexible(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(BusyBooksSpacing.lg),
+              child: body,
+            ),
+          ),
+        if (actions.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.all(BusyBooksSpacing.lg),
+            child: OverflowBar(
+              alignment: MainAxisAlignment.end,
+              overflowAlignment: OverflowBarAlignment.end,
+              spacing: BusyBooksSpacing.sm,
+              overflowSpacing: BusyBooksSpacing.sm,
+              children: actions,
+            ),
+          ),
+      ],
+    );
     return Semantics(
       scopesRoute: true,
       namesRoute: true,
@@ -128,43 +179,17 @@ class BusyBooksDialogShell extends StatelessWidget {
       child: BusyBooksSurfaceScope(
         role: BusyBooksSurfaceRole.dialog,
         child: Dialog(
+          insetPadding: isIPad
+              ? const EdgeInsets.all(BusyBooksSpacing.sm)
+              : null,
           backgroundColor: dialogSurface,
           surfaceTintColor: dialogSurface,
           clipBehavior: Clip.antiAlias,
           child: ConstrainedBox(
             constraints: BoxConstraints(maxWidth: maxWidth),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                header ??
-                    BusyBooksDialogTitleBar(
-                      title: Text(title),
-                      closable: closable,
-                    ),
-                Flexible(
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.all(BusyBooksSpacing.lg),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: children,
-                    ),
-                  ),
-                ),
-                if (actions.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.all(BusyBooksSpacing.lg),
-                    child: OverflowBar(
-                      alignment: MainAxisAlignment.end,
-                      overflowAlignment: OverflowBarAlignment.end,
-                      spacing: BusyBooksSpacing.sm,
-                      overflowSpacing: BusyBooksSpacing.sm,
-                      children: actions,
-                    ),
-                  ),
-              ],
-            ),
+            // On iPad the keyboard can leave less room than the header
+            // and buttons alone. Let the entire form scroll into reach.
+            child: isIPad ? SingleChildScrollView(child: content) : content,
           ),
         ),
       ),

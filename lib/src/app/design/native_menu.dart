@@ -6,12 +6,17 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import '../../platform/app_platform.dart';
 import '../../platform/native_menu_service.dart';
 import '../busybooks_glyphs.dart';
 import '../busybooks_toast.dart';
+import '../ipad_menu.dart';
 import '../localization.dart';
 import 'material.dart';
+import 'menu_entry.dart';
 import 'tokens.dart';
+
+export 'menu_entry.dart';
 
 /// Owns one host-toolkit menu presentation.
 final class BusyBooksMenuSession {
@@ -54,8 +59,8 @@ class BusyBooksMenuHostScope extends InheritedWidget {
       service != oldWidget.service;
 }
 
-/// Presents menus, including nested submenus, through the desktop toolkit.
-/// Presentation failure is reported through the application notification host.
+/// Desktop menus use the native toolkit. Only the iPad runner uses the
+/// touch popup presenter, independent of desktop presentation failures.
 Future<T?> showBusyBooksMenu<T>({
   required BuildContext context,
   required List<PopupMenuEntry<T>> items,
@@ -88,6 +93,7 @@ Future<T?> showBusyBooksMenu<T>({
   final anchor =
       anchorRect ??
       _busyBooksMenuAnchorRect(anchorContext ?? context, anchorPoint);
+  if (isIPad) return showIPadMenu(context, anchor, itemSnapshot);
   final iconSize =
       (BusyBooksSizes.iconSm * MediaQuery.devicePixelRatioOf(context))
           .round()
@@ -290,54 +296,6 @@ class BusyBooksSubmenuItem<T> extends PopupMenuEntry<T> {
 class _BusyBooksSubmenuItemState<T> extends State<BusyBooksSubmenuItem<T>> {
   @override
   Widget build(BuildContext context) => Text(widget.label);
-}
-
-/// Typed command metadata consumed only by the desktop menu serializer.
-/// No Flutter Material menu row is built from this entry.
-class BusyBooksPopupMenuItem<T> extends PopupMenuEntry<T> {
-  const BusyBooksPopupMenuItem({
-    super.key,
-    required T value,
-    required String label,
-    IconData? icon,
-    Color? iconColor,
-    String? shortcut,
-    this.gtkAccelerator,
-    this.enabled = true,
-    bool checked = false,
-    bool trailingCheck = false,
-    bool mutuallyExclusive = true,
-  }) : label = label,
-       menuValue = value,
-       icon = icon,
-       iconColor = iconColor,
-       shortcut = shortcut,
-       checked = checked,
-       trailingCheck = trailingCheck,
-       mutuallyExclusive = mutuallyExclusive;
-
-  final String label;
-  final T menuValue;
-  final IconData? icon;
-  final Color? iconColor;
-  final String? shortcut;
-  final String? gtkAccelerator;
-  final bool enabled;
-  final bool checked;
-  final bool trailingCheck;
-  final bool mutuallyExclusive;
-  @override
-  double get height => 0;
-  @override
-  bool represents(T? value) => value == menuValue;
-  @override
-  State<BusyBooksPopupMenuItem<T>> createState() =>
-      _BusyBooksMenuMetadataState<T>();
-}
-
-class _BusyBooksMenuMetadataState<T> extends State<BusyBooksPopupMenuItem<T>> {
-  @override
-  Widget build(BuildContext context) => const SizedBox.shrink();
 }
 
 /// Whether [event] is the standard desktop request for an item context menu.

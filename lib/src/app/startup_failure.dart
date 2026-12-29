@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../../l10n/generated/app_localizations.dart';
+import '../platform/app_platform.dart';
 import 'app_locale.dart';
 import 'app_theme.dart';
 import 'busybooks_design.dart';
@@ -13,7 +14,7 @@ import 'localization.dart';
 import 'system_accent.dart';
 
 // A failed profile open must leave the user's data intact and explain recovery.
-class BusyBooksStartupFailure extends StatelessWidget {
+class BusyBooksStartupFailure extends StatefulWidget {
   const BusyBooksStartupFailure({
     super.key,
     required this.error,
@@ -21,6 +22,23 @@ class BusyBooksStartupFailure extends StatelessWidget {
   });
   final Object error;
   final Future<void> Function() retry;
+
+  @override
+  State<BusyBooksStartupFailure> createState() => _StartupFailureState();
+}
+
+class _StartupFailureState extends State<BusyBooksStartupFailure> {
+  bool _retrying = false;
+
+  Future<void> _retry() async {
+    if (_retrying) return;
+    setState(() => _retrying = true);
+    try {
+      await widget.retry();
+    } finally {
+      if (mounted) setState(() => _retrying = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) => ProviderScope(
@@ -40,29 +58,35 @@ class BusyBooksStartupFailure extends StatelessWidget {
       ),
       home: BusyBooksToastOverlay(
         child: Builder(
-          builder: (context) => desktopWindowHost(
+          builder: (context) => applicationFrame(
             Material(
               color: BusyBooksSurfaceColors.of(context).view,
               child: Center(
                 child: BusyBooksDialogShell(
                   title: context.l10n.startupFailed,
+                  closable: hasDesktopHost,
                   actions: [
-                    BusyBooksDialogButton(
-                      label: context.l10n.close,
-                      onPressed: () => windowManager.close(),
-                    ),
+                    if (hasDesktopHost)
+                      BusyBooksDialogButton(
+                        label: context.l10n.close,
+                        onPressed: () => windowManager.close(),
+                      ),
                     BusyBooksDialogButton(
                       label: context.l10n.retry,
                       suggested: true,
-                      onPressed: retry,
+                      onPressed: _retrying ? null : _retry,
                     ),
                   ],
                   children: [
-                    Text(context.l10n.startupRecovery),
+                    Text(
+                      isIPad
+                          ? context.l10n.iPadStartupRecovery
+                          : context.l10n.startupRecovery,
+                    ),
                     const SizedBox(height: BusyBooksSpacing.md),
                     SelectableText(
                       contextMenuBuilder: busyBooksTextContextMenu,
-                      failureMessage(context.l10n, error),
+                      failureMessage(context.l10n, widget.error),
                     ),
                   ],
                 ),

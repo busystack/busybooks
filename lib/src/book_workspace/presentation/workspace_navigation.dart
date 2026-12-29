@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../annotations/application/annotation_drafts.dart';
 import '../../library/domain/book.dart';
+import '../../platform/app_platform.dart';
 import '../../reading/application/reader_controller.dart';
 import '../../workspace/workspace_controller.dart';
 import '../../workspace/workspace_model.dart';
@@ -134,6 +135,7 @@ final class WorkspaceNavigation {
     AnnotationOpenRequest? incomingAnnotation,
   }) async {
     if (!await validate()) return false;
+    if (!hasDesktopHost) return activate();
     await container.read(annotationDraftsProvider.notifier).flush();
     if (!await validate()) return false;
     final source = guard.location, previous = reader.stateBookId;
@@ -161,9 +163,11 @@ final class WorkspaceNavigation {
   /// Settings and the collection view retain the reader for a return trip.
   Future<void> leaveReader(Uri target) => workspace.navigate(() async {
     if (!guard.current) return;
-    await reader.flush();
-    if (!guard.current) return;
-    await container.read(narrationControllerProvider.notifier).stop();
+    if (hasDesktopHost) {
+      await reader.flush();
+      if (!guard.current) return;
+      await container.read(narrationControllerProvider.notifier).stop();
+    }
     guard.go(target);
   });
 }

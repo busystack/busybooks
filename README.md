@@ -2,7 +2,11 @@
 
 A book reader for Linux and Windows.
 
-Features:
+The [iPadOS development build](docs/development/ipados.md) supports Home,
+application settings and database collections. Opening and reading books on
+iPad are still pending.
+
+## Desktop features
 
 - **Open Book** reads original PDF, EPUB 2/3, FB2, CBZ and CBR files directly.
   FB2 accepts `.fb2`, `.fb2.zip` and `.fbz`; DRM-free `.kepub.epub` uses the EPUB reader.
@@ -121,5 +125,6 @@ reading-data database. See [storage.md](docs/development/storage.md).
 - [Reader engines and content boundary](docs/development/readers.md)
 - [Books, database collections, backup and recovery](docs/development/storage.md)
 - [Windows development and packaging](docs/development/windows.md)
+- [iPadOS setup, supported features and verification](docs/development/ipados.md)
 - [Known issues and qualification limits](docs/development/known-issues.md)
 - [Third-party sources](NOTICE) and licenses under `assets/reader/vendor` and `native/vendor`

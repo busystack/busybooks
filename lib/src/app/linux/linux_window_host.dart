@@ -8,9 +8,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:yaru/yaru.dart';
 
-import '../localization.dart';
+import '../../platform/app_platform.dart';
 import '../../platform/gtk_window_preferences_service.dart';
 import '../busybooks_design.dart';
+import '../localization.dart';
 import '../window_control_service.dart';
 
 /// Shared dimensions for Flutter-owned Linux chrome.
@@ -458,6 +459,7 @@ class LinuxTitlebarGestureRegion extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (isIPad) return child;
     if (LinuxWindowMetricsScope.of(context).platform ==
         TargetPlatform.windows) {
       return GestureDetector(

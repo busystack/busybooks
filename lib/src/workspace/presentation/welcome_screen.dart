@@ -9,12 +9,13 @@ import '../../app/busybooks_design.dart';
 import '../../app/busybooks_glyphs.dart';
 import '../../app/busybooks_main_menu.dart';
 import '../../app/command_registry.dart';
+import '../../app/failure_messages.dart';
 import '../../app/linux/linux_header_style.dart';
 import '../../app/linux/linux_page_frame.dart';
 import '../../app/localization.dart';
-import '../../app/failure_messages.dart';
 import '../../app/product_actions.dart';
 import '../../book_workspace/presentation/book_navigation.dart';
+import '../../platform/app_platform.dart';
 import '../../search/book_search_session.dart';
 import '../../search/book_search_widgets.dart';
 import '../workspace_controller.dart';
@@ -25,7 +26,12 @@ class WelcomeScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final data = ref.watch(workspaceControllerProvider), l = context.l10n;
-    final search = ref.watch(bookSearchSessionProvider);
+    final recent = hasDesktopHost
+        ? data.recent
+        : data.recent.where((resource) => !resource.isBook);
+    final search = hasDesktopHost
+        ? ref.watch(bookSearchSessionProvider)
+        : const BookSearchState();
     final narrow =
         MediaQuery.sizeOf(context).width <
         BusyBooksSizes.workspaceSidebarBreakpoint;
@@ -52,12 +58,14 @@ class WelcomeScreen extends ConsumerWidget {
               Expanded(
                 child: BusyBooksSidebarNavigation(
                   children: [
-                    if (data.recent.isEmpty)
+                    if (recent.isEmpty)
                       Padding(
                         padding: BusyBooksInsets.sectionLabel,
-                        child: Text(l.noRecent),
+                        child: Text(
+                          isIPad ? l.noRecentCollections : l.noRecent,
+                        ),
                       ),
-                    for (final resource in data.recent)
+                    for (final resource in recent)
                       _recentRow(
                         context,
                         ref,
@@ -87,20 +95,28 @@ class WelcomeScreen extends ConsumerWidget {
               : BusyBooksLinuxHeaderTitle(l.appTitle),
           trailing: BusyBooksLinuxHeaderControlGroup(
             children: [
-              BusyBooksHeaderIconButton(
-                tooltip: l.search,
-                shortcut:
-                    registry?[BusyBooksCommandIds.searchHome]?.shortcut?.label,
-                icon: BusyBooksGlyphs.search,
-                selected: search.active,
-                onPressed: () {
-                  if (ref.read(bookSearchSessionProvider).active) {
-                    ref.read(bookSearchSessionProvider.notifier).close();
-                  } else {
-                    registry?.execute(BusyBooksCommandIds.searchHome);
-                  }
-                },
-              ),
+              if (hasDesktopHost)
+                BusyBooksHeaderIconButton(
+                  tooltip: l.search,
+                  shortcut: registry?[BusyBooksCommandIds.searchHome]
+                      ?.shortcut
+                      ?.label,
+                  icon: BusyBooksGlyphs.search,
+                  selected: search.active,
+                  onPressed: () {
+                    if (ref.read(bookSearchSessionProvider).active) {
+                      ref.read(bookSearchSessionProvider.notifier).close();
+                    } else {
+                      registry?.execute(BusyBooksCommandIds.searchHome);
+                    }
+                  },
+                ),
+              if (isIPad)
+                BusyBooksHeaderIconButton(
+                  tooltip: l.settings,
+                  icon: BusyBooksGlyphs.settings,
+                  onPressed: () => openSettings(context, ref),
+                ),
               const BusyBooksMainMenuButton(),
             ],
           ),
@@ -115,22 +131,31 @@ class WelcomeScreen extends ConsumerWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  if (isIPad) ...[
+                    const SizedBox(height: BusyBooksSpacing.lg),
+                    Image.asset(
+                      'assets/branding/busybooks_logo.png',
+                      height: 88,
+                      excludeFromSemantics: true,
+                    ),
+                  ],
                   BusyBooksGroupedList(
                     title: l.open,
                     filled: true,
                     children: [
-                      BusyBooksActionRow(
-                        key: const ValueKey('welcome-open-book'),
-                        title: l.openBook,
-                        subtitle: l.openBookHelp,
-                        leading: const Icon(BusyBooksGlyphs.document),
-                        trailing: Icon(
-                          BusyBooksGlyphs.forwardFor(
-                            Directionality.of(context),
+                      if (hasDesktopHost)
+                        BusyBooksActionRow(
+                          key: const ValueKey('welcome-open-book'),
+                          title: l.openBook,
+                          subtitle: l.openBookHelp,
+                          leading: const Icon(BusyBooksGlyphs.document),
+                          trailing: Icon(
+                            BusyBooksGlyphs.forwardFor(
+                              Directionality.of(context),
+                            ),
                           ),
+                          onTap: () => openPaths(context, ref),
                         ),
-                        onTap: () => openPaths(context, ref),
-                      ),
                       BusyBooksActionRow(
                         key: const ValueKey('welcome-open-collection'),
                         title: l.openCollection,
@@ -145,15 +170,16 @@ class WelcomeScreen extends ConsumerWidget {
                       ),
                     ],
                   ),
-                  const SizedBox(height: BusyBooksSpacing.lg),
+                  if (hasDesktopHost)
+                    const SizedBox(height: BusyBooksSpacing.lg),
                   BusyBooksGroupedList(
-                    title: l.createCollection,
+                    title: isIPad ? null : l.createCollection,
                     filled: true,
                     children: [
                       BusyBooksActionRow(
                         key: const ValueKey('welcome-create-collection'),
                         title: l.createCollection,
-                        subtitle: l.createCollectionHelp,
+                        subtitle: isIPad ? null : l.createCollectionHelp,
                         leading: const Icon(BusyBooksGlyphs.add),
                         trailing: Icon(
                           BusyBooksGlyphs.forwardFor(
@@ -178,13 +204,14 @@ class WelcomeScreen extends ConsumerWidget {
                       ),
                     ),
                   ],
-                  for (final operation in data.moves)
-                    BusyBooksActionRow(
-                      title: l.pendingMove,
-                      subtitle:
-                          '${operation.source} → ${operation.destination} · ${operation.stage}',
-                      onTap: () => resumeMove(context, ref, operation),
-                    ),
+                  if (hasDesktopHost)
+                    for (final operation in data.moves)
+                      BusyBooksActionRow(
+                        title: l.pendingMove,
+                        subtitle:
+                            '${operation.source} → ${operation.destination} · ${operation.stage}',
+                        onTap: () => resumeMove(context, ref, operation),
+                      ),
                   if (data.error != null) ...[
                     const SizedBox(height: BusyBooksSpacing.lg),
                     BusyBooksStatusBox(

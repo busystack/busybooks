@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/widgets.dart';
 import 'package:window_manager/window_manager.dart';
 
+import '../platform/app_platform.dart';
 import 'busybooks_design.dart';
 import 'busybooks_glyphs.dart';
 import 'localization.dart';
@@ -87,6 +88,20 @@ class _WindowsWindowHostState extends State<WindowsWindowHost>
   );
 }
 
-Widget desktopWindowHost(Widget child) => Platform.isLinux
-    ? LinuxWindowHost(child: child)
-    : WindowsWindowHost(child: child);
+Widget applicationFrame(Widget child) {
+  if (isIPad) {
+    return Builder(
+      builder: (context) => ColoredBox(
+        color: BusyBooksSurfaceColors.of(context).view,
+        // When a floating window touches the screen's top edge, the window
+        // controls sit below the status bar. Reserve both rows independently.
+        child: SafeArea(
+          child: Padding(padding: const EdgeInsets.only(top: 44), child: child),
+        ),
+      ),
+    );
+  }
+  if (Platform.isLinux) return LinuxWindowHost(child: child);
+  if (Platform.isWindows) return WindowsWindowHost(child: child);
+  return child;
+}

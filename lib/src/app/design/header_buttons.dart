@@ -3,6 +3,7 @@
 import 'package:flutter/widgets.dart';
 import 'package:yaru/yaru.dart';
 
+import '../../platform/app_platform.dart';
 import '../../platform/gtk_header_icon_service.dart';
 import 'colors.dart';
 import 'material.dart';
@@ -171,10 +172,21 @@ class BusyBooksHeaderIconButton extends StatelessWidget {
       icon: Semantics(
         label: tooltip,
         hint: shortcut,
-        child: BusyBooksGtkHeaderIcon(icon, nativeIcon: nativeIcon),
+        child: isIPad
+            ? Icon(icon, size: 20)
+            : BusyBooksGtkHeaderIcon(icon, nativeIcon: nativeIcon),
       ),
       padding: EdgeInsets.zero,
-      style: style.merge(yaruDefaults),
+      style: isIPad
+          ? style
+                .merge(yaruDefaults)
+                .copyWith(
+                  fixedSize: const WidgetStatePropertyAll(Size.square(44)),
+                  minimumSize: const WidgetStatePropertyAll(Size.square(44)),
+                  maximumSize: const WidgetStatePropertyAll(Size.square(44)),
+                  visualDensity: VisualDensity.standard,
+                )
+          : style.merge(yaruDefaults),
       onPressed: onPressed,
     );
     // A stable boundary keeps transient tooltip semantics from being
@@ -240,7 +252,10 @@ class BusyBooksCompactIconButton extends StatelessWidget {
     ).defaultStyleOf(context);
     final button = IconButton(
       icon: Icon(icon, size: glyphSize, semanticLabel: tooltip),
-      constraints: BoxConstraints.tightFor(width: size, height: size),
+      constraints: BoxConstraints.tightFor(
+        width: isIPad ? 44 : size,
+        height: isIPad ? 44 : size,
+      ),
       padding: EdgeInsets.zero,
       style: semanticStyle.merge(yaruDefaults),
       focusNode: focusNode,

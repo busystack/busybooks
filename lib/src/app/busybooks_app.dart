@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -8,10 +7,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:ubuntu_localizations/ubuntu_localizations.dart';
 
 import '../../l10n/generated/app_localizations.dart';
-import '../book_workspace/application/book_presentation.dart';
 import '../annotations/application/annotation_drafts.dart';
 import '../annotations/presentation/annotation_actions.dart';
+import '../book_workspace/application/book_presentation.dart';
 import '../library/application/collection_view_controller.dart';
+import '../platform/app_platform.dart';
 import '../platform/gtk_animation_settings_service.dart';
 import '../platform/gtk_header_icon_service.dart';
 import '../platform/speech_service.dart';
@@ -25,9 +25,9 @@ import 'app_navigation.dart';
 import 'app_settings.dart';
 import 'app_theme.dart';
 import 'busybooks_design.dart';
-import 'busybooks_toast.dart';
 import 'busybooks_modal_surface.dart';
 import 'busybooks_search_field.dart';
+import 'busybooks_toast.dart';
 import 'command_policy.dart';
 import 'command_registry.dart';
 import 'command_shortcuts.dart';
@@ -64,10 +64,33 @@ class _BusyBooksAppState extends ConsumerState<BusyBooksApp> {
     }
   }
 
-  late final WindowControlService _windowControls;
+  WindowControlService? _windowControls;
+  AppLifecycleListener? _lifecycle;
+
+  Future<void> _flushSettings() async {
+    final settings = ref.read(appSettingsControllerProvider.notifier);
+    try {
+      await settings.flush();
+    } catch (error, stack) {
+      FlutterError.reportError(
+        FlutterErrorDetails(exception: error, stack: stack),
+      );
+      final context = rootNavigatorKey.currentContext;
+      if (context != null && context.mounted) await showError(context, error);
+    }
+  }
+
   @override
   void initState() {
     super.initState();
+    if (!hasDesktopHost) {
+      // Writes start at the edit. Never wait for a final close notification
+      // or reopen the worker when the scene becomes active again.
+      _lifecycle = AppLifecycleListener(
+        onInactive: () => unawaited(_flushSettings()),
+      );
+      return;
+    }
     final window = ref.read(windowControlServiceProvider);
     _windowControls = window;
     unawaited(window.initialize());
@@ -96,11 +119,9 @@ class _BusyBooksAppState extends ConsumerState<BusyBooksApp> {
         }
       }
     });
-    if (Platform.isWindows || Platform.isLinux) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) unawaited(_input.invokeMethod<void>('ready'));
-      });
-    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_input.invokeMethod<void>('ready'));
+    });
     _events = ref.read(readerControllerProvider.notifier).events.stream.listen((
       event,
     ) {
@@ -123,15 +144,16 @@ class _BusyBooksAppState extends ConsumerState<BusyBooksApp> {
 
   @override
   void dispose() {
-    _input.setMethodCallHandler(null);
+    _lifecycle?.dispose();
+    if (_windowControls != null) _input.setMethodCallHandler(null);
     unawaited(_events?.cancel());
-    _windowControls.unregisterCloseHandler();
+    _windowControls?.unregisterCloseHandler();
     super.dispose();
   }
 
   BusyBooksCommandRegistry _registry(BuildContext context) {
     context = rootNavigatorKey.currentState?.overlay?.context ?? context;
-    final reader = ref.read(readerControllerProvider.notifier);
+    late final reader = ref.read(readerControllerProvider.notifier);
     final origin = ref
         .read(appRouterProvider)
         .routeInformationProvider
@@ -198,8 +220,10 @@ class _BusyBooksAppState extends ConsumerState<BusyBooksApp> {
       for (final entry in searchCategoryCommands.entries)
         entry.key: () => openSearch(entry.value),
       BusyBooksCommandIds.sidebar: () async {
-        final search = ref.read(bookSearchSessionProvider.notifier);
-        final searchState = ref.read(bookSearchSessionProvider);
+        late final search = ref.read(bookSearchSessionProvider.notifier);
+        final searchState = hasDesktopHost
+            ? ref.read(bookSearchSessionProvider)
+            : const BookSearchState();
         bool ownsSearch() {
           if (!mounted || !ownsContext()) return false;
           final current = ref.read(bookSearchSessionProvider);
@@ -263,13 +287,13 @@ class _BusyBooksAppState extends ConsumerState<BusyBooksApp> {
           _activateSearchStep(context, policy.bookId!, 1),
       BusyBooksCommandIds.previousResult: () =>
           _activateSearchStep(context, policy.bookId!, -1),
-      BusyBooksCommandIds.addRegion: reader.beginRegion,
+      BusyBooksCommandIds.addRegion: () => reader.beginRegion(),
       BusyBooksCommandIds.appearance: () =>
           showReadingAppearanceMenu(context, reader, isCurrent: ownsContext),
       BusyBooksCommandIds.bookmark: () => reader.toggleBookmark(
         confirmRemoval: () => confirmAnnotationRemoval(context),
       ),
-      BusyBooksCommandIds.highlight: reader.highlight,
+      BusyBooksCommandIds.highlight: () => reader.highlight(),
       BusyBooksCommandIds.dictionary: () => dictionary(context, ref),
       BusyBooksCommandIds.readAloud: () =>
           ref.read(narrationControllerProvider.notifier).start(),
@@ -301,6 +325,20 @@ class _BusyBooksAppState extends ConsumerState<BusyBooksApp> {
       },
       policy: policy.availability,
     );
+    if (!hasDesktopHost) {
+      const supported = {
+        BusyBooksCommandIds.openCollection,
+        BusyBooksCommandIds.createCollection,
+        BusyBooksCommandIds.settings,
+        BusyBooksCommandIds.welcome,
+        BusyBooksCommandIds.closeWorkspace,
+        BusyBooksCommandIds.sidebar,
+      };
+      return BusyBooksCommandRegistry([
+        for (final command in defaults.commands)
+          if (supported.contains(command.id)) command.withShortcut(null),
+      ]);
+    }
     return effectiveCommandRegistry(
       defaults,
       ref.read(appSettingsControllerProvider).shortcutOverrides,
@@ -351,11 +389,14 @@ class _BusyBooksAppState extends ConsumerState<BusyBooksApp> {
   Widget build(BuildContext context) {
     final settings = ref.watch(appSettingsControllerProvider),
         router = ref.watch(appRouterProvider);
-    final accent =
-        ref.watch(systemAccentColorProvider).asData?.value ??
-        ref.watch(initialSystemAccentColorProvider) ??
-        busyBooksDefaultAccentColor;
-    final animations = ref.watch(gtkAnimationsEnabledProvider).asData?.value;
+    final accent = hasDesktopHost
+        ? ref.watch(systemAccentColorProvider).asData?.value ??
+              ref.watch(initialSystemAccentColorProvider) ??
+              busyBooksDefaultAccentColor
+        : busyBooksDefaultAccentColor;
+    final animations = hasDesktopHost
+        ? ref.watch(gtkAnimationsEnabledProvider).asData?.value
+        : null;
     return MaterialApp.router(
       title: 'BusyBooks',
       debugShowCheckedModeBanner: false,
@@ -385,8 +426,9 @@ class _BusyBooksAppState extends ConsumerState<BusyBooksApp> {
         if (!startup) {
           startup = true;
           WidgetsBinding.instance.addPostFrameCallback((_) async {
+            if (!mounted) return;
             final paths = ref.read(startupPathsProvider);
-            if (paths.isNotEmpty) {
+            if (hasDesktopHost && paths.isNotEmpty) {
               await ref.read(workspaceControllerProvider.notifier).refresh();
               final target = rootNavigatorKey.currentState?.overlay?.context;
               if (target != null && target.mounted) {
@@ -405,6 +447,15 @@ class _BusyBooksAppState extends ConsumerState<BusyBooksApp> {
         return Consumer(
           builder: (context, ref, _) {
             ref.watch(appLocationProvider);
+            if (!hasDesktopHost) {
+              ref.watch(
+                workspaceControllerProvider.select((s) => s.workspace?.id),
+              );
+              return BusyBooksCommandRegistryScope(
+                registry: _registry(context),
+                child: applicationFrame(BusyBooksToastOverlay(child: child!)),
+              );
+            }
             final id = bookIdForRoute(
               router.routeInformationProvider.value.uri.path,
             );
@@ -491,7 +542,7 @@ class _BusyBooksAppState extends ConsumerState<BusyBooksApp> {
                               .read(readerControllerProvider.notifier)
                               .coverForModal,
                           child: BusyBooksToastOverlay(
-                            child: desktopWindowHost(
+                            child: applicationFrame(
                               child ?? const SizedBox.shrink(),
                             ),
                           ),

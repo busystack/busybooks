@@ -1,9 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../platform/app_platform.dart';
 import 'app_navigation.dart';
-import 'busybooks_design.dart';
 import 'busybooks_about_dialog.dart';
+import 'busybooks_design.dart';
 import 'busybooks_glyphs.dart';
 import 'busybooks_toast.dart';
 import 'command_menu.dart';
@@ -27,9 +28,9 @@ class BusyBooksMainMenuButton extends ConsumerWidget {
         .value
         .uri
         .path;
-    final fullScreen = ref.watch(
-      windowControlServiceProvider.select((s) => s.isFullScreen),
-    );
+    final fullScreen =
+        hasDesktopHost &&
+        ref.watch(windowControlServiceProvider.select((s) => s.isFullScreen));
     bool current() =>
         ref.read(appRouterProvider).routeInformationProvider.value.uri.path ==
         path;
@@ -43,11 +44,12 @@ class BusyBooksMainMenuButton extends ConsumerWidget {
         }
       },
       itemBuilder: (_) => [
-        registry.menuItem(
-          context,
-          BusyBooksCommandIds.open,
-          icon: BusyBooksGlyphs.documentOpen,
-        ),
+        if (hasDesktopHost)
+          registry.menuItem(
+            context,
+            BusyBooksCommandIds.open,
+            icon: BusyBooksGlyphs.documentOpen,
+          ),
         registry.menuItem(
           context,
           BusyBooksCommandIds.openCollection,
@@ -58,13 +60,15 @@ class BusyBooksMainMenuButton extends ConsumerWidget {
           BusyBooksCommandIds.createCollection,
           icon: BusyBooksGlyphs.add,
         ),
-        const PopupMenuDivider(),
-        registry.menuItem(
-          context,
-          BusyBooksCommandIds.fullScreen,
-          icon: BusyBooksGlyphs.fullScreen,
-          checked: fullScreen,
-        ),
+        if (hasDesktopHost) ...[
+          const PopupMenuDivider(),
+          registry.menuItem(
+            context,
+            BusyBooksCommandIds.fullScreen,
+            icon: BusyBooksGlyphs.fullScreen,
+            checked: fullScreen,
+          ),
+        ],
         const PopupMenuDivider(),
         registry.menuItem(
           context,

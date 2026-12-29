@@ -4,7 +4,9 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 Future<Directory> busyBooksDataDirectory() async {
-  final override = Platform.environment['BUSYBOOKS_PROFILE'];
+  final override = Platform.isIOS
+      ? null
+      : Platform.environment['BUSYBOOKS_PROFILE'];
   final directory = override == null
       ? await getApplicationSupportDirectory()
       : Directory(override);

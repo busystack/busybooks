@@ -1,0 +1,283 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:busybooks/main.dart' as application;
+import 'package:busybooks/src/app/app_router.dart';
+import 'package:busybooks/src/app/app_settings.dart';
+import 'package:busybooks/src/app/busybooks_app.dart';
+import 'package:busybooks/src/app/command_registry.dart';
+import 'package:busybooks/src/app/desktop_frame.dart';
+import 'package:busybooks/src/app/linux/linux_window_host.dart';
+import 'package:busybooks/src/app/startup_failure.dart';
+import 'package:busybooks/src/app/system_accent.dart';
+import 'package:busybooks/src/app/window_control_service.dart';
+import 'package:busybooks/src/core/atomic_file_writer.dart';
+import 'package:busybooks/src/library/data/library_store.dart';
+import 'package:busybooks/src/platform/app_platform.dart';
+import 'package:busybooks/src/platform/speech_service.dart';
+import 'package:busybooks/src/reading/application/reader_controller.dart';
+import 'package:busybooks/src/workspace/presentation/welcome_screen.dart';
+import 'package:busybooks/src/workspace/workspace_controller.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
+import 'package:sqlite3/sqlite3.dart';
+
+import '../support/widget_worker.dart';
+
+void main() {
+  test(
+    'settings replace, reject a failed publication and recover damage',
+    () async {
+      final root = await Directory.systemTemp.createTemp('busybooks-settings-');
+      addTearDown(() => root.delete(recursive: true));
+      final path = p.join(root.path, 'settings.json');
+      final store = JsonFileLocalSettingsStore(path);
+      expect(await store.load(), isEmpty);
+      await store.save({'theme': 'light'});
+      await store.save({'theme': 'dark'});
+      final file = File(path);
+      final before = await file.readAsBytes();
+      await expectLater(
+        const AtomicFileWriter().writeBytes(
+          path,
+          [0],
+          overwrite: true,
+          beforePublish: () =>
+              throw const FileSystemException('injected failure'),
+        ),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(await file.readAsBytes(), before);
+      expect((await JsonFileLocalSettingsStore(path).load())['theme'], 'dark');
+      expect(await root.list().length, 1);
+      await file.writeAsString('{broken');
+      final recovery = await StartupAppSettings.load(store);
+      expect(recovery.error, isA<FormatException>());
+      await store.save({'theme': 'light'});
+      final backup = await root.list().singleWhere(
+        (e) => e.path.contains('.damaged-'),
+      );
+      expect(await File(backup.path).readAsString(), '{broken');
+      expect((await JsonFileLocalSettingsStore(path).load())['theme'], 'light');
+      if (Platform.isIOS || Platform.isMacOS) {
+        await expectLater(
+          const AtomicFileWriter().writeBytes(path, [0], overwrite: false),
+          throwsUnsupportedError,
+        );
+        await expectLater(
+          const AtomicFileWriter().writeBytes(
+            path,
+            [0],
+            overwrite: true,
+            acceptReplaced: (_) => true,
+          ),
+          throwsUnsupportedError,
+        );
+      }
+    },
+  );
+
+  test(
+    'failed initialization releases the lock, collections survive reopen',
+    () async {
+      final root = await Directory.systemTemp.createTemp('busybooks-profile-');
+      addTearDown(() => root.delete(recursive: true));
+      final dbPath = p.join(root.path, 'reading-data.sqlite');
+      final future = sqlite3.open(dbPath);
+      future.execute('PRAGMA user_version=999');
+      future.close();
+      await expectLater(ReadingDataStore.open(root.path), throwsStateError);
+      final repair = sqlite3.open(dbPath);
+      expect(repair.userVersion, 999);
+      repair.userVersion = 0;
+      repair.close();
+      final store = await ReadingDataStore.open(root.path);
+      late String id;
+      try {
+        expect(
+          await File(p.join(root.path, '.reading-data-lock')).exists(),
+          isTrue,
+        );
+        id = (await store.execute(const CreateCollection('Alpine'))).id;
+        await store.execute(RenameCollection(id, 'Peaks'));
+      } finally {
+        await store.close();
+      }
+      final reopened = await ReadingDataStore.open(root.path);
+      try {
+        final collection = await reopened.execute(OpenCollection(id));
+        expect(collection.name, 'Peaks');
+        expect(collection.books, isEmpty);
+        expect(
+          (await reopened.execute(const LoadSnapshot()))
+              .recent
+              .single
+              .resourceId,
+          id,
+        );
+      } finally {
+        await reopened.close();
+      }
+    },
+  );
+
+  final iPad = TargetPlatformVariant.only(TargetPlatform.iOS);
+  testWidgets(
+    'startup never initializes desktop windows and retry is single-flight',
+    (tester) async {
+      expect(isIPad, isTrue);
+      expect(hasDesktopHost, isFalse);
+      await application.initializeWindow();
+      final gate = Completer<void>();
+      var attempts = 0;
+      await tester.pumpWidget(
+        BusyBooksStartupFailure(
+          error: const FileSystemException('unavailable'),
+          retry: () async {
+            attempts++;
+            await gate.future;
+          },
+        ),
+      );
+      expect(find.byType(WindowsWindowHost), findsNothing);
+      expect(find.byType(LinuxWindowHost), findsNothing);
+      expect(find.text('Close'), findsNothing);
+      expect(find.textContaining('BUSYBOOKS_PROFILE'), findsNothing);
+      await tester.tap(find.text('Retry'));
+      await tester.tap(find.text('Retry'));
+      expect(attempts, 1);
+      gate.complete();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Retry'));
+      expect(attempts, 2);
+      await tester.pumpAndSettle();
+    },
+    variant: iPad,
+  );
+
+  testWidgets(
+    'iPad workspace is touch accessible without desktop or reader services',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(820, 1180);
+      addTearDown(tester.view.reset);
+      late Directory root;
+      late ReadingDataStore store;
+      await tester.runAsync(() async {
+        root = await Directory.systemTemp.createTemp('busybooks-ui-');
+        store = await ReadingDataStore.open(root.path);
+      });
+      final settings = JsonFileLocalSettingsStore(
+        p.join(root.path, 'settings.json'),
+      );
+      final scope = ProviderContainer(
+        overrides: [
+          busyBooksRouting,
+          readingDataStoreProvider.overrideWithValue(store),
+          startupAppSettingsProvider.overrideWithValue(
+            StartupAppSettings(AppSettings(), settings),
+          ),
+        ],
+      );
+      try {
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: scope,
+            child: const BusyBooksApp(),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final home = find.byType(WelcomeScreen);
+        expect(home, findsOneWidget);
+        expect(
+          find.text('Recently opened collections will appear here.'),
+          findsOneWidget,
+        );
+        final registry = BusyBooksCommandRegistryScope.read(
+          tester.element(home),
+        )!;
+        for (final id in [
+          BusyBooksCommandIds.open,
+          BusyBooksCommandIds.addBooks,
+          BusyBooksCommandIds.fullScreen,
+          BusyBooksCommandIds.moveBook,
+          BusyBooksCommandIds.readAloud,
+        ]) {
+          expect(await registry.execute(id), isFalse);
+        }
+        expect(find.byType(WindowsWindowHost), findsNothing);
+        expect(find.byKey(const ValueKey('welcome-open-book')), findsNothing);
+        final router = scope.read(appRouterProvider);
+        router.go('/read/test');
+        await tester.pumpAndSettle();
+        expect(home, findsOneWidget);
+        for (final size in [const Size(1180, 820), const Size(320, 560)]) {
+          tester.view.physicalSize = size;
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+        }
+        tester.view.padding = const FakeViewPadding(top: 24);
+        await tester.pumpAndSettle();
+        expect(
+          tester
+              .getTopLeft(find.byKey(const ValueKey('welcome-sidebar-toggle')))
+              .dy,
+          greaterThanOrEqualTo(68),
+        );
+        await tester.tap(
+          find.byKey(const ValueKey('welcome-create-collection')),
+        );
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byType(EditableText), 'Alpine');
+        tester.view.viewInsets = const FakeViewPadding(bottom: 245);
+        await tester.pumpAndSettle();
+        expect(find.text('Save').hitTestable(), findsOneWidget);
+        await tester.tap(find.text('Save'));
+        tester.view.resetViewInsets();
+        await pumpUntilWorker(
+          tester,
+          () =>
+              find.text('This collection has no books.').evaluate().isNotEmpty,
+        );
+        expect(find.text('Alpine'), findsWidgets);
+        expect(find.text('Add Existing Books'), findsNothing);
+        await tester.tap(find.byKey(const ValueKey('collection-home')));
+        await pumpUntilWorker(tester, () => home.evaluate().isNotEmpty);
+        router.go('/settings?page=reading');
+        await tester.pumpAndSettle();
+        expect(find.text('Application appearance'), findsOneWidget);
+        expect(find.text('Reading'), findsNothing);
+        for (var i = 0; i < 3; i++) {
+          for (final state in [
+            AppLifecycleState.inactive,
+            AppLifecycleState.hidden,
+            AppLifecycleState.paused,
+            AppLifecycleState.hidden,
+            AppLifecycleState.inactive,
+            AppLifecycleState.resumed,
+          ]) {
+            tester.binding.handleAppLifecycleStateChanged(state);
+            await tester.pump();
+          }
+        }
+        expect(scope.read(readingDataStoreProvider), same(store));
+        expect(scope.exists(windowControlServiceProvider), isFalse);
+        expect(scope.exists(systemAccentColorProvider), isFalse);
+        expect(scope.exists(linuxAccentCoordinatorProvider), isFalse);
+        expect(scope.exists(readerControllerProvider), isFalse);
+        expect(scope.exists(speechServiceProvider), isFalse);
+        expect(tester.takeException(), isNull);
+      } finally {
+        await tester.pumpWidget(const SizedBox.shrink());
+        scope.dispose();
+        await tester.runAsync(() async {
+          await store.close();
+          await root.delete(recursive: true);
+        });
+      }
+    },
+    variant: iPad,
+  );
+}

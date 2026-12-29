@@ -23,6 +23,7 @@ export 'package:flutter/material.dart'
         MaterialTapTargetSize,
         PopupMenuDivider,
         PopupMenuEntry,
+        PopupMenuItem,
         TextButton,
         TextFormField,
         Theme,
@@ -33,4 +34,5 @@ export 'package:flutter/material.dart'
         TooltipThemeData,
         TooltipVisibility,
         VisualDensity,
-        kMinInteractiveDimension;
+        kMinInteractiveDimension,
+        showMenu;

@@ -18,6 +18,7 @@ import '../../app/linux/linux_page_frame.dart';
 import '../../app/localization.dart';
 import '../../app/product_actions.dart';
 import '../../book_workspace/presentation/book_navigation.dart';
+import '../../platform/app_platform.dart';
 import '../../search/book_search_session.dart';
 import '../../search/book_search_widgets.dart';
 import '../../workspace/workspace_controller.dart';
@@ -81,9 +82,9 @@ class _CollectionScreenState extends ConsumerState<_CollectionWorkspace> {
         ),
         settings = ref.watch(appSettingsControllerProvider),
         l = context.l10n;
-    final searchActive = ref.watch(
-      bookSearchSessionProvider.select((s) => s.active),
-    );
+    final searchActive =
+        hasDesktopHost &&
+        ref.watch(bookSearchSessionProvider.select((s) => s.active));
     final presentation = ref.watch(
       collectionViewProvider(
         widget.path,
@@ -134,22 +135,23 @@ class _CollectionScreenState extends ConsumerState<_CollectionWorkspace> {
                     onTap: () => openSettings(context, ref),
                   ),
                   children: [
-                    for (final item in [
-                      ('all', l.allBooks, BusyBooksGlyphs.previewView),
-                      ('unread', l.unread, BusyBooksGlyphs.document),
-                      ('reading', l.reading, BusyBooksGlyphs.history),
-                      ('finished', l.finished, BusyBooksGlyphs.check),
-                    ])
-                      BusyBooksSidebarNavigationTile(
-                        selected: filter == item.$1,
-                        leading: Icon(item.$3),
-                        title: Text(item.$2),
-                        onTap: () => view.update(
-                          filter: item.$1,
-                          sidebarOverlayOpen: narrow ? false : null,
+                    if (hasDesktopHost)
+                      for (final item in [
+                        ('all', l.allBooks, BusyBooksGlyphs.previewView),
+                        ('unread', l.unread, BusyBooksGlyphs.document),
+                        ('reading', l.reading, BusyBooksGlyphs.history),
+                        ('finished', l.finished, BusyBooksGlyphs.check),
+                      ])
+                        BusyBooksSidebarNavigationTile(
+                          selected: filter == item.$1,
+                          leading: Icon(item.$3),
+                          title: Text(item.$2),
+                          onTap: () => view.update(
+                            filter: item.$1,
+                            sidebarOverlayOpen: narrow ? false : null,
+                          ),
                         ),
-                      ),
-                    if (workspace?.editable == true)
+                    if (hasDesktopHost && workspace?.editable == true)
                       BusyBooksSidebarNavigationTile(
                         title: Text(l.addExistingBooks),
                         leading: const Icon(BusyBooksGlyphs.add),
@@ -188,7 +190,7 @@ class _CollectionScreenState extends ConsumerState<_CollectionWorkspace> {
                       : closeWorkspace(context, ref));
                 },
               ),
-              if (workspace?.editable == true)
+              if (hasDesktopHost && workspace?.editable == true)
                 BusyBooksHeaderIconButton(
                   tooltip: l.addExistingBooks,
                   icon: BusyBooksGlyphs.add,
@@ -205,34 +207,36 @@ class _CollectionScreenState extends ConsumerState<_CollectionWorkspace> {
               : BusyBooksLinuxHeaderTitle(workspace?.name ?? l.collection),
           trailing: BusyBooksLinuxHeaderControlGroup(
             children: [
-              BusyBooksHeaderIconButton(
-                tooltip: l.search,
-                shortcut: registry[BusyBooksCommandIds.searchCollection]
-                    ?.shortcut
-                    ?.label,
-                icon: BusyBooksGlyphs.search,
-                selected: searchActive,
-                onPressed: () => ref
-                    .read(bookSearchSessionProvider.notifier)
-                    .toggle(actions: bookSearchActions(context, registry)),
-              ),
-              BusyBooksHeaderPopupMenuButton<String>(
-                tooltip: l.collectionActions,
-                icon: BusyBooksGlyphs.collectionActions,
-                itemBuilder: (_) => [
-                  registry.menuItem(
-                    context,
-                    BusyBooksCommandIds.refreshWorkspace,
-                    label: l.refresh,
-                  ),
-                  registry.menuItem(
-                    context,
-                    BusyBooksCommandIds.closeWorkspace,
-                    label: l.closeCollection,
-                  ),
-                ],
-                onSelected: (id) => registry.execute(id),
-              ),
+              if (hasDesktopHost)
+                BusyBooksHeaderIconButton(
+                  tooltip: l.search,
+                  shortcut: registry[BusyBooksCommandIds.searchCollection]
+                      ?.shortcut
+                      ?.label,
+                  icon: BusyBooksGlyphs.search,
+                  selected: searchActive,
+                  onPressed: () => ref
+                      .read(bookSearchSessionProvider.notifier)
+                      .toggle(actions: bookSearchActions(context, registry)),
+                ),
+              if (hasDesktopHost)
+                BusyBooksHeaderPopupMenuButton<String>(
+                  tooltip: l.collectionActions,
+                  icon: BusyBooksGlyphs.collectionActions,
+                  itemBuilder: (_) => [
+                    registry.menuItem(
+                      context,
+                      BusyBooksCommandIds.refreshWorkspace,
+                      label: l.refresh,
+                    ),
+                    registry.menuItem(
+                      context,
+                      BusyBooksCommandIds.closeWorkspace,
+                      label: l.closeCollection,
+                    ),
+                  ],
+                  onSelected: (id) => registry.execute(id),
+                ),
               const BusyBooksMainMenuButton(),
             ],
           ),
@@ -243,47 +247,48 @@ class _CollectionScreenState extends ConsumerState<_CollectionWorkspace> {
             color: BusyBooksSurfaceColors.of(context).view,
             child: Column(
               children: [
-                Padding(
-                  padding: const EdgeInsets.all(BusyBooksSpacing.lg),
-                  child: Row(
-                    children: [
-                      BusyBooksPopupSelector<String>(
-                        value: sort,
-                        label: switch (sort) {
-                          'title' => l.title,
-                          'author' => l.author,
-                          'series' => l.series,
-                          'read' => l.recentlyRead,
-                          _ => l.recentlyAdded,
-                        },
-                        tooltip: l.sort,
-                        options: [
-                          for (final item in [
-                            ('title', l.title),
-                            ('author', l.author),
-                            ('series', l.series),
-                            ('read', l.recentlyRead),
-                            ('added', l.recentlyAdded),
-                          ])
-                            BusyBooksPopupSelectorOption(
-                              value: item.$1,
-                              label: item.$2,
-                            ),
-                        ],
-                        onSelected: (v) => view.update(sort: v),
-                      ),
-                      BusyBooksHeaderIconButton(
-                        tooltip: grid ? l.list : l.grid,
-                        icon: grid
-                            ? BusyBooksGlyphs.listView
-                            : BusyBooksGlyphs.gridView,
-                        onPressed: () => ref
-                            .read(appSettingsControllerProvider.notifier)
-                            .update({'grid': !grid}),
-                      ),
-                    ],
+                if (hasDesktopHost)
+                  Padding(
+                    padding: const EdgeInsets.all(BusyBooksSpacing.lg),
+                    child: Row(
+                      children: [
+                        BusyBooksPopupSelector<String>(
+                          value: sort,
+                          label: switch (sort) {
+                            'title' => l.title,
+                            'author' => l.author,
+                            'series' => l.series,
+                            'read' => l.recentlyRead,
+                            _ => l.recentlyAdded,
+                          },
+                          tooltip: l.sort,
+                          options: [
+                            for (final item in [
+                              ('title', l.title),
+                              ('author', l.author),
+                              ('series', l.series),
+                              ('read', l.recentlyRead),
+                              ('added', l.recentlyAdded),
+                            ])
+                              BusyBooksPopupSelectorOption(
+                                value: item.$1,
+                                label: item.$2,
+                              ),
+                          ],
+                          onSelected: (v) => view.update(sort: v),
+                        ),
+                        BusyBooksHeaderIconButton(
+                          tooltip: grid ? l.list : l.grid,
+                          icon: grid
+                              ? BusyBooksGlyphs.listView
+                              : BusyBooksGlyphs.gridView,
+                          onPressed: () => ref
+                              .read(appSettingsControllerProvider.notifier)
+                              .update({'grid': !grid}),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
                 if (data.availabilityFailure case final failure?)
                   BusyBooksBanner(
                     key: const ValueKey('availability-failure'),
@@ -311,7 +316,16 @@ class _CollectionScreenState extends ConsumerState<_CollectionWorkspace> {
                   ),
                 ],
                 Expanded(
-                  child: books.isEmpty
+                  child: !hasDesktopHost
+                      ? Center(
+                          child: SingleChildScrollView(
+                            padding: BusyBooksInsets.sectionLabel,
+                            child: Text(
+                              empty ? l.emptyCollectionSummary : l.unsupported,
+                            ),
+                          ),
+                        )
+                      : books.isEmpty
                       ? Center(
                           child: Padding(
                             padding: BusyBooksInsets.sectionLabel,

@@ -1086,6 +1086,24 @@ abstract class AppLocalizations {
   /// **'Reading data could not be opened'**
   String get startupFailed;
 
+  /// No description provided for @iPadStartupRecovery.
+  ///
+  /// In en, this message translates to:
+  /// **'Your reading data has been preserved. If it is in use, wait a moment and tap Retry. If the problem continues, check the available storage on this iPad.'**
+  String get iPadStartupRecovery;
+
+  /// No description provided for @noRecentCollections.
+  ///
+  /// In en, this message translates to:
+  /// **'Recently opened collections will appear here.'**
+  String get noRecentCollections;
+
+  /// No description provided for @emptyCollectionSummary.
+  ///
+  /// In en, this message translates to:
+  /// **'This collection has no books.'**
+  String get emptyCollectionSummary;
+
   /// No description provided for @startupRecovery.
   ///
   /// In en, this message translates to:

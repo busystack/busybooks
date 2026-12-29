@@ -3,6 +3,7 @@
 import 'package:flutter/widgets.dart';
 import 'package:yaru/yaru.dart';
 
+import '../../platform/app_platform.dart';
 import 'colors.dart';
 import 'material.dart';
 import 'tokens.dart';
@@ -158,7 +159,7 @@ class BusyBooksSidebarNavigation extends StatelessWidget {
           horizontalTitleGap: BusyBooksSpacing.sm,
           minVerticalPadding: 0,
           minLeadingWidth: BusyBooksSizes.iconSm,
-          minTileHeight: BusyBooksSizes.sidebarRowHeight,
+          minTileHeight: isIPad ? 44 : BusyBooksSizes.sidebarRowHeight,
           visualDensity: VisualDensity.standard,
           titleAlignment: ListTileTitleAlignment.center,
         ),

@@ -7,14 +7,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 import 'package:url_launcher/url_launcher.dart';
 
+import '../annotations/application/annotation_drafts.dart';
 import '../book_workspace/application/book_presentation.dart';
+import '../book_workspace/presentation/book_navigation.dart';
+import '../book_workspace/presentation/workspace_navigation.dart';
 import '../library/data/reading_operations.dart';
 import '../library/domain/book.dart';
 import '../library/domain/book_edit.dart';
 import '../library/domain/book_format.dart';
-import '../annotations/application/annotation_drafts.dart';
-import '../book_workspace/presentation/book_navigation.dart';
-import '../book_workspace/presentation/workspace_navigation.dart';
+import '../platform/app_platform.dart';
 import '../reading/application/reader_controller.dart';
 import '../workspace/workspace_controller.dart';
 import '../workspace/workspace_model.dart';
@@ -185,6 +186,7 @@ Future<void> openPaths(
   bool Function()? canActivate,
   Future<bool> Function()? validateActivation,
 }) async {
+  if (!hasDesktopHost) return showError(context, FailureKind.unsupported);
   final guarded = canActivate != null || validateActivation != null;
   final operationContext = guarded
       ? context
@@ -226,7 +228,12 @@ Future<void> openPaths(
 
 Future<void> openCollection(BuildContext context, WidgetRef ref) async {
   final controller = ref.read(workspaceControllerProvider.notifier);
-  await controller.refresh();
+  try {
+    await controller.refresh();
+  } catch (error) {
+    if (context.mounted) await showError(context, error);
+    return;
+  }
   if (!context.mounted) return;
   final collections = ref.read(workspaceControllerProvider).collections;
   final id = await showBusyBooksModalDialog<String>(
@@ -291,6 +298,7 @@ Future<void> openRecent(
       );
       return;
     }
+    if (!hasDesktopHost) return showError(context, FailureKind.unsupported);
     if (!await navigation.guard.valid()) return;
     final book = await navigation.workspace.loadBook(
       resource.resourceId,
@@ -310,7 +318,7 @@ Future<void> createCollection(BuildContext context, WidgetRef ref) async {
   final name = await textPrompt(
     context,
     context.l10n.createCollection,
-    help: context.l10n.createCollectionHelp,
+    help: isIPad ? null : context.l10n.createCollectionHelp,
   );
   if (name == null || name.trim().isEmpty || !context.mounted) return;
   await _withNavigation(context, (navigation) async {
@@ -364,6 +372,7 @@ Future<void> addExistingBooks(BuildContext context, WidgetRef ref) async {
   final container = ProviderScope.containerOf(context, listen: false);
   final collectionId = container.read(workspaceControllerProvider).collectionId;
   if (collectionId == null) return;
+  if (!hasDesktopHost) return showError(context, FailureKind.unsupported);
   final files = await openFiles(acceptedTypeGroups: [bookFileTypes]);
   if (files.isEmpty || !context.mounted) return;
   try {
@@ -409,6 +418,7 @@ Future<void> _openMember(
   WorkspaceNavigation navigation,
   Book book,
 ) async {
+  if (!hasDesktopHost) return showError(context, FailureKind.unsupported);
   await _openWithRecovery(
     context,
     ref,
@@ -430,6 +440,7 @@ Future<void> locateBook(
   (navigation) async {
     final guard = navigation.guard;
     if (!await guard.valid() || !context.mounted) return;
+    if (!hasDesktopHost) return showError(context, FailureKind.unsupported);
     final file = await openFile(
       acceptedTypeGroups: [bookFileTypes],
       confirmButtonText: context.l10n.locateBook,
@@ -456,6 +467,7 @@ Future<void> locateBook(
 );
 
 Future<void> moveBook(BuildContext context, WidgetRef ref, Book book) async {
+  if (!hasDesktopHost) return showError(context, FailureKind.unsupported);
   final destination = await getDirectoryPath(
     confirmButtonText: context.l10n.moveBook,
   );
@@ -477,6 +489,7 @@ Future<void> resumeMove(
   WidgetRef ref,
   PendingMove operation,
 ) async {
+  if (!hasDesktopHost) return showError(context, FailureKind.unsupported);
   await runAppAction(context, () async {
     final choice = await showBusyBooksModalDialog<String>(
       context,
@@ -754,8 +767,10 @@ Future<void> _flushDrafts(ProviderContainer container) async {
 // Called inside the navigation queue. A restore keeps that same queue until
 // its database and settings work has completed.
 Future<void> _closeWorkspace(ProviderContainer container) async {
-  await _flushDrafts(container);
-  await container.read(readerControllerProvider.notifier).close();
+  if (hasDesktopHost) {
+    await _flushDrafts(container);
+    await container.read(readerControllerProvider.notifier).close();
+  }
   await container.read(workspaceControllerProvider.notifier).closeWorkspace();
   container.read(appRouterProvider).go('/');
 }
@@ -776,6 +791,7 @@ Future<void> exportBook(
   Book book, {
   bool original = false,
 }) async {
+  if (!hasDesktopHost) return showError(context, FailureKind.unsupported);
   final navigator = Navigator.of(context, rootNavigator: true);
   final container = ProviderScope.containerOf(context, listen: false);
   final store = container.read(readingDataStoreProvider);
@@ -818,6 +834,7 @@ Future<void> backupReadingData(
   BuildContext context, {
   bool restore = false,
 }) async {
+  if (!hasDesktopHost) return showError(context, FailureKind.unsupported);
   final container = ProviderScope.containerOf(context, listen: false);
   final navigator = Navigator.of(context, rootNavigator: true);
   // Restoration removes Settings. Its feedback belongs to the live window,

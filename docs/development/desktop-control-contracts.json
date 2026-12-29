@@ -203,7 +203,7 @@
     },
     {
       "source": "lib/src/app/startup_failure.dart",
-      "owner": "BusyBooksStartupFailure",
+      "owner": "_StartupFailureState",
       "constructor": "Material",
       "count": 1,
       "reference": "lib/src/app/busymark_design.dart:BusyMarkDialogShell + lib/src/workspace/presentation/settings_screen.dart:settings-content-surface",
@@ -291,7 +291,7 @@
     },
     {
       "source": "lib/src/app/startup_failure.dart",
-      "owner": "BusyBooksStartupFailure",
+      "owner": "_StartupFailureState",
       "constructor": "SelectableText",
       "count": 1,
       "reference": "lib/src/app/busymark_dialogs.dart:_SyntaxReferenceValue in BusyMark",

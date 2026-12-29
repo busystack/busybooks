@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../book_workspace/application/book_presentation.dart';
+import '../platform/app_platform.dart';
 import '../reading/application/reader_controller.dart';
 import '../reading/presentation/appearance_panel.dart';
 import '../search/book_search_session.dart';
@@ -14,10 +15,10 @@ import 'busybooks_glyphs.dart';
 import 'busybooks_main_menu.dart';
 import 'linux/linux_header_style.dart';
 import 'linux/linux_page_frame.dart';
+import 'keyboard_shortcuts_settings.dart';
 import 'localization.dart';
 import 'product_actions.dart';
 import 'settings_page.dart';
-import 'keyboard_shortcuts_settings.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({
@@ -48,7 +49,12 @@ IconData _settingsPageIcon(SettingsPage page) => switch (page) {
 };
 
 class _SettingsScreenState extends ConsumerState<SettingsScreen> {
-  late SettingsPage _page = widget.initialPage;
+  List<SettingsPage> get _pages => hasDesktopHost
+      ? SettingsPage.values
+      : const [SettingsPage.general, SettingsPage.accessibility];
+  late SettingsPage _page = _pages.contains(widget.initialPage)
+      ? widget.initialPage
+      : SettingsPage.general;
   late bool _bookPreferences = widget.bookPreferences;
   @override
   Widget build(BuildContext context) {
@@ -56,12 +62,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         settings = ref.watch(appSettingsControllerProvider),
         controller = ref.read(appSettingsControllerProvider.notifier),
         colors = BusyBooksSurfaceColors.of(context),
-        search = ref.watch(bookSearchSessionProvider);
+        search = hasDesktopHost
+            ? ref.watch(bookSearchSessionProvider)
+            : const BookSearchState();
     final wide =
         MediaQuery.sizeOf(context).width >=
         BusyBooksSizes.settingsSidebarBreakpoint;
-    final renderer = ref.watch(readerControllerProvider),
-        reader = ref.read(readerControllerProvider.notifier),
+    final renderer = hasDesktopHost
+            ? ref.watch(readerControllerProvider)
+            : null,
         returnTo = ref
             .read(appRouterProvider)
             .routeInformationProvider
@@ -69,10 +78,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             .uri
             .queryParameters['returnTo'];
     final currentBook =
-        renderer.bookId != null &&
+        renderer != null &&
+            renderer.bookId != null &&
             bookIdForRoute(safeSettingsReturnTarget(returnTo)) ==
                 renderer.bookId
-        ? reader.book
+        ? ref.read(readerControllerProvider.notifier).book
         : null;
     final body = switch (_page) {
       SettingsPage.reading => AppearancePanel(
@@ -143,7 +153,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   'dark' => l.dark,
                   _ => l.system,
                 },
-                onSelected: (value) => controller.update({'theme': value}),
+                onSelected: (value) => runAppAction(
+                  context,
+                  () => controller.update({'theme': value}),
+                ),
               ),
               BusyBooksComboRow<String>(
                 title: l.appLanguage,
@@ -154,9 +167,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     : value == 'de'
                     ? 'Deutsch'
                     : 'English',
-                onSelected: (value) => controller.update({
-                  'locale': value == 'system' ? null : value,
-                }),
+                onSelected: (value) => runAppAction(
+                  context,
+                  () => controller.update({
+                    'locale': value == 'system' ? null : value,
+                  }),
+                ),
               ),
             ],
           ),
@@ -195,7 +211,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 Expanded(
                   child: BusyBooksSidebarNavigation(
                     children: [
-                      for (final page in SettingsPage.values)
+                      for (final page in _pages)
                         BusyBooksSidebarNavigationTile(
                           selected: _page == page,
                           leading: Icon(_settingsPageIcon(page)),
@@ -244,7 +260,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       label: settingsPageLabel(context, _page),
                       tooltip: l.settings,
                       options: [
-                        for (final page in SettingsPage.values)
+                        for (final page in _pages)
                           BusyBooksPopupSelectorOption(
                             value: page,
                             label: settingsPageLabel(context, page),
