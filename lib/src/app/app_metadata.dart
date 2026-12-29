@@ -1,1 +1,1 @@
-const busyBooksAppVersion = 'v0.1.2';
+const busyBooksAppVersion = 'v0.1.3';
