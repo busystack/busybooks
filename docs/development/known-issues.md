@@ -50,6 +50,18 @@ permanent abort elimination or physical Wayland acceptance.
 See [shutdown causality and verification limits](linux-shutdown-causality.md)
 and [the guarded-close driver](../../tools/README.md#linux-workspace-and-shutdown-diagnostics).
 
+On 2026-12-29 the Flutter 3.50.4 ARM64 release bundle used for the
+Milestone 1 desktop regression check reproduced a shutdown abort on Ubuntu
+24.04 under Xvfb, Openbox and Mesa. The GTK input, menu and view retirement
+probes passed. The first Welcome close exited normally. The second aborted
+in `g_mutex_clear`. The guarded-close driver then recorded `SIGABRT` on its
+first cycle. The main thread entered `g_mutex_clear` from
+`libflutter_linux_gtk.so` during GObject disposal while the raster thread
+was in Mesa. The stripped stack does not identify the exact mutex. Both
+disposable databases passed SQLite integrity and foreign key checks after
+the aborts. Linux shutdown remains a release blocker. Physical Linux and
+the x64 package were outside this check.
+
 ## Focus-test transition sequencing
 
 The retained-reader focus test now waits for the mounted reader's asynchronous

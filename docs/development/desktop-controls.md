@@ -165,8 +165,9 @@ and the corner clipping limitation. Flutter 3.50.3 includes the fix for the
 reported mixed-scale subsurface issue.
 XWayland can have compositor-dependent fractional scaling and provides weaker
 display-level isolation between X11 clients. A strict Snap run under Flutter
-3.50.1 hit an X11 renderer mutex abort on shutdown. The abort remains a release
-blocker pending verification on the upgraded SDK. See the
+3.50.1 hit an X11 renderer mutex abort on shutdown. A Flutter 3.50.4 ARM64
+release also aborted during [shutdown under Xvfb](known-issues.md#intermittent-linux-shutdown-abort).
+Linux shutdown remains a release blocker. See the
 [Flutter 3.50 release notes][flutter-linux-renderers],
 [Wayland subsurface protocol][wayland-subsurface],
 [mixed-scale issue][flutter-mixed-scale], [XWayland architecture][xwayland],
