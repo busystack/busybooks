@@ -14,11 +14,11 @@ import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = r'(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)'
-FLUTTER = '3.50.1'
-DART = '3.14.0'
-REVISION = 'ae9b586f34a8443573f82ef57c3bf914a908cbf7'
-ENGINE_REVISION = '4d35714800b9266b6693a58e1225ecd7e9e45ed7'
-ENGINE_HASH = '51379e6df48ea8ee7205623b90fe66491cad8df3'
+FLUTTER = '3.50.4'
+DART = '3.14.4'
+REVISION = 'fd84ba6db81a704a5cc59ea539c3ecc244c930b3'
+ENGINE_REVISION = '9cd60c2018612c4602571f959abc20236181c996'
+ENGINE_HASH = '6aa67838bbe1e919781ec2a6ce134be17d726f7e'
 
 
 def sha256(path):

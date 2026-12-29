@@ -2,8 +2,8 @@
 
 ## Prerequisites
 
-Build on an x64 Windows 10/11 desktop with official Flutter **3.50.1** (stable),
-its bundled Dart **3.14.0** SDK and the checked-in dependency lockfile. Install
+Build on an x64 Windows 10/11 desktop with official Flutter **3.50.4** (stable),
+its bundled Dart **3.14.4** SDK and the checked-in dependency lockfile. Install
 Visual Studio 2022 or newer with **Desktop development with C++**, an x64 MSVC
 toolchain, Windows SDK, CMake and the C++ ATL component used by SAPI. See
 [Flutter's Windows setup guide](https://docs.flutter.dev/platform-integration/windows/setup)

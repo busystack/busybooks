@@ -1,7 +1,7 @@
 # Development tools
 
-Run tools from the repository root with Flutter 3.50.1 (stable), its bundled
-Dart 3.14.0, and the checked-in lockfile. To verify the selected SDK, run
+Run tools from the repository root with Flutter 3.50.4 (stable), its bundled
+Dart 3.14.4, and the checked-in lockfile. To verify the selected SDK, run
 `python3 tools/release_metadata.py --toolchain`.
 The desktop CI commands are in [desktop.yml](../.github/workflows/desktop.yml).
 Both desktop checks use `python3 tools/check_analysis.py /path/to/dart` to

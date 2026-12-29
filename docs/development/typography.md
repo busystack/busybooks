@@ -176,7 +176,7 @@ apply/cancellation use the same shared model.
 
 ## Development checks
 
-Use official Flutter 3.50.1 / bundled Dart 3.14.0 and the existing lockfile.
+Use official Flutter 3.50.4 / bundled Dart 3.14.4 and the existing lockfile.
 Relevant commands:
 
 ```sh

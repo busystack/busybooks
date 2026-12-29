@@ -29,7 +29,7 @@ Annotations sidebar sorts and filters locations without changing document marks.
 
 ## Build and run
 
-Use official Flutter **3.50.1** (stable), bundled Dart **3.14.0**, and the
+Use official Flutter **3.50.4** (stable), bundled Dart **3.14.4**, and the
 checked-in lockfile. Run `python3 tools/release_metadata.py --toolchain` to
 verify the selected SDK and its framework and engine revisions.
 Linux build dependencies: clang, CMake, Ninja, pkg-config, shared-mime-info, GTK 3 development

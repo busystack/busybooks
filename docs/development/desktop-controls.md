@@ -156,18 +156,21 @@ launcher use. See [GTK backend selection][gtk-backend],
 [Snap X11 interface][snap-x11], and [Snap debugging][snap-debug].
 
 The GTK runner creates an `HdyApplicationWindow` with a transparent `FlView`
-inside a `GtkOverlay`. GTK and libhandy own the window decorations. Flutter
-3.50.1's default OpenGL renderer creates a Wayland subsurface above the GTK
+inside a `GtkOverlay`. GTK and libhandy own the window decorations. Flutter's
+default OpenGL renderer creates a Wayland subsurface above the GTK
 parent buffer. Libhandy's GTK drawing clip cannot clip that separate buffer.
 XWayland uses Flutter's GTK OpenGL renderer and restores native corner clipping
 for normal windows. Native Wayland retains the reader transparency correction
-and remains affected by Flutter's corner and mixed-scale subsurface issues.
+and the corner clipping limitation. Flutter 3.50.3 includes the fix for the
+reported mixed-scale subsurface issue.
 XWayland can have compositor-dependent fractional scaling and provides weaker
-display-level isolation between X11 clients. The upstream X11 renderer mutex
-abort on shutdown remains a release blocker. See the
+display-level isolation between X11 clients. A strict Snap run under Flutter
+3.50.1 hit an X11 renderer mutex abort on shutdown. The abort remains a release
+blocker pending verification on the upgraded SDK. See the
 [Flutter 3.50 release notes][flutter-linux-renderers],
 [Wayland subsurface protocol][wayland-subsurface],
-[mixed-scale issue][flutter-mixed-scale], and [XWayland architecture][xwayland].
+[mixed-scale issue][flutter-mixed-scale], [XWayland architecture][xwayland],
+and [shutdown investigation](linux-shutdown-mutex-followup.md).
 
 The entry point and feature files that use foundational Flutter APIs import
 `widgets.dart` or the narrower APIs they use. The shared design system retains
