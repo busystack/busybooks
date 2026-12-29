@@ -93,6 +93,16 @@ final class DocumentRead {
     if cancelled { throw DocumentFailure.cancelled }
   }
 
+  // On My iPad can keep a scoped bookmark readable after Files moves the
+  // original (or an enclosing folder) to Recently Deleted. The process's
+  // own trashDirectory does not cover a provider's external .Trash.
+  static func requireLiveLocation(_ url: URL) throws {
+    guard url.isFileURL else { throw DocumentFailure.denied }
+    if url.standardizedFileURL.pathComponents.contains(".Trash") {
+      throw DocumentFailure.missing
+    }
+  }
+
   static func limit(_ name: String) throws -> Int {
     let lower = name.lowercased()
     if lower.hasSuffix(".cbz") { return 1024 << 20 }
@@ -129,6 +139,7 @@ final class DocumentRead {
 
   func stream(_ url: URL, to target: URL?, limit: Int) throws -> String {
     try check()
+    try Self.requireLiveLocation(url)
     let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
     guard fd >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
     defer { close(fd) }
@@ -180,7 +191,8 @@ final class DocumentRead {
       throw DocumentFailure.classify(error) == .missing ? DocumentFailure.missing : .denied
     }
     try check()
-    guard url.isFileURL, url.startAccessingSecurityScopedResource() else { throw DocumentFailure.denied }
+    try Self.requireLiveLocation(url)
+    guard url.startAccessingSecurityScopedResource() else { throw DocumentFailure.denied }
     var transferred = false
     defer { if !transferred { url.stopAccessingSecurityScopedResource() } }
     let name = url.lastPathComponent
@@ -236,7 +248,8 @@ final class Documents: NSObject, UIDocumentPickerDelegate, UIAdaptivePresentatio
     work.async {
       do {
         let grants = try urls.map { url -> [String: Any] in
-          guard url.isFileURL, url.startAccessingSecurityScopedResource() else {
+          try DocumentRead.requireLiveLocation(url)
+          guard url.startAccessingSecurityScopedResource() else {
             throw DocumentFailure.denied
           }
           defer { url.stopAccessingSecurityScopedResource() }

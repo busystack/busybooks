@@ -55,6 +55,11 @@ path handles both entry points.
    URL without making that URL the stored location. The read requires a
    regular file, rejects final symlinks, and compares device, inode, size
    and timestamps across the read and against the final pathname.
+   On My iPad can resolve a bookmark into Recently Deleted. The app treats
+   an exact `.Trash` directory component as missing at selection, bookmark
+   resolution and coordinated read. Apple's [trashDirectory](https://developer.apple.com/documentation/foundation/url/trashdirectory)
+   points inside the app sandbox on iOS. External providers can implement
+   deletion differently, so repeat the removal check for each provider.
 3. The worker owns a unique directory below Application Support
    `cache/documents`. An exclusive private file receives 256 KiB chunks.
    Native source limits are 64 MiB for the FB2 family, 256 MiB for EPUB
@@ -141,12 +146,25 @@ point after termination. An EPUB reopened through its collection at print
 page 18. Files launched the app and supplied a second publication to the
 running scene. Hardware used a development-signed ARM64 Release build.
 
-Simulator checks covered changed and missing originals, wrong and correct
-Locate targets, interrupted preparation, an invalid stored authorization,
-and following a rename without duplicating the active grant. Live revocation
-by a remote provider remains unverified. iCloud Drive was disabled, Nextcloud
-requested an update in its main app, and Files did not allow the OneDrive
-fixture transfer. A late physical retest was interrupted by the provider
-prompt and subsequent XCTest runner trust failure. The signed application
-itself still launched. See the local `evidence/ipados/milestone3/report.md`
-for per-target results, diagnostic logs and screenshots.
+On hardware, the signed app advanced the PDF from page 5 to 6 and retained
+page 6 through backgrounding and termination. The SQLite anchors matched
+across the cold launch, including PDF object 24, generation 0 and point
+[0, 800]. A CBZ rename retained page 2 and transferred the active grant.
+Deleting the test copy exposed a readable bookmark in Recently Deleted.
+After the fix, reopening offered Locate Book. The app rejected a different
+CBZ, accepted matching bytes and restored the same page ID after termination.
+Different bytes at the old filename triggered the changed-content dialog
+and left the original reading position intact.
+
+In a second deletion test the reader was open when Files removed a long
+CBZ copy. On resume the reader disabled navigation, offered Retry and
+Locate Book, and returned to page 2 when given the matching original.
+Cancelling an EPUB open returned to the collection and the next PDF stayed
+open. Simulator checks also covered a 950 MiB interrupted read and an
+invalid stored authorization.
+
+Live revocation by a remote provider remains unverified.
+iCloud Drive was disabled, Nextcloud requested an update in its main app,
+and Files did not allow the OneDrive fixture transfer.
+See the local `evidence/ipados/milestone3/report.md` for per-target results,
+diagnostic logs and screenshots.

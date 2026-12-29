@@ -107,6 +107,29 @@ struct ReaderResourceTests {
 }
 
 struct DocumentTests {
+  @Test func readableDeletedOriginalIsStillMissing() throws {
+    let files = FileManager.default
+    let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let folder = root.appendingPathComponent(".Trash/Books")
+    try files.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer {
+      do { try files.removeItem(at: root) }
+      catch { Issue.record(error) }
+    }
+    let original = folder.appendingPathComponent("book.cbz")
+    let output = root.appendingPathComponent("stage.cbz")
+    try Data([1, 2, 3]).write(to: original)
+    #expect(throws: DocumentFailure.missing) {
+      try DocumentRead().stream(original, to: output, limit: 3)
+    }
+    #expect(!files.fileExists(atPath: output.path))
+    #expect(throws: DocumentFailure.missing) {
+      try DocumentRead.requireLiveLocation(root.appendingPathComponent(".Trash/book.cbz"))
+    }
+    try DocumentRead.requireLiveLocation(root.appendingPathComponent(".Trashcan/book.cbz"))
+    try DocumentRead.requireLiveLocation(root.appendingPathComponent("Books/Trash.cbz"))
+  }
+
   @Test func viewerTypesAndBoundedReads() throws {
     let info = try #require(Bundle.main.infoDictionary)
     #expect(info["LSSupportsOpeningDocumentsInPlace"] as? Bool == true)
