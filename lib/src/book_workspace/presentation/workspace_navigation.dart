@@ -135,7 +135,9 @@ final class WorkspaceNavigation {
     AnnotationOpenRequest? incomingAnnotation,
   }) async {
     if (!await validate()) return false;
-    if (!hasDesktopHost) return activate();
+    if (!hasDesktopHost && !container.exists(readerControllerProvider)) {
+      return activate();
+    }
     await container.read(annotationDraftsProvider.notifier).flush();
     if (!await validate()) return false;
     final source = guard.location, previous = reader.stateBookId;
@@ -160,9 +162,14 @@ final class WorkspaceNavigation {
     }
   }
 
-  /// Settings and the collection view retain the reader for a return trip.
+  /// Desktop keeps its reader for the return trip. Leaving an iPad reader
+  /// also ends its Files presentation and security scope.
   Future<void> leaveReader(Uri target) => workspace.navigate(() async {
     if (!guard.current) return;
+    if (isIPad && container.exists(readerControllerProvider)) {
+      await reader.close();
+      if (!guard.current) return;
+    }
     if (hasDesktopHost) {
       await reader.flush();
       if (!guard.current) return;

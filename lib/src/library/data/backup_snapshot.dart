@@ -64,7 +64,10 @@ Uint8List encodeBackupSnapshot(
   );
   stream('SELECT * FROM collections', (r) => {...r, 'kind': 'collection'});
   stream('SELECT * FROM memberships', (r) => {...r, 'kind': 'membership'});
-  stream('SELECT * FROM locations', (r) => {...r, 'kind': 'location'});
+  stream(
+    'SELECT book_id,path,status,verified,preferred FROM locations',
+    (r) => {...r, 'kind': 'location'},
+  );
   stream(
     'SELECT * FROM recent_resources',
     (r) => {...r, 'resourceKind': r['kind'], 'kind': 'recent'},

@@ -138,7 +138,8 @@ fixture/probe code is application-owned and separate from distributed engines.
 The [iPad reader host](ipados-reader.md) embeds WKWebView through a Flutter
 platform view. Its qualification uses the same prepared publications, session
 protocol and engines as desktop. The input table above describes the desktop
-product. iPad has no external file access or CBR decoder yet.
+product. On iPad, [Files](ipados-files.md) supplies a coordinated input for
+the same pipeline. CBR remains disabled. PDF needs iPadOS 26.2 or later.
 
 Linux embeds WebKitGTK 4.1 in the reference GTK overlay. Windows embeds a real
 WebView2 child HWND using Microsoft's SDK 1.0.3537.50 and Evergreen runtime.

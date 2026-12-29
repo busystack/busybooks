@@ -12,6 +12,7 @@ import 'package:busybooks/src/app/product_actions.dart';
 import 'package:busybooks/src/app/system_accent.dart';
 import 'package:busybooks/src/book_workspace/presentation/book_workspace_screen.dart';
 import 'package:busybooks/src/book_workspace/presentation/workspace_navigation.dart';
+import 'package:busybooks/src/library/data/document_access.dart';
 import 'package:busybooks/src/library/data/library_store.dart';
 import 'package:busybooks/src/library/domain/book.dart';
 import 'package:busybooks/src/library/domain/book_edit.dart';
@@ -93,6 +94,7 @@ class _NavigationState extends WorkspaceController {
   Future<Workspace> preparePath(
     String path, {
     String? expectedId,
+    DocumentGrant? document,
     bool acceptChanged = false,
   }) async {
     final a = path.endsWith('a.epub');

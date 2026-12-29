@@ -105,3 +105,58 @@ struct ReaderResourceTests {
     }
   }
 }
+
+struct DocumentTests {
+  @Test func viewerTypesAndBoundedReads() throws {
+    let info = try #require(Bundle.main.infoDictionary)
+    #expect(info["LSSupportsOpeningDocumentsInPlace"] as? Bool == true)
+    #expect(info["UIFileSharingEnabled"] == nil)
+    #expect(info["UTExportedTypeDeclarations"] == nil)
+    let types = try #require(info["CFBundleDocumentTypes"] as? [[String: Any]])
+    let viewers = types.flatMap { $0["LSItemContentTypes"] as? [String] ?? [] }
+    #expect(types.allSatisfy { $0["CFBundleTypeRole"] as? String == "Viewer" })
+    #expect(Set(viewers) == ["org.idpf.epub-container", "com.adobe.pdf",
+                             "io.busystack.fb2", "io.busystack.fbz", "io.busystack.cbz"])
+    #expect(try DocumentRead.limit("TEST.FB2.ZIP") == 64 << 20)
+    #expect(try DocumentRead.limit("book.CBZ") == 1024 << 20)
+    #expect(throws: DocumentFailure.unsupported) { try DocumentRead.limit("generic.zip") }
+    #expect(throws: DocumentFailure.unsupported) { try DocumentRead.limit("comic.cbr") }
+    #expect(throws: DocumentFailure.denied) {
+      try DocumentRead.destination(NSHomeDirectory(), name: "settings.json")
+    }
+  }
+
+  @Test func coordinatedInputIsReadOnlyExclusiveAndCancellable() throws {
+    let files = FileManager.default
+    let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try files.createDirectory(at: root, withIntermediateDirectories: false)
+    defer {
+      do { try files.removeItem(at: root) }
+      catch { Issue.record(error) }
+    }
+    let bytes = Data(repeating: 78, count: 300_000)
+    let original = root.appendingPathComponent("file.epub")
+    let output = root.appendingPathComponent("stage.epub")
+    let link = root.appendingPathComponent("link.epub")
+    try bytes.write(to: original)
+    try files.createSymbolicLink(at: link, withDestinationURL: original)
+    let read = DocumentRead()
+    #expect(throws: DocumentFailure.limit) {
+      try read.stream(original, to: output, limit: bytes.count - 1)
+    }
+    #expect(!files.fileExists(atPath: output.path))
+    #expect(throws: (any Error).self) { try read.stream(link, to: output, limit: bytes.count) }
+    var coordinated: Result<String, Error>?
+    var error: NSError?
+    NSFileCoordinator().coordinate(readingItemAt: original, options: [], error: &error) { item in
+      coordinated = Result { try read.stream(item, to: output, limit: bytes.count) }
+    }
+    #expect(error == nil)
+    #expect(try coordinated?.get() == SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined())
+    #expect(try Data(contentsOf: output) == bytes)
+    #expect(throws: (any Error).self) { try read.stream(original, to: output, limit: bytes.count) }
+    read.cancel()
+    #expect(throws: DocumentFailure.cancelled) { try read.stream(original, to: nil, limit: bytes.count) }
+    #expect(try Data(contentsOf: original) == bytes)
+  }
+}

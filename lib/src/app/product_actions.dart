@@ -12,6 +12,8 @@ import '../book_workspace/application/book_presentation.dart';
 import '../book_workspace/presentation/book_navigation.dart';
 import '../book_workspace/presentation/workspace_navigation.dart';
 import '../library/data/reading_operations.dart';
+import '../library/data/document_access.dart';
+import '../platform/ipad_documents.dart';
 import '../library/domain/book.dart';
 import '../library/domain/book_edit.dart';
 import '../library/domain/book_format.dart';
@@ -181,12 +183,13 @@ Future<void> openPaths(
   BuildContext context,
   WidgetRef ref, {
   List<String>? paths,
+  DocumentGrant? document,
   String? expectedId,
   bool acceptChanged = false,
   bool Function()? canActivate,
   Future<bool> Function()? validateActivation,
 }) async {
-  if (!hasDesktopHost) return showError(context, FailureKind.unsupported);
+  if (!canOpenPublications) return showError(context, FailureKind.unsupported);
   final guarded = canActivate != null || validateActivation != null;
   final operationContext = guarded
       ? context
@@ -196,13 +199,20 @@ Future<void> openPaths(
     (navigation) async {
       final guard = navigation.guard;
       if (!await guard.valid()) return;
-      final selected =
-          paths ??
-          [
-            if (await openFile(acceptedTypeGroups: [bookFileTypes])
-                case final file?)
-              file.path,
-          ];
+      final chosen =
+          document ??
+          (isIPad && paths == null
+              ? (await IPadDocuments.instance.pick()).firstOrNull
+              : null);
+      if (isIPad && chosen == null) return;
+      final selected = chosen != null
+          ? [chosen.path]
+          : paths ??
+                [
+                  if (await openFile(acceptedTypeGroups: [bookFileTypes])
+                      case final file?)
+                    file.path,
+                ];
       for (final path in selected) {
         if (!operationContext.mounted) return;
         final proceed = await _openWithRecovery(
@@ -213,6 +223,7 @@ Future<void> openPaths(
             () => navigation.workspace.preparePath(
               path,
               expectedId: expectedId,
+              document: chosen,
               acceptChanged: acceptChanged,
             ),
           ),
@@ -222,7 +233,7 @@ Future<void> openPaths(
     },
     canActivate: canActivate,
     validateActivation: validateActivation,
-    followFileOpenings: !guarded,
+    followFileOpenings: !guarded && hasDesktopHost,
   );
 }
 
@@ -298,7 +309,9 @@ Future<void> openRecent(
       );
       return;
     }
-    if (!hasDesktopHost) return showError(context, FailureKind.unsupported);
+    if (!canOpenPublications) {
+      return showError(context, FailureKind.unsupported);
+    }
     if (!await navigation.guard.valid()) return;
     final book = await navigation.workspace.loadBook(
       resource.resourceId,
@@ -372,14 +385,22 @@ Future<void> addExistingBooks(BuildContext context, WidgetRef ref) async {
   final container = ProviderScope.containerOf(context, listen: false);
   final collectionId = container.read(workspaceControllerProvider).collectionId;
   if (collectionId == null) return;
-  if (!hasDesktopHost) return showError(context, FailureKind.unsupported);
-  final files = await openFiles(acceptedTypeGroups: [bookFileTypes]);
-  if (files.isEmpty || !context.mounted) return;
+  if (!canOpenPublications) return showError(context, FailureKind.unsupported);
   try {
+    final grants = isIPad
+        ? await IPadDocuments.instance.pick(multiple: true)
+        : const <DocumentGrant>[];
+    final paths = isIPad
+        ? grants.map((g) => g.path).toList()
+        : (await openFiles(acceptedTypeGroups: [bookFileTypes]))
+              .map((f) => f.path)
+              .toList();
+    if (paths.isEmpty || !context.mounted) return;
     final results = await container
         .read(workspaceControllerProvider.notifier)
         .addBooks(
-          files.map((f) => f.path).toList(),
+          paths,
+          documents: {for (final grant in grants) grant.path: grant},
           collectionId: collectionId,
         );
     final failures = results.where((r) => r.status == ImportStatus.failed);
@@ -389,7 +410,7 @@ Future<void> addExistingBooks(BuildContext context, WidgetRef ref) async {
         failures
             .map(
               (r) =>
-                  '${r.path}\n${failureMessage(context.l10n, r.failure ?? FailureKind.unexpected)}',
+                  '${isIPad ? p.basename(r.path) : r.path}\n${failureMessage(context.l10n, r.failure ?? FailureKind.unexpected)}',
             )
             .join('\n\n'),
       );
@@ -418,7 +439,7 @@ Future<void> _openMember(
   WorkspaceNavigation navigation,
   Book book,
 ) async {
-  if (!hasDesktopHost) return showError(context, FailureKind.unsupported);
+  if (!canOpenPublications) return showError(context, FailureKind.unsupported);
   await _openWithRecovery(
     context,
     ref,
@@ -440,15 +461,28 @@ Future<void> locateBook(
   (navigation) async {
     final guard = navigation.guard;
     if (!await guard.valid() || !context.mounted) return;
-    if (!hasDesktopHost) return showError(context, FailureKind.unsupported);
-    final file = await openFile(
-      acceptedTypeGroups: [bookFileTypes],
-      confirmButtonText: context.l10n.locateBook,
-    );
-    if (file == null || !await guard.valid()) return;
+    if (!canOpenPublications) {
+      return showError(context, FailureKind.unsupported);
+    }
+    final confirm = context.l10n.locateBook;
+    final document = isIPad
+        ? (await IPadDocuments.instance.pick()).firstOrNull
+        : null;
+    final path = isIPad
+        ? document?.path
+        : (await openFile(
+            acceptedTypeGroups: [bookFileTypes],
+            confirmButtonText: confirm,
+          ))?.path;
+    if (path == null || !await guard.valid()) return;
     await navigation.workspace.navigate(() async {
       if (!await guard.valid()) return;
-      await navigation.workspace.relocate(id, file.path, entry: entry);
+      await navigation.workspace.relocate(
+        id,
+        path,
+        entry: entry,
+        document: document,
+      );
       if (await guard.valid() && bookIdForRoute(guard.origin.path) == id) {
         await navigation.reader.close();
         if (await guard.valid()) await navigation.reader.open(id);
@@ -605,7 +639,7 @@ Future<bool> _openWithRecovery(
   Future<bool> Function() open, {
   Book? entry,
 }) async {
-  final status = entry?.source.status;
+  final status = isIPad ? null : entry?.source.status;
   final unavailable = switch (status) {
     BookAvailability.missing => FailureKind.missing,
     BookAvailability.denied => FailureKind.denied,
@@ -666,7 +700,7 @@ Future<bool> _openWithRecovery(
               label: c.l10n.locateBook,
               onPressed: () => Navigator.pop(c, _FileAction.locate),
             ),
-          if (error.bookId != null)
+          if (hasDesktopHost && error.bookId != null)
             BusyBooksDialogButton(
               label: c.l10n.annotations,
               onPressed: () => Navigator.pop(c, _FileAction.annotations),
@@ -681,7 +715,7 @@ Future<bool> _openWithRecovery(
           Text(failureMessage(c.l10n, error)),
           SelectableText(
             contextMenuBuilder: busyBooksTextContextMenu,
-            error.path,
+            isIPad ? p.basename(error.path) : error.path,
           ),
         ],
       ),
@@ -713,7 +747,7 @@ Future<bool> _openWithRecovery(
       await openPaths(
         context,
         ref,
-        paths: [error.path],
+        paths: isIPad ? null : [error.path],
         acceptChanged: true,
         canActivate: guard.canActivate,
         validateActivation: guard.validateActivation,
@@ -767,7 +801,7 @@ Future<void> _flushDrafts(ProviderContainer container) async {
 // Called inside the navigation queue. A restore keeps that same queue until
 // its database and settings work has completed.
 Future<void> _closeWorkspace(ProviderContainer container) async {
-  if (hasDesktopHost) {
+  if (hasDesktopHost || container.exists(readerControllerProvider)) {
     await _flushDrafts(container);
     await container.read(readerControllerProvider.notifier).close();
   }

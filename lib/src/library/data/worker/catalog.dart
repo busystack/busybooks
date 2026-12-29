@@ -195,11 +195,15 @@ final class DeleteCollection extends StoreRequest<void> {
 }
 
 final class AddBooks extends StoreRequest<CollectionImport> {
-  AddBooks(this.collectionId, Iterable<String> paths)
-    : paths = List.unmodifiable(paths),
-      super('addBooks', affectsSearch: true);
+  AddBooks(
+    this.collectionId,
+    Iterable<String> paths, {
+    this.documents = const {},
+  }) : paths = List.unmodifiable(paths),
+       super('addBooks', affectsSearch: true);
   final String collectionId;
   final List<String> paths;
+  final Map<String, DocumentGrant> documents;
   @override
   Future<CollectionImport> _run(_StoreSession store) async {
     final database = store.db.database;
@@ -220,7 +224,10 @@ final class AddBooks extends StoreRequest<CollectionImport> {
       }
       store.progress(index, paths.length, p.basename(path));
       try {
-        final value = await store.publications.openBook(path);
+        final value = await store.publications.openBook(
+          path,
+          document: documents[path],
+        );
         database.execute(
           'INSERT OR IGNORE INTO memberships(collection_id,book_id,added) VALUES(?,?,?)',
           [collectionId, value.id, DateTime.now().microsecondsSinceEpoch],

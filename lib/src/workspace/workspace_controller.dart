@@ -4,6 +4,7 @@ import 'dart:collection';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../library/data/library_store.dart';
+import '../library/data/document_access.dart';
 import '../library/domain/book.dart';
 import '../library/domain/book_edit.dart';
 import 'workspace_model.dart';
@@ -239,11 +240,13 @@ class WorkspaceController extends Notifier<WorkspaceState> {
   Future<Workspace> preparePath(
     String path, {
     String? expectedId,
+    DocumentGrant? document,
     bool acceptChanged = false,
   }) => _perform(
     () => service.openPath(
       path,
       expectedId: expectedId,
+      document: document,
       acceptChanged: acceptChanged,
     ),
     loading: true,
@@ -494,6 +497,7 @@ class WorkspaceController extends Notifier<WorkspaceState> {
   Future<List<ImportResult>> addBooks(
     List<String> paths, {
     String? collectionId,
+    Map<String, DocumentGrant> documents = const {},
   }) {
     final owner = collectionId ?? state.collectionId;
     final requested = List<String>.unmodifiable(paths);
@@ -506,7 +510,11 @@ class WorkspaceController extends Notifier<WorkspaceState> {
         ];
       }
       return _whileLoading(() async {
-        final result = await service.addBooks(collection, requested);
+        final result = await service.addBooks(
+          collection,
+          requested,
+          documents: documents,
+        );
         _publishCollection(result.workspace);
         await _refresh();
         return result.results;
@@ -544,13 +552,17 @@ class WorkspaceController extends Notifier<WorkspaceState> {
     }
     await _refresh();
   });
-  Future<Book> relocate(String id, String path, {Book? entry}) =>
-      _perform(() async {
-        final book = await service.relocate(id, path);
-        _cacheBooks([book]);
-        await _refresh();
-        return book;
-      }, loading: true);
+  Future<Book> relocate(
+    String id,
+    String path, {
+    Book? entry,
+    DocumentGrant? document,
+  }) => _perform(() async {
+    final book = await service.relocate(id, path, document: document);
+    _cacheBooks([book]);
+    await _refresh();
+    return book;
+  }, loading: true);
   Future<MoveStatus> moveBook(Book selected, String destination) =>
       _perform(() async {
         try {

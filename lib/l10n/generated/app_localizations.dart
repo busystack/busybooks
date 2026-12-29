@@ -1128,6 +1128,18 @@ abstract class AppLocalizations {
   /// **'Open Book'**
   String get openBook;
 
+  /// No description provided for @iPadBookHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'Open an EPUB, FB2, FBZ, FB2.ZIP or CBZ from Files. PDF requires iPadOS 26.2 or later.'**
+  String get iPadBookHelp;
+
+  /// No description provided for @iPadLocateHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'Check that the original is downloaded and available in Files. Use Locate Book to grant access again. Your reading data is preserved.'**
+  String get iPadLocateHelp;
+
   /// No description provided for @openBookHelp.
   ///
   /// In en, this message translates to:

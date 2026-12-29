@@ -12,6 +12,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/busybooks_design.dart';
+import '../../platform/app_platform.dart';
 import '../../app/busybooks_glyphs.dart';
 import '../../app/busybooks_toast.dart';
 import '../../app/command_focus.dart';
@@ -56,6 +57,21 @@ class _ReadingContentState extends ConsumerState<ReadingContent> {
   void initState() {
     super.initState();
     _reader = ref.read(readerControllerProvider.notifier);
+    if (isIPad) {
+      Future.microtask(() async {
+        if (!mounted || !widget.active) return;
+        await _reader.show(true);
+        if (mounted && widget.active) await _reader.open(widget.id);
+      });
+      _events = _reader.events.stream.listen((event) {
+        if (mounted &&
+            event['type'] == 'viewportNeeded' &&
+            event['session'] == _reader.sessionId) {
+          _surface.currentState?.refreshViewport();
+        }
+      });
+      return;
+    }
     _annotationPopover = AnnotationPopoverPresentation(ref, _reader, context)
       ..attach();
     if (widget.active) {
@@ -202,7 +218,7 @@ class _ReadingContentState extends ConsumerState<ReadingContent> {
   @override
   void didUpdateWidget(covariant ReadingContent oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!widget.visible || widget.id != oldWidget.id) {
+    if (!isIPad && (!widget.visible || widget.id != oldWidget.id)) {
       unawaited(_annotationPopover.dismiss());
     }
     if (widget.active && (!oldWidget.active || oldWidget.id != widget.id)) {
@@ -228,16 +244,18 @@ class _ReadingContentState extends ConsumerState<ReadingContent> {
 
   @override
   void dispose() {
-    _annotationPopover.dispose();
+    if (!isIPad) _annotationPopover.dispose();
     unawaited(_events?.cancel());
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    ref.listen(annotationDraftsProvider, (_, _) {
-      unawaited(_annotationPopover.refresh());
-    });
+    if (hasDesktopHost) {
+      ref.listen(annotationDraftsProvider, (_, _) {
+        unawaited(_annotationPopover.refresh());
+      });
+    }
     final state = ref.watch(readerControllerProvider),
         workspace = ref.watch(workspaceControllerProvider);
     final book = workspace.bookById(widget.id), l = context.l10n;
@@ -245,10 +263,13 @@ class _ReadingContentState extends ConsumerState<ReadingContent> {
     final openingFailed =
         state.failures[ReaderOperation.open]?.destination == widget.id;
     final drafts = ref.watch(annotationDraftsProvider);
-    final noteFailure = drafts.drafts.entries.any(
-      (e) =>
-          e.value.error != null && drafts.sources[e.key]?.bookId == widget.id,
-    );
+    final noteFailure =
+        hasDesktopHost &&
+        drafts.drafts.entries.any(
+          (e) =>
+              e.value.error != null &&
+              drafts.sources[e.key]?.bookId == widget.id,
+        );
     return LayoutBuilder(
       builder: (context, constraints) => Column(
         children: [
@@ -330,15 +351,17 @@ class _ReadingContentState extends ConsumerState<ReadingContent> {
                                     message: l.originalBookUnavailable,
                                     kind: BusyBooksStatusKind.warning,
                                   ),
-                                BusyBooksPushButton.standard(
-                                  onPressed: () =>
-                                      showAnnotations(context, ref, book.id),
-                                  child: Text(l.annotations),
-                                ),
-                                if (const {
+                                if (hasDesktopHost)
+                                  BusyBooksPushButton.standard(
+                                    onPressed: () =>
+                                        showAnnotations(context, ref, book.id),
+                                    child: Text(l.annotations),
+                                  ),
+                                if ({
                                   FailureKind.missing,
                                   FailureKind.changed,
                                   FailureKind.denied,
+                                  if (isIPad) FailureKind.storage,
                                 }.contains(state.errorKind))
                                   BusyBooksPushButton.standard(
                                     onPressed: () =>
@@ -393,7 +416,7 @@ class _ReadingContentState extends ConsumerState<ReadingContent> {
               ],
             ),
           ),
-          const _PlaybackBar(),
+          if (hasDesktopHost) const _PlaybackBar(),
         ],
       ),
     );

@@ -203,7 +203,7 @@ of sampled app footprint. The separate long-PDF WebContent sample reached
 421.52 MiB during interaction. No matching crash or jetsam report appeared.
 This short run does not establish a sustained memory ceiling.
 
-## CBR decision and Milestone 3
+## CBR decision and Files integration
 
 The 48 Unix RARDLL objects from [the pinned UnRAR 7.21 source](unrar-provenance.md)
 compiled and linked as an ARM64 iOS library with the 27.3 SDK targeting 15.0.
@@ -220,8 +220,8 @@ Preserve the RAR-only license restrictions and notices. Review the
 [distribution rules](https://developer.apple.com/app-store/review/guidelines/)
 before packaging any new native code.
 
-Milestone 3 needs explicit document access, durable source authorization and
-identity across launches, safe handoff to the existing worker and a tested
-user-facing opening route. Keep external writes, speech, system fonts and the
+[Files integration](ipados-files.md) supplies the production route, document
+authorization and handoff to the same worker. The private fixture target
+remains isolated. Keep external writes, speech, system fonts and the
 full annotation workspace gated until their own qualification. Recheck older
 WebKit runtimes and memory on longer real-world books before shipping.

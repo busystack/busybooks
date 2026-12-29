@@ -2,7 +2,12 @@ part of '../library_store.dart';
 
 // Isolate.spawn shares code with its parent, so immutable requests and domain
 // results can cross the port directly. No string dispatch or JSON envelopes.
-typedef _Start = ({String root, SendPort ready, SendPort replies});
+typedef _Start = ({
+  String root,
+  bool external,
+  SendPort ready,
+  SendPort replies,
+});
 
 final class _Job {
   const _Job(this.id, this.request);
@@ -26,9 +31,9 @@ final class _CancelSearch {
 
 Future<void> _worker(_Start start) async {
   final commands = ReceivePort();
-  final worker = _StoreSession(start.root, start.replies);
+  final worker = _StoreSession(start.root, start.replies, start.external);
   try {
-    await worker.db.initialize();
+    await worker.db.initialize(worker.documents);
   } catch (error) {
     await worker.db.lock?.close();
     start.ready.send(_workerFailure('initialize', error));
@@ -40,11 +45,18 @@ Future<void> _worker(_Start start) async {
 }
 
 final class _IsolateStore implements ReadingDataStore {
-  _IsolateStore._(this.root, this._isolate, this._commands, this._replies) {
+  _IsolateStore._(
+    this.root,
+    this._isolate,
+    this._commands,
+    this._replies,
+    this._documents,
+  ) {
     _subscription = _replies.listen(_receive);
   }
   @override
   final String root;
+  final DocumentAccess? _documents;
   final Isolate _isolate;
   final SendPort _commands;
   final ReceivePort _replies;
@@ -62,19 +74,29 @@ final class _IsolateStore implements ReadingDataStore {
   int _serial = 0;
   Future<void>? _closing;
 
-  static Future<ReadingDataStore> open(String root) async {
+  static Future<ReadingDataStore> open(
+    String root,
+    DocumentAccess? documents,
+  ) async {
     await Directory(root).create(recursive: true);
     final ready = ReceivePort(), replies = ReceivePort();
     Isolate? isolate;
     try {
       isolate = await Isolate.spawn<_Start>(_worker, (
         root: root,
+        external: documents != null,
         ready: ready.sendPort,
         replies: replies.sendPort,
       ));
       final result = await ready.first;
       if (result is OperationFailure) throw result;
-      return _IsolateStore._(root, isolate, result as SendPort, replies);
+      return _IsolateStore._(
+        root,
+        isolate,
+        result as SendPort,
+        replies,
+        documents,
+      );
     } catch (_) {
       isolate?.kill();
       replies.close();
@@ -86,6 +108,10 @@ final class _IsolateStore implements ReadingDataStore {
 
   void _receive(Object? message) {
     switch (message) {
+      case _StageDocument():
+        unawaited(message.run(_documents!));
+      case _CancelDocument(:final directory):
+        unawaited(_documents!.cancel(directory));
       case WorkspaceProgress():
         _progress.add(message);
       case _Reply(:final revision, :final id):

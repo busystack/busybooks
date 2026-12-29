@@ -7,10 +7,12 @@ reopen one. In a narrow window, **Show Sidebar** exposes Recent and collection
 management. Settings includes System, Light and Dark appearance, system or
 English/German language, and the system reduced-motion status.
 
-Milestone 2 qualifies the [native reader with private fixtures](ipados-reader.md).
-The normal app still has no book-opening command. Files access belongs to
-Milestone 3. The full workspace, annotations, moves, backup/restore, speech,
-system fonts, iPhone, multiwindow, cloud and distribution remain outside this build.
+Milestone 3 connects the [native reader](ipados-reader.md) to
+[Files and the shared catalog](ipados-files.md). Choose **Open Book** at
+Home or **Add Books** inside a collection. Recent and collection entries
+retain access to the original when the provider permits it. CBR, the full
+annotation workspace, moves, backup/restore, speech, system fonts, iPhone,
+multiwindow, cloud sync and distribution remain outside this build.
 
 ## Toolchain and runner
 
@@ -161,8 +163,9 @@ and [Device Hub instructions](https://developer.apple.com/documentation/xcode/ma
 - The existing Riverpod providers, router, workspace, settings store and
   localization remain shared. The iPad command registry admits supported
   actions only. The implicit engine registers the native reader factory.
-  No web view is created at Home. Reader routes, native keyboard forwarding,
-  dropped files, desktop appearance listeners and speech stay off.
+  Home creates no web view. The reading route accepts a SHA-256 identity.
+  Native keyboard forwarding, desktop file drops, desktop appearance
+  listeners and speech stay off.
   General settings use Flutter's system brightness and accessibility data.
 - Settings writes start on change. A single lifecycle listener flushes
   pending work on inactivity. Resume retains the worker and its profile
@@ -195,10 +198,10 @@ simulators for separate profiles. Desktop absolute overrides still work.
   its UUID with the packaged framework. On Apple silicon the arm64 simulator
   library must report IOSSIMULATOR and the device library IOS.
 - SwiftPM registers `file_selector_ios` 0.5.3+6 and `url_launcher_ios` 6.4.2.
-  Registration does not enable opening publications. No desktop window
-  plugin is registered. The app's privacy manifest declares C617.1 for
-  file timestamps in the app container and E174.1 for checking space before
-  preparing publications. It declares no tracking or collected data.
+  BusyBooks presents its own open-in-place picker. No desktop window
+  plugin is registered. The privacy manifest declares C617.1 for timestamps
+  in the app container, 3B52.1 for user-authorized documents and E174.1
+  for checking space before preparing publications. It declares no tracking or collected data.
   Flutter and the plugins supply their own manifests. No file sharing,
   background modes, extra entitlements, iCloud or transport exceptions
   are needed. Revisit declarations before enabling new features.
@@ -208,7 +211,7 @@ simulators for separate profiles. Desktop absolute overrides still work.
 ```sh
 dart format --output=none --set-exit-if-changed lib test tools
 python3 tools/check_analysis.py "$(command -v dart)"
-flutter test --no-pub test/src/ipados_test.dart
+flutter test --no-pub test/src/ipados_test.dart test/src/document_access_test.dart
 flutter test --no-pub
 ```
 

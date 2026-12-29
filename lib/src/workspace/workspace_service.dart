@@ -1,4 +1,5 @@
 import '../library/data/library_store.dart';
+import '../library/data/document_access.dart';
 import '../library/domain/book.dart';
 import '../library/domain/book_edit.dart';
 import 'workspace_model.dart';
@@ -17,11 +18,13 @@ final class WorkspaceService {
   Future<Workspace> openPath(
     String path, {
     String? expectedId,
+    DocumentGrant? document,
     bool acceptChanged = false,
   }) => _store.execute(
     OpenPath(
       path,
       expectedId: expectedId,
+      document: document,
       acceptChanged: acceptChanged,
       recordRecent: false,
     ),
@@ -34,8 +37,11 @@ final class WorkspaceService {
       _store.execute(RenameCollection(id, name));
   Future<void> deleteCollection(String id) =>
       _store.execute(DeleteCollection(id));
-  Future<CollectionImport> addBooks(Workspace workspace, List<String> paths) =>
-      _store.execute(AddBooks(workspace.id, paths));
+  Future<CollectionImport> addBooks(
+    Workspace workspace,
+    List<String> paths, {
+    Map<String, DocumentGrant> documents = const {},
+  }) => _store.execute(AddBooks(workspace.id, paths, documents: documents));
   Future<Workspace> removeBook(Workspace workspace, Book book) =>
       _store.execute(RemoveBook(workspace.id, book.id));
 
@@ -63,8 +69,8 @@ final class WorkspaceService {
     return record.withSource(prepared.source);
   }
 
-  Future<Book> relocate(String id, String path) =>
-      _book(id, RelocateBook(id, path));
+  Future<Book> relocate(String id, String path, {DocumentGrant? document}) =>
+      _book(id, RelocateBook(id, path, document: document));
   Future<MoveStatus> moveBook(Book book, String destination) =>
       _store.execute(MoveBook(book.id, book.path, destination));
   Future<void> dismissMove(String id) => _store.execute(DismissMove(id));

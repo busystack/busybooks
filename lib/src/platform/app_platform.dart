@@ -11,3 +11,6 @@ bool get isIPad =>
 /// Native window setup additionally requires a supported runner.
 bool get hasDesktopHost =>
     !isIPad && (Platform.isLinux || Platform.isWindows || Platform.isMacOS);
+
+/// Reading is independent of the desktop window, speech and menu services.
+bool get canOpenPublications => hasDesktopHost || isIPad;

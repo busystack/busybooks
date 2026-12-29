@@ -1,9 +1,14 @@
 import '../../l10n/generated/app_localizations.dart';
 import '../core/operation_failure.dart';
+import '../platform/app_platform.dart';
 
 /// Do not put worker diagnostics, SQL, or raw platform exceptions in dialogs.
 String failureMessage(AppLocalizations l, Object error) {
   return switch (FailureKind.classify(error)) {
+    FailureKind.unsupported when isIPad => l.iPadBookHelp,
+    FailureKind.missing || FailureKind.denied
+        when isIPad && error is! OperationFailure =>
+      l.iPadLocateHelp,
     FailureKind.changed => l.fileChangedHelp,
     FailureKind.missing when error is OperationFailure => l.storageFailed,
     FailureKind.missing => l.locateBookHelp,

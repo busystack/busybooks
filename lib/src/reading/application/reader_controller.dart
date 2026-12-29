@@ -489,6 +489,7 @@ class ReaderController extends Notifier<ReaderState>
       _transport.clearDeliveryFailure();
       await _original.watch(
         descriptor,
+        bookId: id,
         isCurrent: () =>
             ref.mounted &&
             _sourcePath == path &&
@@ -557,7 +558,23 @@ class ReaderController extends Notifier<ReaderState>
     if (_sourcePath != path || state.bookId != id) return;
     final revision = _openRevision;
     try {
-      await _preparePublication(id, BookSource(path));
+      final descriptor = await _preparePublication(id, BookSource(path));
+      bool current() =>
+          ref.mounted &&
+          revision == _openRevision &&
+          _sourcePath == path &&
+          state.bookId == id;
+      if (descriptor.document != null && current()) {
+        await _original.stop();
+        if (current()) {
+          await _original.watch(
+            descriptor,
+            bookId: id,
+            isCurrent: current,
+            onChanged: () => _verifyOriginal(path, id),
+          );
+        }
+      }
     } catch (error) {
       if (revision != _openRevision) return;
       Object issue = error;

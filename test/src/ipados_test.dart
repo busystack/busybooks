@@ -18,6 +18,7 @@ import 'package:busybooks/src/platform/speech_service.dart';
 import 'package:busybooks/src/reading/application/reader_controller.dart';
 import 'package:busybooks/src/workspace/presentation/welcome_screen.dart';
 import 'package:busybooks/src/workspace/workspace_controller.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -192,14 +193,14 @@ void main() {
         final home = find.byType(WelcomeScreen);
         expect(home, findsOneWidget);
         expect(
-          find.text('Recently opened collections will appear here.'),
+          find.text('Recently opened books and collections will appear here.'),
           findsOneWidget,
         );
         final registry = BusyBooksCommandRegistryScope.read(
           tester.element(home),
         )!;
         for (final id in [
-          BusyBooksCommandIds.open,
+          BusyBooksCommandIds.export,
           BusyBooksCommandIds.addBooks,
           BusyBooksCommandIds.fullScreen,
           BusyBooksCommandIds.moveBook,
@@ -208,8 +209,39 @@ void main() {
           expect(await registry.execute(id), isFalse);
         }
         expect(find.byType(WindowsWindowHost), findsNothing);
-        expect(find.byKey(const ValueKey('welcome-open-book')), findsNothing);
+        expect(find.byKey(const ValueKey('welcome-open-book')), findsOneWidget);
+        expect(registry[BusyBooksCommandIds.open]?.canExecute, isTrue);
         final router = scope.read(appRouterProvider);
+        const files = MethodChannel('io.busystack.busybooks/documents');
+        final messenger = tester.binding.defaultBinaryMessenger;
+        final lateSelection = Completer<List<Object>>();
+        var selections = 0;
+        messenger.setMockMethodCallHandler(files, (call) async {
+          expect(call.method, 'pick');
+          expect(call.arguments, isFalse);
+          return ++selections == 1 ? <Object>[] : lateSelection.future;
+        });
+        addTearDown(() => messenger.setMockMethodCallHandler(files, null));
+        for (var n = 0; n < 2; n++) {
+          await tester.tap(find.byKey(const ValueKey('welcome-open-book')));
+          await tester.pumpAndSettle();
+          expect(home, findsOneWidget);
+        }
+        expect(selections, 2);
+        router.go('/settings');
+        await tester.pumpAndSettle();
+        lateSelection.complete([
+          {
+            'path': '/Files/Delayed.pdf',
+            'bookmark': Uint8List.fromList([7]),
+          },
+        ]);
+        await tester.pumpAndSettle();
+        expect(find.text('Application appearance'), findsOneWidget);
+        expect(scope.read(workspaceControllerProvider).recent, isEmpty);
+        expect(scope.exists(readerControllerProvider), isFalse);
+        router.go('/');
+        await tester.pumpAndSettle();
         router.go('/read/test');
         await tester.pumpAndSettle();
         expect(home, findsOneWidget);
@@ -242,7 +274,8 @@ void main() {
               find.text('This collection has no books.').evaluate().isNotEmpty,
         );
         expect(find.text('Alpine'), findsWidgets);
-        expect(find.text('Add Existing Books'), findsNothing);
+        expect(find.text('Add Books'), findsWidgets);
+        expect(scope.exists(readerControllerProvider), isFalse);
         await tester.tap(find.byKey(const ValueKey('collection-home')));
         await pumpUntilWorker(tester, () => home.evaluate().isNotEmpty);
         router.go('/settings?page=reading');

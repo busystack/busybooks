@@ -7,6 +7,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/busybooks_design.dart';
+import '../../app/busybooks_glyphs.dart';
+import '../../app/product_actions.dart';
+import '../../platform/app_platform.dart';
 import '../../app/busybooks_search_field.dart';
 import '../../app/command_registry.dart';
 import '../../app/linux/linux_page_frame.dart';
@@ -95,6 +98,134 @@ class _BookWorkspaceScreenState extends ConsumerState<BookWorkspaceScreen> {
     if (mounted && revision == _loadRevision) setState(() => _loading = false);
   }
 
+  static const _loadingIndicator = Center(
+    child: YaruCircularProgressIndicator(),
+  );
+
+  Widget _ipadWorkspace(BuildContext context) {
+    final workspace = ref.watch(workspaceControllerProvider);
+    final book = workspace.bookById(widget.id);
+    final l = context.l10n;
+    final state = ref.watch(readerControllerProvider);
+    final reader = ref.read(readerControllerProvider.notifier);
+    final active = state.bookId == widget.id && reader.interactive;
+    final position = state.location;
+    final percent =
+        (((position['progress'] as num?) ?? book?.progress ?? 0) * 100).round();
+    final reference = switch (position['anchor']) {
+      {'page': final int page} when book?.format == 'pdf' =>
+        '${l.page} ${page + 1}',
+      _ => position['reference'] as String? ?? '',
+    };
+    final label = [
+      if (reference.isNotEmpty) reference,
+      if (!reference.endsWith('%')) '$percent%',
+    ].join(' · ');
+    return Scaffold(
+      body: Column(
+        children: [
+          Row(
+            children: [
+              BusyBooksHeaderIconButton(
+                key: const ValueKey('book-home'),
+                tooltip: l.home,
+                icon: BusyBooksGlyphs.home,
+                onPressed: () => closeWorkspace(context, ref),
+              ),
+              if (workspace.collectionId != null)
+                BusyBooksHeaderIconButton(
+                  tooltip: l.backToCollection,
+                  icon: BusyBooksGlyphs.folder,
+                  onPressed: () => returnToWorkspace(context, ref),
+                ),
+              Expanded(
+                child: Text(
+                  book?.title ?? l.reader,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+              ),
+              BusyBooksHeaderIconButton(
+                tooltip: l.openBook,
+                icon: BusyBooksGlyphs.documentOpen,
+                onPressed: workspace.loading
+                    ? null
+                    : () => openPaths(context, ref),
+              ),
+              BusyBooksHeaderPopupMenuButton<String>(
+                tooltip: l.moreActions,
+                icon: BusyBooksGlyphs.menuVertical,
+                itemBuilder: (_) => [
+                  BusyBooksPopupMenuItem(value: 'locate', label: l.locateBook),
+                ],
+                onSelected: (_) =>
+                    locateBook(context, ref, widget.id, entry: book),
+              ),
+            ],
+          ),
+          const Divider(height: 1),
+          if (workspace.loading)
+            BusyBooksBanner(
+              title: l.loadingBook,
+              actionLabel: l.cancel,
+              onAction: () =>
+                  ref.read(workspaceControllerProvider.notifier).cancel(),
+            ),
+          Expanded(
+            child: _loading
+                ? _loadingIndicator
+                : _error != null
+                ? Center(
+                    child: BusyBooksBanner(
+                      title: failureMessage(l, _error!),
+                      actionLabel: l.retry,
+                      onAction: () => setState(() => unawaited(_load())),
+                    ),
+                  )
+                : ReadingContent(
+                    key: ValueKey('reading-${widget.id}'),
+                    id: widget.id,
+                    active: true,
+                    visible: true,
+                    focusOnOpen: false,
+                  ),
+          ),
+          const Divider(height: 1),
+          Row(
+            children: [
+              BusyBooksHeaderIconButton(
+                key: const ValueKey('reader-previous'),
+                tooltip: l.previousPage,
+                icon: BusyBooksGlyphs.headerBackFor(Directionality.of(context)),
+                onPressed: active && state.canPrevious
+                    ? () => runAppAction(context, () => reader.send('previous'))
+                    : null,
+              ),
+              Expanded(
+                child: Text(
+                  active ? label : '',
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              BusyBooksHeaderIconButton(
+                key: const ValueKey('reader-next'),
+                tooltip: l.nextPage,
+                icon: BusyBooksGlyphs.forwardFor(Directionality.of(context)),
+                onPressed: active && state.canNext
+                    ? () => runAppAction(context, () => reader.send('next'))
+                    : null,
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   void _setReaderVisible(bool visible) {
     if (_readerVisible == visible) return;
     _readerVisible = visible;
@@ -109,6 +240,7 @@ class _BookWorkspaceScreenState extends ConsumerState<BookWorkspaceScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (isIPad) return _ipadWorkspace(context);
     final sidebar = ref.watch(bookSidebarProvider(widget.id)),
         search = ref.watch(bookSearchSessionProvider),
         l = context.l10n;
@@ -122,7 +254,7 @@ class _BookWorkspaceScreenState extends ConsumerState<BookWorkspaceScreen> {
     Widget content;
     if (_loading) {
       _setReaderVisible(false);
-      content = const Center(child: YaruCircularProgressIndicator());
+      content = _loadingIndicator;
     } else if (_error != null) {
       _setReaderVisible(false);
       content = Center(

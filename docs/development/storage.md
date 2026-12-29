@@ -4,7 +4,13 @@ Original PDF, EPUB 2/3, FB2 (raw or ZIP-wrapped), CBZ and CBR files open directl
 Opening, reading, collection membership
 and Backup & Restore Reading Data never move them or create managed library copies.
 Rendering may stage disposable, verified resources, including a PDF snapshot.
-Only explicit Move Book or Export Original Book changes publication files.
+Only explicit desktop Move Book or Export Original Book changes publication files.
+
+On [iPad](ipados-files.md), original paths identify locations for display.
+The worker stores private, device-local bookmarks in an additive schema-2
+table keyed by the location. Portable backups project only location metadata.
+Coordinated read-only staging lives under the private cache and is removed
+after inspection. A verified cache never grants access to a missing source.
 
 `reading-data.sqlite` is the sole application database. An owned isolate handles
 all SQL, inspection, archives and file operations through a serialized queue.

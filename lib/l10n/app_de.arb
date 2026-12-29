@@ -172,6 +172,8 @@
   "welcome": "Start",
   "workspace": "Arbeitsbereich",
   "openBook": "Buch öffnen",
+  "iPadBookHelp": "EPUB, FB2, FBZ, FB2.ZIP oder CBZ aus „Dateien“ öffnen. PDF erfordert iPadOS 26.2 oder neuer.",
+  "iPadLocateHelp": "Prüfen Sie, ob das Original geladen und in „Dateien“ verfügbar ist. Gewähren Sie über „Buch suchen“ erneut Zugriff. Ihre Lesedaten bleiben erhalten.",
   "openBookHelp": "EPUB, PDF, FB2, CBZ oder CBR direkt am vorhandenen Speicherort lesen.",
   "createCollection": "Sammlung erstellen",
   "createCollectionHelp": "Eine benannte Sammlung in BusyBooks erstellen. Bücher bleiben an ihren ursprünglichen Speicherorten.",

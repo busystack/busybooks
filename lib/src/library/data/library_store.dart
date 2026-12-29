@@ -28,6 +28,7 @@ import 'book_paths.dart';
 import 'cover_image.dart';
 import 'fb2_book.dart';
 import 'file_identity.dart';
+import 'document_access.dart';
 import 'ipad_files.dart';
 import 'publication_cache.dart';
 import 'publication_descriptor.dart';
@@ -39,6 +40,7 @@ import 'region_preview.dart';
 part 'worker/annotations.dart';
 part 'worker/catalog.dart';
 part 'worker/database.dart';
+part 'worker/documents.dart';
 part 'worker/locations.dart';
 part 'worker/publications.dart';
 part 'worker/reading.dart';
@@ -56,7 +58,10 @@ sealed class StoreRequest<T> {
 }
 
 abstract interface class ReadingDataStore {
-  static Future<ReadingDataStore> open(String root) => _IsolateStore.open(root);
+  static Future<ReadingDataStore> open(
+    String root, {
+    DocumentAccess? documents,
+  }) => _IsolateStore.open(root, documents);
 
   String get root;
   Stream<int> get changes;
@@ -86,7 +91,11 @@ final class _CloseStore extends StoreRequest<void> {
 }
 
 final class _StoreSession {
-  _StoreSession(String root, this.replies) : db = _StoreDatabase(root);
+  _StoreSession(String root, this.replies, bool external)
+    : db = _StoreDatabase(root) {
+    documents = external ? _DocumentLocations(this) : null;
+  }
+  late final _DocumentLocations? documents;
   final _StoreDatabase db;
   final SendPort replies;
   late final transfers = _Transfers(this);
@@ -110,6 +119,7 @@ final class _StoreSession {
             current is OpenMember ||
             current is RelocateBook) {
           cancelled = true;
+          documents?.cancel();
         }
       case _CancelSearch(:final token):
         if (search.activeSearches.contains(token)) {

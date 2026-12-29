@@ -2,10 +2,11 @@
 
 A book reader for Linux and Windows.
 
-The [iPadOS development build](docs/development/ipados.md) supports Home,
-application settings and database collections. The [iPad reader host](docs/development/ipados-reader.md)
-has rendered controlled EPUB, PDF, FB2 and CBZ fixtures on hardware. Opening
-your own books from Files is still pending.
+The [iPadOS development build](docs/development/ipados.md) opens books from
+[Files](docs/development/ipados-files.md) and reopens them from Recent or
+collections at the saved position. It supports EPUB, FB2, FBZ, FB2.ZIP and
+CBZ. PDF requires iPadOS 26.2 or later. CBR, annotation editing, system
+fonts and read-aloud remain unavailable on iPad.
 
 ## Desktop features
 

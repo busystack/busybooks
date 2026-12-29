@@ -10,7 +10,7 @@ final class _StoreDatabase {
   RandomAccessFile? lock;
   int get databaseChanges =>
       database.select('SELECT total_changes() AS n').single['n'] as int;
-  Future<void> initialize() async {
+  Future<void> initialize(_DocumentLocations? documents) async {
     for (final name in ['reading-data.sqlite', '.reading-data-lock']) {
       if (await FileSystemEntity.isLink(p.join(root, name))) {
         throw const FileSystemException(
@@ -25,6 +25,7 @@ final class _StoreDatabase {
     // The profile lock makes these interrupted staging resources exclusively
     // owned by this worker. Never follow links while cleaning them up.
     for (final kind in [
+      if (documents != null) 'documents',
       'epub',
       'pdf-v1',
       'fb2-v1',
@@ -51,6 +52,7 @@ final class _StoreDatabase {
     database = sqlite3.open(p.join(root, 'reading-data.sqlite'));
     try {
       _initializeSchema();
+      documents?.initialize();
     } catch (_) {
       database.close();
       rethrow;

@@ -97,6 +97,7 @@ final busyBooksRouting = appRouterProvider.overrideWith((ref) {
     redirect: (_, state) {
       if (hasDesktopHost) return null;
       final path = state.uri.path;
+      if (isIPad && RegExp(r'^/read/[a-f0-9]{64}$').hasMatch(path)) return null;
       // The navigation guard changes the route immediately before publishing
       // the new collection, so the previous workspace may still be null here.
       return const {'/', '/settings', '/workspace'}.contains(path) ? null : '/';

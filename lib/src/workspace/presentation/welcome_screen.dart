@@ -1,4 +1,5 @@
 import 'package:yaru/yaru.dart';
+import 'package:path/path.dart' as p;
 // Composition adapted from BusyMark Welcome: recent filesystem resources in
 // the full-height sidebar; independent create/open actions in grouped rows.
 import 'package:flutter/material.dart';
@@ -26,7 +27,7 @@ class WelcomeScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final data = ref.watch(workspaceControllerProvider), l = context.l10n;
-    final recent = hasDesktopHost
+    final recent = canOpenPublications
         ? data.recent
         : data.recent.where((resource) => !resource.isBook);
     final search = hasDesktopHost
@@ -61,9 +62,7 @@ class WelcomeScreen extends ConsumerWidget {
                     if (recent.isEmpty)
                       Padding(
                         padding: BusyBooksInsets.sectionLabel,
-                        child: Text(
-                          isIPad ? l.noRecentCollections : l.noRecent,
-                        ),
+                        child: Text(l.noRecent),
                       ),
                     for (final resource in recent)
                       _recentRow(
@@ -143,11 +142,11 @@ class WelcomeScreen extends ConsumerWidget {
                     title: l.open,
                     filled: true,
                     children: [
-                      if (hasDesktopHost)
+                      if (canOpenPublications)
                         BusyBooksActionRow(
                           key: const ValueKey('welcome-open-book'),
                           title: l.openBook,
-                          subtitle: l.openBookHelp,
+                          subtitle: isIPad ? l.iPadBookHelp : l.openBookHelp,
                           leading: const Icon(BusyBooksGlyphs.document),
                           trailing: Icon(
                             BusyBooksGlyphs.forwardFor(
@@ -238,7 +237,8 @@ class WelcomeScreen extends ConsumerWidget {
     final kind = resource.isBook ? l.book : l.collection;
     final subtitle = [
       kind,
-      if (resource.path.isNotEmpty) resource.path,
+      if (resource.path.isNotEmpty)
+        isIPad ? p.basename(resource.path) : resource.path,
     ].join(' · ');
     final theme = Theme.of(context).textTheme;
     return BusyBooksSidebarRecordRow<String>(
@@ -273,9 +273,11 @@ class WelcomeScreen extends ConsumerWidget {
       menuItemsBuilder: (_) => [
         BusyBooksPopupMenuItem(value: 'open', label: l.open),
         if (resource.isBook) ...[
-          BusyBooksPopupMenuItem(value: 'annotations', label: l.annotations),
+          if (hasDesktopHost)
+            BusyBooksPopupMenuItem(value: 'annotations', label: l.annotations),
           BusyBooksPopupMenuItem(value: 'locate', label: l.locateBook),
-          BusyBooksPopupMenuItem(value: 'move', label: l.moveBook),
+          if (hasDesktopHost)
+            BusyBooksPopupMenuItem(value: 'move', label: l.moveBook),
         ],
         BusyBooksPopupMenuItem(value: 'forget', label: l.removeRecent),
       ],

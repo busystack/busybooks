@@ -4,16 +4,19 @@ final class OpenPath extends StoreRequest<Workspace> {
   const OpenPath(
     this.path, {
     this.expectedId,
+    this.document,
     this.acceptChanged = false,
     this.recordRecent = true,
   }) : super('openPath', affectsSearch: true);
   final String path;
+  final DocumentGrant? document;
   final String? expectedId;
   final bool acceptChanged, recordRecent;
   @override
   Future<Workspace> _run(_StoreSession store) => store.publications.openPath(
     path,
     expected: expectedId,
+    document: document,
     acceptChanged: acceptChanged,
     recordRecent: recordRecent,
   );
@@ -178,6 +181,11 @@ final class _Publications {
 
   Future<BookSource> _accessibleSource(List<Row>? locations) async {
     if (locations == null) throw const FormatException('Unknown book');
+    // A provider can be offline. Browsing must not download documents or
+    // probe an external path outside file coordination.
+    if (session.documents != null) {
+      return BookSource(locations.first['path'] as String? ?? '');
+    }
     var status = BookAvailability.missing;
     for (final row in locations) {
       final path = row['path'] as String? ?? '';
@@ -204,6 +212,37 @@ final class _Publications {
     String input, {
     String? expected,
     bool acceptChanged = false,
+    DocumentGrant? document,
+  }) async {
+    if (session.documents case final locations?) {
+      return locations.withSource(input, expected, document, (
+        read,
+        path,
+        resolvedFrom,
+      ) async {
+        try {
+          return await _inspect(
+            path,
+            expected: expected,
+            acceptChanged: acceptChanged,
+            read: read,
+            resolvedFrom: document == null ? resolvedFrom : null,
+          );
+        } finally {
+          await clearInspection();
+        }
+      });
+    }
+    if (document != null) throw StateError('Files access is not enabled');
+    return _inspect(input, expected: expected, acceptChanged: acceptChanged);
+  }
+
+  Future<Book> _inspect(
+    String input, {
+    String? expected,
+    required bool acceptChanged,
+    DocumentRead? read,
+    String? resolvedFrom,
   }) async {
     if (isAbsoluteReference(input) && !isNativeAbsoluteReference(input)) {
       throw WorkspaceException(
@@ -225,7 +264,13 @@ final class _Publications {
       );
     }
     final canonical = identity.path;
-    final previousRows = locationsFor(identity);
+    final original = read?.grant.path ?? canonical;
+    final previousRows = read == null
+        ? locationsFor(identity)
+        : db.database.select(
+            'SELECT book_id FROM locations WHERE path=? ORDER BY verified DESC',
+            [original],
+          );
     final previous = previousRows.isEmpty
         ? null
         : db.book(previousRows.first['book_id'] as String);
@@ -247,10 +292,18 @@ final class _Publications {
         canonical,
         () => session.cancelled,
         identified: (id) {
+          if (read != null && read.digest != id) {
+            throw WorkspaceException(
+              FailureKind.changed,
+              original,
+              'Staged bytes differ from the coordinated read',
+              bookId: expected,
+            );
+          }
           if (expected != null && expected != id) {
             db.database.execute(
               'UPDATE locations SET status=? WHERE book_id=? AND path=?',
-              ['changed', expected, canonical],
+              ['changed', expected, original],
             );
             throw WorkspaceException(
               FailureKind.changed,
@@ -285,7 +338,7 @@ final class _Publications {
       await _clearInspectedComic();
       db.database.execute(
         'UPDATE locations SET status=? WHERE book_id=? AND path=?',
-        ['changed', expected, canonical],
+        ['changed', expected, original],
       );
       throw WorkspaceException(
         FailureKind.changed,
@@ -298,7 +351,19 @@ final class _Publications {
     final paths = [
       ...(existing?['paths'] as List? ?? <String>[]).cast<String>(),
     ];
-    if (!paths.any((x) => _matchesLocation(identity, x))) paths.add(canonical);
+    if (read == null
+        ? !paths.any((x) => _matchesLocation(identity, x))
+        : !paths.contains(original)) {
+      paths.add(original);
+    }
+    if (session.cancelled) {
+      throw WorkspaceException(
+        FailureKind.cancelled,
+        original,
+        'Opening cancelled',
+        bookId: expected,
+      );
+    }
     final value = {...metadata, ...?existing, 'paths': paths};
     db.transaction(() {
       db.putBook(value);
@@ -307,12 +372,13 @@ final class _Publications {
       ]);
       db.database.execute(
         'UPDATE locations SET status=? WHERE path=? AND book_id!=?',
-        ['changed', canonical, id],
+        ['changed', original, id],
       );
       db.database.execute(
         'INSERT INTO locations(book_id,path,status,verified,preferred) VALUES(?,?,?,?,1) ON CONFLICT(book_id,path) DO UPDATE SET status=excluded.status,verified=excluded.verified,preferred=1',
-        [id, canonical, 'available', DateTime.now().millisecondsSinceEpoch],
+        [id, original, 'available', DateTime.now().millisecondsSinceEpoch],
       );
+      if (read != null) session.documents!.save(id, read.grant, resolvedFrom);
     });
     // Descriptor token prevents a second full inspection in the same validated
     // open. It is session-local, single-use, and tied to source stat metadata.
@@ -326,7 +392,7 @@ final class _Publications {
     );
     return Book(value).withSource(
       BookSource(
-        canonical,
+        original,
         status: BookAvailability.available,
         validationToken: token,
       ),
@@ -349,8 +415,9 @@ final class _Publications {
     String? expected,
     bool acceptChanged = false,
     required bool recordRecent,
+    DocumentGrant? document,
   }) async {
-    if (await FileSystemEntity.isDirectory(path)) {
+    if (session.documents == null && await FileSystemEntity.isDirectory(path)) {
       throw WorkspaceException(
         FailureKind.unsupported,
         path,
@@ -367,6 +434,7 @@ final class _Publications {
     final value = await openBook(
       path,
       expected: expected,
+      document: document,
       acceptChanged: acceptChanged,
     );
     if (recordRecent) db.recent(WorkspaceKind.book, value.id);
@@ -375,6 +443,30 @@ final class _Publications {
 
   Future<PreparedPublication> prepare(PreparePublication request) async {
     final id = request.id;
+    if (session.documents case final locations?) {
+      return locations.withSource(request.path, id, null, (
+        read,
+        path,
+        resolvedFrom,
+      ) async {
+        try {
+          await _inspect(
+            path,
+            expected: id,
+            acceptChanged: false,
+            read: read,
+            resolvedFrom: resolvedFrom,
+          );
+          return await _prepareVerified(
+            _inspection!,
+            request.force,
+            read.grant,
+          );
+        } finally {
+          await clearInspection();
+        }
+      });
+    }
     var verified = _inspection;
     if (verified == null ||
         verified.token != request.validationToken ||
@@ -384,7 +476,16 @@ final class _Publications {
       await openBook(request.path, expected: id);
       verified = _inspection!;
     }
+    return _prepareVerified(verified, request.force, null);
+  }
+
+  Future<PreparedPublication> _prepareVerified(
+    _Inspection verified,
+    bool force,
+    DocumentGrant? document,
+  ) async {
     _inspection = null;
+    final id = verified.id;
     final format = db.book(id)!['format'] as String;
     try {
       final cache = await preparePublicationCache(
@@ -394,7 +495,7 @@ final class _Publications {
         sourcePath: verified.path,
         verifiedFb2: _inspectedFb2,
         verifiedComic: _inspectedComic,
-        force: request.force,
+        force: force,
         cancelled: () => session.cancelled,
       );
       if (!await _current(verified)) {
@@ -406,10 +507,13 @@ final class _Publications {
         );
       }
       return PreparedPublication(
-        path: verified.path,
+        document: document,
+        path: document?.path ?? verified.path,
         publicationPath: format == 'pdf'
             ? p.join(cache, 'publication.pdf')
-            : verified.path,
+            : document == null
+            ? verified.path
+            : cache,
         cacheDirectory: cache,
         sourceInstance: verified.instance,
         sourceSize: verified.stat.size,

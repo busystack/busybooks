@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -10,10 +11,13 @@ import '../../l10n/generated/app_localizations.dart';
 import '../annotations/application/annotation_drafts.dart';
 import '../annotations/presentation/annotation_actions.dart';
 import '../book_workspace/application/book_presentation.dart';
+import '../book_workspace/presentation/workspace_navigation.dart';
+import '../core/operation_failure.dart';
 import '../library/application/collection_view_controller.dart';
 import '../platform/app_platform.dart';
 import '../platform/gtk_animation_settings_service.dart';
 import '../platform/gtk_header_icon_service.dart';
+import '../platform/ipad_documents.dart';
 import '../platform/speech_service.dart';
 import '../reading/application/reader_controller.dart';
 import '../reading/presentation/appearance_menu.dart';
@@ -66,11 +70,50 @@ class _BusyBooksAppState extends ConsumerState<BusyBooksApp> {
 
   WindowControlService? _windowControls;
   AppLifecycleListener? _lifecycle;
+  StreamSubscription<void>? _documentEvents;
+  bool _receiving = false, _pending = false;
+
+  Future<void> _receiveDocuments() async {
+    _pending = true;
+    if (_receiving) return;
+    _receiving = true;
+    try {
+      while (mounted && _pending) {
+        _pending = false;
+        final target = rootNavigatorKey.currentState?.overlay?.context;
+        if (target == null || !target.mounted) return;
+        // Authorization can wait on a provider. A route excursion while
+        // waiting invalidates even a request that returns to the same URI.
+        final owner = NavigationGuard(ref.read(appRouterProvider));
+        try {
+          final grant = await IPadDocuments.instance.next();
+          if (grant == null) continue;
+          _pending = true;
+          if (target.mounted && mounted && owner.current) {
+            await openPaths(target, ref, document: grant);
+          }
+        } on OperationFailure catch (error) {
+          // The failed URL was consumed. Continue with any later requests.
+          _pending = true;
+          if (target.mounted && owner.current) await showError(target, error);
+        } finally {
+          owner.dispose();
+        }
+      }
+    } finally {
+      _receiving = false;
+    }
+  }
 
   Future<void> _flushSettings() async {
     final settings = ref.read(appSettingsControllerProvider.notifier);
     try {
-      await settings.flush();
+      await Future.wait([
+        settings.flush(),
+        if (ref.exists(readerControllerProvider) &&
+            ref.read(readerControllerProvider).ready)
+          ref.read(readerControllerProvider.notifier).flush(),
+      ]);
     } catch (error, stack) {
       FlutterError.reportError(
         FlutterErrorDetails(exception: error, stack: stack),
@@ -86,6 +129,11 @@ class _BusyBooksAppState extends ConsumerState<BusyBooksApp> {
     if (!hasDesktopHost) {
       // Writes start at the edit. Never wait for a final close notification
       // or reopen the worker when the scene becomes active again.
+      if (Platform.isIOS) {
+        _documentEvents = IPadDocuments.instance.incoming.listen(
+          (_) => unawaited(_receiveDocuments()),
+        );
+      }
       _lifecycle = AppLifecycleListener(
         onInactive: () => unawaited(_flushSettings()),
       );
@@ -145,6 +193,7 @@ class _BusyBooksAppState extends ConsumerState<BusyBooksApp> {
   @override
   void dispose() {
     _lifecycle?.dispose();
+    unawaited(_documentEvents?.cancel());
     if (_windowControls != null) _input.setMethodCallHandler(null);
     unawaited(_events?.cancel());
     _windowControls?.unregisterCloseHandler();
@@ -327,6 +376,12 @@ class _BusyBooksAppState extends ConsumerState<BusyBooksApp> {
     );
     if (!hasDesktopHost) {
       const supported = {
+        BusyBooksCommandIds.open,
+        BusyBooksCommandIds.addBooks,
+        BusyBooksCommandIds.locateBook,
+        BusyBooksCommandIds.backToCollection,
+        BusyBooksCommandIds.next,
+        BusyBooksCommandIds.previous,
         BusyBooksCommandIds.openCollection,
         BusyBooksCommandIds.createCollection,
         BusyBooksCommandIds.settings,
@@ -427,6 +482,8 @@ class _BusyBooksAppState extends ConsumerState<BusyBooksApp> {
           startup = true;
           WidgetsBinding.instance.addPostFrameCallback((_) async {
             if (!mounted) return;
+            if (Platform.isIOS) await _receiveDocuments();
+            if (!mounted) return;
             final paths = ref.read(startupPathsProvider);
             if (hasDesktopHost && paths.isNotEmpty) {
               await ref.read(workspaceControllerProvider.notifier).refresh();
@@ -453,7 +510,17 @@ class _BusyBooksAppState extends ConsumerState<BusyBooksApp> {
               );
               return BusyBooksCommandRegistryScope(
                 registry: _registry(context),
-                child: applicationFrame(BusyBooksToastOverlay(child: child!)),
+                child: BusyBooksModalSurfaceScope(
+                  cover: () async {
+                    if (!ref.exists(readerControllerProvider)) {
+                      return () async {};
+                    }
+                    return ref
+                        .read(readerControllerProvider.notifier)
+                        .coverForModal();
+                  },
+                  child: applicationFrame(BusyBooksToastOverlay(child: child!)),
+                ),
               );
             }
             final id = bookIdForRoute(

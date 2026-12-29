@@ -1,3 +1,5 @@
+import 'document_access.dart';
+
 /// A worker-verified original and the rendering copy prepared from it.
 final class PreparedPublication {
   const PreparedPublication({
@@ -8,13 +10,16 @@ final class PreparedPublication {
     required this.sourceSize,
     required this.sourceModified,
     required this.sourceChanged,
+    this.document,
   });
 
+  // Private to original-file observation. Never included in toJson.
+  final DocumentGrant? document;
   final String path, publicationPath, cacheDirectory, sourceInstance;
   final int sourceSize, sourceModified, sourceChanged;
 
   Map<String, dynamic> toJson() => {
-    'path': path,
+    if (document == null) 'path': path,
     'publicationPath': publicationPath,
     'cacheDirectory': cacheDirectory,
     'sourceInstance': sourceInstance,

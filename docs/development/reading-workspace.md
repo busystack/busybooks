@@ -1,5 +1,11 @@
 # Book workspace and native lifecycle
 
+The [iPad Files workspace](ipados-files.md) shares the book route, controller,
+renderer protocol and position writer. It presents a touch header, the native
+reader and previous/next controls. Leaving a reader flushes its locator and
+releases the file presenter. The sidebar and keyboard behavior below describe
+the desktop workspace.
+
 `/read/:id` is the book workspace. The router redirects saved `/notebook/:id`
 and `/split/:id` links into it. Legacy Notebook links also request the
 Annotations sidebar. The header, sidebar and native document use the existing

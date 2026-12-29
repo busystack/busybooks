@@ -44,7 +44,7 @@ class BusyBooksMainMenuButton extends ConsumerWidget {
         }
       },
       itemBuilder: (_) => [
-        if (hasDesktopHost)
+        if (canOpenPublications)
           registry.menuItem(
             context,
             BusyBooksCommandIds.open,

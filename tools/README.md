@@ -87,6 +87,10 @@ for the executable WebKit probe and the isolated reader target. Run
 `python3 tools/ipados/stage.py --help` from a checkout. Staging copies tracked
 files into a new directory, leaving the production runner and assets alone.
 The reader target shares the non-CBR corpus with `prepare_engine_probe.dart`.
+For [Files qualification](../docs/development/ipados-files.md), launch the
+normal app. Keep test publications outside its container and use the system
+picker. Run the Swift RunnerTests and `test/src/document_access_test.dart`
+for the coordination, migration, isolation and recovery cases.
 
 ## Native desktop checks
 

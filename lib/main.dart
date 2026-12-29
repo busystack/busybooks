@@ -16,6 +16,7 @@ import 'src/app/system_accent.dart';
 import 'src/library/data/library_store.dart';
 import 'src/platform/app_directories.dart';
 import 'src/platform/app_platform.dart';
+import 'src/platform/ipad_documents.dart';
 import 'src/platform/gtk_animation_settings_service.dart';
 import 'src/platform/gtk_header_icon_service.dart';
 import 'src/platform/gtk_window_preferences_service.dart';
@@ -50,7 +51,10 @@ Future<void> _bootstrap(List<String> args) async {
   final settingsStore = JsonFileLocalSettingsStore(
     p.join(directory.path, 'settings.json'),
   );
-  final store = await ReadingDataStore.open(directory.path);
+  final store = await ReadingDataStore.open(
+    directory.path,
+    documents: Platform.isIOS ? IPadDocuments.instance : null,
+  );
   var presented = false;
   LinuxAccentCoordinator? accent;
   WindowsAppearanceService? windowsAppearance;

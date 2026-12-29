@@ -15,13 +15,14 @@ bool _matchesLocation(BookPathIdentity identity, String savedPath) {
 }
 
 final class RelocateBook extends StoreRequest<Book> {
-  const RelocateBook(this.id, this.path)
+  const RelocateBook(this.id, this.path, {this.document})
     : super('relocate', affectsSearch: true);
   final String id, path;
+  final DocumentGrant? document;
   @override
   Future<Book> _run(_StoreSession store) async {
     if (store.db.book(id) == null) throw const FormatException('Unknown book');
-    return store.publications.openBook(path, expected: id);
+    return store.publications.openBook(path, expected: id, document: document);
   }
 }
 

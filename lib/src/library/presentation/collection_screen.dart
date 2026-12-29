@@ -151,7 +151,7 @@ class _CollectionScreenState extends ConsumerState<_CollectionWorkspace> {
                             sidebarOverlayOpen: narrow ? false : null,
                           ),
                         ),
-                    if (hasDesktopHost && workspace?.editable == true)
+                    if (canOpenPublications && workspace?.editable == true)
                       BusyBooksSidebarNavigationTile(
                         title: Text(l.addExistingBooks),
                         leading: const Icon(BusyBooksGlyphs.add),
@@ -190,7 +190,7 @@ class _CollectionScreenState extends ConsumerState<_CollectionWorkspace> {
                       : closeWorkspace(context, ref));
                 },
               ),
-              if (hasDesktopHost && workspace?.editable == true)
+              if (canOpenPublications && workspace?.editable == true)
                 BusyBooksHeaderIconButton(
                   tooltip: l.addExistingBooks,
                   icon: BusyBooksGlyphs.add,
@@ -316,7 +316,7 @@ class _CollectionScreenState extends ConsumerState<_CollectionWorkspace> {
                   ),
                 ],
                 Expanded(
-                  child: !hasDesktopHost
+                  child: !canOpenPublications
                       ? Center(
                           child: SingleChildScrollView(
                             padding: BusyBooksInsets.sectionLabel,
@@ -334,7 +334,9 @@ class _CollectionScreenState extends ConsumerState<_CollectionWorkspace> {
                               children: [
                                 Text(
                                   empty
-                                      ? l.emptyCollection
+                                      ? isIPad
+                                            ? l.emptyCollectionSummary
+                                            : l.emptyCollection
                                       : l.emptySearchCollection,
                                 ),
                                 if (empty && workspace?.editable == true) ...[
@@ -546,7 +548,7 @@ class _BookCard extends ConsumerWidget {
               children: [
                 Expanded(
                   child: Text(
-                    book.available
+                    book.available || isIPad
                         ? '${book.format.toUpperCase()} · ${(book.progress * 100).round()}%'
                         : book.source.status == BookAvailability.unverified
                         ? context.l10n.checkingBook
@@ -590,7 +592,7 @@ class BookRow extends StatelessWidget {
               Text(book.title, maxLines: 1, overflow: TextOverflow.ellipsis),
               Text(
                 [
-                  if (!book.available)
+                  if (!isIPad && !book.available)
                     book.source.status == BookAvailability.unverified
                         ? context.l10n.checkingBook
                         : context.l10n.fileUnavailable,
@@ -628,7 +630,9 @@ class _BookMenu extends ConsumerWidget {
       tooltip: l.moreActions,
       icon: BusyBooksGlyphs.menuVertical,
       itemBuilder: (_) => [
-        if (known) ...[
+        if (known && isIPad)
+          BusyBooksPopupMenuItem(value: 'locate', label: l.locateBook),
+        if (known && hasDesktopHost) ...[
           BusyBooksPopupMenuItem(value: 'annotations', label: l.annotations),
           BusyBooksPopupMenuItem(value: 'move', label: l.moveBook),
           BusyBooksPopupMenuItem(value: 'properties', label: l.properties),
