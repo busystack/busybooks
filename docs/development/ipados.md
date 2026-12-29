@@ -98,13 +98,57 @@ for platform in iphonesimulator iphoneos; do
 done
 ```
 
-For physical testing, connect a trusted development iPad with Developer Mode
-enabled. Open `ios/Runner.xcworkspace` and select Runner → Signing & Capabilities.
-Use an existing authorized team, signing identity and profile covering the
-bundle ID and device. Verify the identifier with that team before claiming
-device support. Keep team and profile choices local. Select the device and run
-from Xcode or use `flutter run -d "$DEVICE_ID" --debug --no-pub`. Unsigned
-compilation alone cannot verify provisioning, installation or execution.
+## Local development signing
+
+Pair and unlock a development iPad, enable Developer Mode and sign in to
+Xcode. Select the authorized Personal Team in Xcode's account settings.
+Use the team ID associated with its Apple Development certificate. Set
+`DEVICE_ID` to the physical iPad's UDID from `flutter devices`.
+
+Create `ios/Runner.xcodeproj/xcuserdata/Development.xcconfig` locally.
+The existing iOS ignore rules cover this directory. Replace the placeholder
+with the local team ID. The override selects the development identifier for
+Runner on hardware. Other targets inherit their own identifiers, including
+Swift package resource bundles.
+
+```xcconfig
+DEVELOPMENT_TEAM = YOUR_TEAM_ID
+CODE_SIGN_STYLE = Automatic
+BUSYBOOKS_ID_Runner = io.busystack.busybooks.dev
+PRODUCT_BUNDLE_IDENTIFIER[sdk=iphoneos*] = $(BUSYBOOKS_ID_$(TARGET_NAME):default=$(inherited))
+```
+
+The following command sequence builds the release configuration with a
+development signature so the app can start independently of a debugger.
+Xcode manages the development profile and device registration.
+
+```sh
+local_config=ios/Runner.xcodeproj/xcuserdata/Development.xcconfig
+app=build/ipad-development/Build/Products/Release-iphoneos/BusyBooks.app
+git check-ignore "$local_config" &&
+flutter pub get --enforce-lockfile &&
+flutter build ios --release --no-codesign --config-only --no-pub &&
+xcodebuild -workspace ios/Runner.xcworkspace -scheme Runner \
+  -configuration Release -destination "platform=iOS,id=$DEVICE_ID" \
+  -xcconfig "$local_config" -derivedDataPath "$PWD/build/ipad-development" \
+  -allowProvisioningUpdates -allowProvisioningDeviceRegistration build &&
+codesign --verify --deep --strict --verbose=2 "$app" &&
+bundle_id=$(plutil -extract CFBundleIdentifier raw "$app/Info.plist") &&
+test "$bundle_id" = io.busystack.busybooks.dev &&
+xcrun devicectl device install app --device "$DEVICE_ID" "$app" &&
+xcrun devicectl device process launch --device "$DEVICE_ID" "$bundle_id"
+```
+
+Approve any Apple security prompts locally. For a first launch blocked
+by developer trust, verify the signing identity and device profile. On
+the iPad open Settings → General → VPN & Device Management and approve
+the matching developer under Developer App, then launch again. Check the
+expiration of the embedded profile and repeat the signed build and
+installation when it expires. Keeping the same identifier lets the
+development app reuse its sandbox. Builds without the local override
+use `io.busystack.busybooks`. Corporate provisioning remains unverified.
+See Apple's [Personal Team guidance](https://developer.apple.com/help/account/basics/about-your-developer-account)
+and [Device Hub instructions](https://developer.apple.com/documentation/xcode/managing-your-simulated-and-physical-devices-in-device-hub).
 
 ## Application boundary
 
@@ -193,6 +237,28 @@ original data returns. For damaged settings, save a copy with the app stopped,
 substitute malformed JSON on the disposable simulator, launch, dismiss the
 warning, and save a theme. Verify the damaged copy and the new JSON.
 Inspect the console for plugin, SQLite, loader, layout and lifecycle errors.
+
+## Physical qualification
+
+On 2026-12-29, the development-signed arm64 Release build of 0.1.3+1
+from `38454a5` passed M1-01 through M1-18 on an 11-inch iPad Pro
+running iPadOS 26.7.3 (23H131). The test used a fresh
+`io.busystack.busybooks.dev` container. The app retained the active
+collection across three background cycles. Four cold starts confirmed
+the renamed collection and Dark appearance. Rotation covered 834 × 1194
+and 1194 × 834 points. A 375 × 486 window supported Recent, navigation
+and input by tapping the software keyboard.
+
+For the startup test, the app was stopped and its disposable profile
+backed up with the SQLite WAL. Two checkpointed copies preserved every
+row. One had a newer schema version. The app rejected it and showed
+Retry. After the valid copy was restored, Retry reopened the renamed
+collection in the same process. SQLite integrity and foreign key checks
+passed. Never substitute a database in a user's profile.
+
+The local report, screenshots, build identity and test logs are under
+`evidence/ipados/device/` on the qualification Mac. Keep device captures,
+profiles, Xcode result bundles and personal identifiers out of Git.
 
 ## Technical references
 
