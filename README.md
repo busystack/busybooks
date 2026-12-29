@@ -3,8 +3,9 @@
 A book reader for Linux and Windows.
 
 The [iPadOS development build](docs/development/ipados.md) supports Home,
-application settings and database collections. Opening and reading books on
-iPad are still pending.
+application settings and database collections. The [iPad reader host](docs/development/ipados-reader.md)
+has rendered controlled EPUB, PDF, FB2 and CBZ fixtures on hardware. Opening
+your own books from Files is still pending.
 
 ## Desktop features
 

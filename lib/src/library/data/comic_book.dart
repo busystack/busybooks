@@ -206,7 +206,7 @@ Future<Map<String, dynamic>> extractComic(
     } finally {
       await input.close();
     }
-  } else if (format == 'cbr') {
+  } else if (format == 'cbr' && !Platform.isIOS) {
     entries.addAll(await _rarResources(source, stage, cancelled));
     for (final entry in entries) {
       final filename = sha256

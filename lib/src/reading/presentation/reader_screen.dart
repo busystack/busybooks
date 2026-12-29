@@ -1,6 +1,11 @@
 import 'package:yaru/yaru.dart';
 
 import 'dart:async';
+import 'dart:io' show Platform;
+
+import 'package:flutter/foundation.dart' show Factory;
+import 'package:flutter/gestures.dart'
+    show EagerGestureRecognizer, OneSequenceGestureRecognizer;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -303,7 +308,7 @@ class _ReadingContentState extends ConsumerState<ReadingContent> {
             child: Stack(
               children: [
                 Positioned.fill(
-                  child: _NativeReaderSurface(
+                  child: NativeReaderSurface(
                     key: _surface,
                     bookId: widget.id,
                     active:
@@ -452,8 +457,8 @@ class _PlaybackBar extends ConsumerWidget {
   }
 }
 
-class _NativeReaderSurface extends ConsumerStatefulWidget {
-  const _NativeReaderSurface({
+class NativeReaderSurface extends ConsumerStatefulWidget {
+  const NativeReaderSurface({
     super.key,
     required this.bookId,
     required this.active,
@@ -461,11 +466,11 @@ class _NativeReaderSurface extends ConsumerStatefulWidget {
   final String bookId;
   final bool active;
   @override
-  ConsumerState<_NativeReaderSurface> createState() =>
+  ConsumerState<NativeReaderSurface> createState() =>
       _NativeReaderSurfaceState();
 }
 
-class _NativeReaderSurfaceState extends ConsumerState<_NativeReaderSurface>
+class _NativeReaderSurfaceState extends ConsumerState<NativeReaderSurface>
     with WidgetsBindingObserver {
   late final ReaderController _reader;
   final _focus = BusyBooksPublicationFocusNode();
@@ -490,7 +495,7 @@ class _NativeReaderSurfaceState extends ConsumerState<_NativeReaderSurface>
   @override
   void didChangeMetrics() => _schedule();
   @override
-  void didUpdateWidget(covariant _NativeReaderSurface oldWidget) {
+  void didUpdateWidget(covariant NativeReaderSurface oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.active != widget.active ||
         oldWidget.bookId != widget.bookId) {
@@ -708,7 +713,24 @@ class _NativeReaderSurfaceState extends ConsumerState<_NativeReaderSurface>
         onBounds: _acceptBounds,
         child: ColoredBox(
           color: showNativeContent ? Colors.transparent : colors.view,
-          child: readerState.modalFrame != null
+          child: Platform.isIOS
+              ? Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    UiKitView(
+                      viewType: readerChannel.name,
+                      gestureRecognizers: {
+                        Factory<OneSequenceGestureRecognizer>(
+                          EagerGestureRecognizer.new,
+                        ),
+                      },
+                      onPlatformViewCreated: (_) => refreshViewport(),
+                    ),
+                    if (readerState.modalFrame != null)
+                      RawImage(image: readerState.modalFrame, fit: BoxFit.fill),
+                  ],
+                )
+              : readerState.modalFrame != null
               ? RawImage(image: readerState.modalFrame, fit: BoxFit.fill)
               : const SizedBox.expand(),
         ),

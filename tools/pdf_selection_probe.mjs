@@ -191,3 +191,33 @@ for (const change of ['replacement', 'new geometry', 'clear']) {
     assert.equal(f.memory.hasSelection, false); assert.equal(f.memory.pinnedPages.size, 0)
 }
 console.log(JSON.stringify({status: 'passed', scope: 'Owned PDF logical selection: exact UTF-16/BR/nested endpoints, multipage direction, owner/intent/source validation, pinned represented pages, no gap expansion, unchanged anchors/scroll/focus and no popup callbacks; controlled DOM only'}))
+
+// Use an isolated JS realm with the iPadOS 26.7.3 stream interface. Leave
+// both the native Node stream prototype and the bundled PDF.js untouched.
+{
+    const { runInNewContext } = await import('node:vm')
+    const { pageTextContent } = await import('../assets/reader/pdf_selection.mjs')
+    const consume = runInNewContext('(' + pageTextContent.toString() + ')', {
+        ReadableStream: class {}, console,
+    })
+    const stream = new ReadableStream({
+        start(controller) {
+            controller.enqueue({ items: [{str: 'first'}], styles: {A: 1}, lang: 'de' })
+            controller.enqueue({ items: [{str: 'second'}], styles: {B: 2} })
+            controller.close()
+        },
+    })
+    const result = await consume({ streamTextContent: () => stream })
+    assert.deepEqual(Array.from(result.items, item => item.str), ['first', 'second'])
+    assert.deepEqual({...result.styles}, {A: 1, B: 2})
+    assert.equal(result.lang, 'de')
+    assert.equal(stream.locked, false)
+    let cancelled = false, released = false
+    await assert.rejects(consume({ streamTextContent: () => ({ getReader: () => ({
+        async read() { throw Error('text worker stopped') },
+        async cancel() { cancelled = true },
+        releaseLock() { released = true },
+    }) }) }), /text worker stopped/)
+    assert(cancelled && released)
+    console.log(JSON.stringify({status:'passed',scope:'PDF page text without asynchronous stream iteration'}))
+}

@@ -4,6 +4,8 @@ import 'dart:io';
 
 import 'package:ffi/ffi.dart';
 
+import 'ipad_files.dart';
+
 // File-instance identity, in addition to SHA-256, prevents recovery from
 // deleting a different file subsequently placed at the saved source pathname.
 String fileInstance(String path) => _instance(path, directory: false);
@@ -11,6 +13,7 @@ String fileInstance(String path) => _instance(path, directory: false);
 String directoryInstance(String path) => _instance(path, directory: true);
 
 String _instance(String path, {required bool directory}) {
+  if (Platform.isIOS) return iPadInstance(path, directory: directory);
   if (Platform.isLinux) {
     final libc = DynamicLibrary.open('libc.so.6');
     final statx = libc

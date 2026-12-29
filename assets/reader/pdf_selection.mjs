@@ -1,3 +1,29 @@
+// WebKit on iPadOS 26.7.3 exposes ReadableStream.getReader() without
+// async iteration. PDF.js 5.5.207's getTextContent needs the latter. Drain
+// the public page stream on those engines without changing any prototypes.
+export async function pageTextContent(page) {
+    if (typeof ReadableStream.prototype[Symbol.asyncIterator] === 'function') {
+        return page.getTextContent()
+    }
+    const reader = page.streamTextContent().getReader()
+    const items = [], styles = Object.create(null)
+    let lang = null
+    try {
+        for (;;) {
+            const { done, value } = await reader.read()
+            if (done) return { items, styles, lang }
+            for (const item of value.items) items.push(item)
+            Object.assign(styles, value.styles)
+            lang ??= value.lang
+        }
+    } catch (error) {
+        await reader.cancel(error).catch(cancel => console.error('Text stream cancellation failed', cancel))
+        throw error
+    } finally {
+        reader.releaseLock()
+    }
+}
+
 // BusyBooks logical PDF selection memory. Uses only public DOM interfaces and
 // the application page records; PDF.js implementation and saved anchors stay intact.
 export class PdfSelectionMemory {

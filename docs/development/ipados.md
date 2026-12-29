@@ -7,10 +7,10 @@ reopen one. In a narrow window, **Show Sidebar** exposes Recent and collection
 management. Settings includes System, Light and Dark appearance, system or
 English/German language, and the system reduced-motion status.
 
-Book files, adding books, reading, search in books, annotations, moves,
-backup/restore, speech and local typography are pending. There is no iPhone,
-multiwindow, cloud or App Store qualification. Reader-engine feasibility and
-its minimum OS belong to Milestone 2. Files access belongs to Milestone 3.
+Milestone 2 qualifies the [native reader with private fixtures](ipados-reader.md).
+The normal app still has no book-opening command. Files access belongs to
+Milestone 3. The full workspace, annotations, moves, backup/restore, speech,
+system fonts, iPhone, multiwindow, cloud and distribution remain outside this build.
 
 ## Toolchain and runner
 
@@ -27,7 +27,9 @@ runner template and the installed Xcode SDK's supported deployment range
 start at 15.0. Flutter and the built Objective-C native asset target 15.0.
 The Swift plugins support 13.0 and the SQLite device and simulator binaries
 target 12.0 and 14.0 respectively. No Milestone 1 API raises the minimum.
-Reassess with the reader engine. Execution on 15.0 remains unverified.
+The PDF host requires iPadOS 26.2 for a JavaScript API in the pinned PDF.js.
+The oldest actual reader run was on 26.7.3. Execution on 15.0 and 26.2
+remains unverified.
 
 The original generation command was run in a disposable directory containing
 copies of the current `.metadata` and `pubspec.yaml`.
@@ -158,8 +160,9 @@ and [Device Hub instructions](https://developer.apple.com/documentation/xcode/ma
   Flutter popup menus and selection controls work without GTK or Win32.
 - The existing Riverpod providers, router, workspace, settings store and
   localization remain shared. The iPad command registry admits supported
-  actions only. Reader routes, native keyboard forwarding, dropped files,
-  desktop appearance listeners and reader/speech initialization stay off.
+  actions only. The implicit engine registers the native reader factory.
+  No web view is created at Home. Reader routes, native keyboard forwarding,
+  dropped files, desktop appearance listeners and speech stay off.
   General settings use Flutter's system brightness and accessibility data.
 - Settings writes start on change. A single lifecycle listener flushes
   pending work on inactivity. Resume retains the worker and its profile
@@ -183,9 +186,9 @@ simulators for separate profiles. Desktop absolute overrides still work.
   exchange remain unsupported on Darwin.
 - `reading-data.sqlite` and `.reading-data-lock` retain the established
   [worker, transactions, migrations and profile lock](storage.md).
-  Collection operations use database records. External file identity,
-  space checks and publication directory synchronization are outside this
-  flow. Keep user data in Application Support with the default backup policy.
+  Collection operations use database records. Private publication preparation
+  uses Darwin file identity and free-space checks. The regenerable cache is
+  excluded from backup. User data retains the default backup policy.
 - The locked `sqlite3` 3.7.0 build hook selects its upstream native asset
   for each Apple target. Linux keeps `source.linux: system`. Check the
   downloaded library against the locked package's asset hashes and compare
@@ -194,7 +197,8 @@ simulators for separate profiles. Desktop absolute overrides still work.
 - SwiftPM registers `file_selector_ios` 0.5.3+6 and `url_launcher_ios` 6.4.2.
   Registration does not enable opening publications. No desktop window
   plugin is registered. The app's privacy manifest declares C617.1 for
-  file timestamps in the app container and no tracking or collected data.
+  file timestamps in the app container and E174.1 for checking space before
+  preparing publications. It declares no tracking or collected data.
   Flutter and the plugins supply their own manifests. No file sharing,
   background modes, extra entitlements, iCloud or transport exceptions
   are needed. Revisit declarations before enabling new features.

@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
 import vm from 'node:vm'
+import { pageTextContent } from '../assets/reader/pdf_selection.mjs'
 import { readerContents } from '../assets/reader/fixed_layout_integration.mjs'
 import * as typographyUtilities from '../assets/reader/typography.mjs'
 import * as searchUtilities from '../assets/reader/literal_search.mjs'
@@ -12,7 +13,7 @@ const source=(await fs.readFile(process.env.BUSYBOOKS_READER_SOURCE??new URL('..
 function adapter(options={}){
   const events=[],resizeObservers=[]
   const content={addEventListener(){},setAttribute(){},removeAttribute(){},style:{}}
-  const context=vm.createContext({readerContents,...typographyUtilities,...searchUtilities,AbortController,URL,console,Uint8Array,structuredClone,setTimeout:options.setTimeout??setTimeout,clearTimeout,validPage,fitScale,requestAnimationFrame:options.requestAnimationFrame??(f=>f()),
+  const context=vm.createContext({readerContents,pageTextContent,...typographyUtilities,...searchUtilities,AbortController,URL,console,Uint8Array,structuredClone,setTimeout:options.setTimeout??setTimeout,clearTimeout,validPage,fitScale,requestAnimationFrame:options.requestAnimationFrame??(f=>f()),
     pdfjs:{GlobalWorkerOptions:{}},ResizeObserver:class{constructor(callback){resizeObservers.push(callback)}observe(){}},
     document:{querySelectorAll:()=>[],querySelector:()=>content,addEventListener(){},getSelection:()=>null,body:{style:{setProperty(){}}}},
     window:{location:{href:'https://busybooks.local/?session=test'},chrome:{webview:{postMessage:x=>events.push(JSON.parse(x))}}}})

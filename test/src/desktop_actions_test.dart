@@ -1200,9 +1200,7 @@ void main() {
           () => container.read(readerControllerProvider).ready,
         );
         await tester.pumpAndSettle();
-        final surface = find.byWidgetPredicate(
-          (w) => w.runtimeType.toString() == '_NativeReaderSurface',
-        );
+        final surface = find.byType(NativeReaderSurface);
         final originalSurface = tester.element(surface);
         expect(
           visible,

@@ -5,10 +5,12 @@ import 'dart:typed_data';
 import 'package:ffi/ffi.dart';
 
 import '../../core/operation_failure.dart';
+import 'ipad_files.dart';
 
 const comicDiskReserveBytes = 64 * 1024 * 1024;
 
 int availableDiskBytes(String directory) {
+  if (Platform.isIOS) return iPadAvailableBytes(directory);
   if (Platform.isLinux && sizeOf<IntPtr>() == 8) {
     final statvfs = DynamicLibrary.open('libc.so.6')
         .lookupFunction<

@@ -4,6 +4,23 @@ import 'dart:io';
 import 'package:busybooks/src/library/data/library_store.dart';
 import 'package:path/path.dart' as p;
 
+const engineFixtures = [
+  'reflowable.epub',
+  'fixed-layout.epub',
+  'text.pdf',
+  'image-only.pdf',
+  'formats/epub2.epub',
+  'formats/epub2-dtbook.epub',
+  'formats/representative.kepub.epub',
+  'formats/fiction-utf8.fb2',
+  'formats/fiction-utf16.fb2',
+  'formats/fiction-cp1251.fb2',
+  'formats/fiction.fb2.zip',
+  'formats/fiction.fbz',
+  'formats/comic-deflated.cbz',
+  'formats/comic-stored.cbz',
+];
+
 // Opens original fixtures and retains only a disposable resource-cache profile.
 Future<void> main(List<String> arguments) async {
   if (arguments.length != 1 || !p.isAbsolute(arguments.single)) {
@@ -17,20 +34,7 @@ Future<void> main(List<String> arguments) async {
   try {
     final descriptors = <Map<String, dynamic>>[];
     for (final name in [
-      'reflowable.epub',
-      'fixed-layout.epub',
-      'text.pdf',
-      'image-only.pdf',
-      'formats/epub2.epub',
-      'formats/epub2-dtbook.epub',
-      'formats/representative.kepub.epub',
-      'formats/fiction-utf8.fb2',
-      'formats/fiction-utf16.fb2',
-      'formats/fiction-cp1251.fb2',
-      'formats/fiction.fb2.zip',
-      'formats/fiction.fbz',
-      'formats/comic-deflated.cbz',
-      'formats/comic-stored.cbz',
+      ...engineFixtures,
       for (final generation in [4, 5])
         for (final profile in ['stored', 'compressed', 'solid'])
           'formats/comic-rar$generation-$profile.cbr',

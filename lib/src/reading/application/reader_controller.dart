@@ -15,6 +15,7 @@ import '../../core/appearance_rules.dart';
 import '../../core/typography.dart';
 import '../../library/data/reading_operations.dart';
 import '../../library/domain/book.dart';
+import '../../platform/app_platform.dart';
 import '../../workspace/workspace_controller.dart';
 import '../../workspace/workspace_model.dart';
 import '../domain/annotation_transfer.dart' show inlineAnnotations;
@@ -108,8 +109,13 @@ class ReaderController extends Notifier<ReaderState>
     ),
     pendingViewport: () => _surface.pendingViewport,
     enqueue: _transport.enqueue,
-    readAloud: (passage) =>
-        ref.read(narrationControllerProvider.notifier).start(passage: passage),
+    readAloud: (passage) => isIPad
+        ? Future<void>.error(
+            UnsupportedError('Read aloud is unavailable on iPad'),
+          )
+        : ref
+              .read(narrationControllerProvider.notifier)
+              .start(passage: passage),
     selectTextLabel: () => _labels.selectText,
   );
 
@@ -207,7 +213,9 @@ class ReaderController extends Notifier<ReaderState>
       return;
     }
     final session = _session, visible = _routeVisible;
-    await ref.read(narrationControllerProvider.notifier).stop();
+    if (!isIPad) {
+      await ref.read(narrationControllerProvider.notifier).stop();
+    }
     _styles.invalidate();
     if (state.ready) await send('cancelAppearance');
     await _transport.settled;
@@ -461,7 +469,9 @@ class ReaderController extends Notifier<ReaderState>
       if (!ownedOpening()) return;
       await _original.stop();
       if (!ownedOpening()) return;
-      await ref.read(narrationControllerProvider.notifier).stop();
+      if (!isIPad) {
+        await ref.read(narrationControllerProvider.notifier).stop();
+      }
       if (!ownedOpening()) return;
       _search.invalidate();
       _revealOnLocation = false;
@@ -498,6 +508,7 @@ class ReaderController extends Notifier<ReaderState>
       });
       await readerChannel.invokeMethod<void>('open', {
         ...descriptor.toJson(),
+        if (isIPad) ...{'id': id, 'format': current.format},
         'session': _session,
         'loadingQuery': Uri.encodeQueryComponent(_labels.loadingBook),
       });
@@ -795,7 +806,9 @@ class ReaderController extends Notifier<ReaderState>
         if (_suspended || state.error != null) return;
         _recordLocation(event);
       case 'navigationJump':
-        await ref.read(narrationControllerProvider.notifier).stop();
+        if (!isIPad) {
+          await ref.read(narrationControllerProvider.notifier).stop();
+        }
       case 'navigation':
         state = state.copy(navigation: ReaderNavigation.fromEvent(event));
       case 'pageText':
@@ -896,7 +909,7 @@ class ReaderController extends Notifier<ReaderState>
     }.contains(action);
     if ((navigation || action == 'focus') && !interactive) return;
     if (action == 'search' && !canSearch) return;
-    if (navigation && ref.read(narrationControllerProvider).active) {
+    if (!isIPad && navigation && ref.read(narrationControllerProvider).active) {
       await ref.read(narrationControllerProvider.notifier).stop();
     }
     if (!current()) return;
@@ -1058,7 +1071,7 @@ class ReaderController extends Notifier<ReaderState>
     if (state.bookId != bookId || !interactive) return;
     final session = _session;
     if (!await _dismissForSidebar() || !ref.mounted) return;
-    if (ref.read(narrationControllerProvider).active) {
+    if (!isIPad && ref.read(narrationControllerProvider).active) {
       await ref.read(narrationControllerProvider.notifier).stop();
     }
     if (session != _session || state.bookId != bookId) return;
@@ -1103,7 +1116,7 @@ class ReaderController extends Notifier<ReaderState>
     final session = _session, revision = _search.revision;
     final match = state.matches[index];
     if (!await _dismissForSidebar() || !ref.mounted) return;
-    if (ref.read(narrationControllerProvider).active) {
+    if (!isIPad && ref.read(narrationControllerProvider).active) {
       await ref.read(narrationControllerProvider.notifier).stop();
     }
     if (!ref.mounted ||
@@ -1253,7 +1266,9 @@ class ReaderController extends Notifier<ReaderState>
     }
     requestThumbnailWindow(const []);
     _startupTimer?.cancel();
-    await ref.read(narrationControllerProvider.notifier).stop();
+    if (!isIPad) {
+      await ref.read(narrationControllerProvider.notifier).stop();
+    }
     if (!ownsClosing()) return;
     try {
       await _drainRenderer(ownsClosing);

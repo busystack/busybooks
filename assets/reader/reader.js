@@ -11,7 +11,7 @@ import { box,intersection,toAbsolute,toRelative,pdfRegion,renderedPdfRegion,stru
 import { makeComicBook, comicAnchor, normalizedRegion, decodeComicImage } from './comic_book.mjs'
 import { makeEpubBook } from './epub_integration.mjs'
 import { FixedLayoutIntegration, readerContents } from './fixed_layout_integration.mjs'
-import { PdfSelectionMemory } from './pdf_selection.mjs'
+import { PdfSelectionMemory, pageTextContent } from './pdf_selection.mjs'
 import { Overlayer } from './vendor/foliate/overlayer.js'
 import * as pdfjs from './vendor/pdfjs/pdf.mjs'
 pdfjs.GlobalWorkerOptions.workerSrc = new URL('./vendor/pdfjs/pdf.worker.mjs', import.meta.url).href
@@ -1612,7 +1612,7 @@ async function renderPage(index,epoch){
     const task=page.render({canvasContext:canvas.getContext('2d'),viewport,transform:[ratio,0,0,ratio,0,0]});renderTasks.add(task)
     try{await task.promise}finally{renderTasks.delete(task)}
     if(epoch!==layoutGeneration)return
-    const text=await page.getTextContent();if(epoch!==layoutGeneration)return
+    const text=await pageTextContent(page);if(epoch!==layoutGeneration)return
     data.text=pdfText(text.items).text
     const layer=document.createElement('div');layer.className='textLayer';layer.style.setProperty('--scale-factor',data.scale);layer.style.setProperty('--total-scale-factor',data.scale);el.append(layer)
     const textTask=new pdfjs.TextLayer({textContentSource:text,container:layer,viewport});renderTasks.add(textTask)
@@ -1756,7 +1756,7 @@ async function search(query,queryId,token,offset=0,limit=200){
             }
         }else if(sourcePdf)for(let i=0;i<sourcePdf.numPages;i++){
             if(!current())return
-            const page=await sourcePdf.getPage(i+1),data=pdfText((await page.getTextContent()).items)
+            const page=await sourcePdf.getPage(i+1),data=pdfText((await pageTextContent(page)).items)
             if(!current())return
             let count=0
             for(const range of literalRanges(data.text,query)){

@@ -94,7 +94,9 @@ final class ReaderAppearance {
         : null;
     final choice = FontChoice.parse(value['font']) ?? FontChoice.serif;
     final resolved =
-        value['publisher'] == true || capabilities?.fontFamily == false
+        Platform.isIOS ||
+            value['publisher'] == true ||
+            capabilities?.fontFamily == false
         ? null
         : await ref.read(readingFontServiceProvider).resolve(choice);
     final effective = {

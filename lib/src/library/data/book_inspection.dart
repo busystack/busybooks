@@ -27,6 +27,12 @@ Future<Map<String, dynamic>> inspectBook(
   void Function(String)? identified,
 }) async {
   final format = bookFormatForPath(source), suffix = originalBookSuffix(source);
+  if (Platform.isIOS && format == 'cbr') {
+    throw const PublicationException(
+      FailureKind.unsupported,
+      'CBR requires the isolated desktop decoder',
+    );
+  }
   if (format == null) {
     throw const PublicationException(
       FailureKind.unsupported,

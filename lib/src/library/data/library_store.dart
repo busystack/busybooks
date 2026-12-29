@@ -28,6 +28,7 @@ import 'book_paths.dart';
 import 'cover_image.dart';
 import 'fb2_book.dart';
 import 'file_identity.dart';
+import 'ipad_files.dart';
 import 'publication_cache.dart';
 import 'publication_descriptor.dart';
 import 'reading_backup.dart';

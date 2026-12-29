@@ -21,6 +21,7 @@ final class _StoreDatabase {
     lock = await File(p.join(root, '.reading-data-lock'))
         .open(mode: FileMode.append);
     await lock!.lock(FileLock.exclusive);
+    if (Platform.isIOS) await prepareIPadCache(p.join(root, 'cache'));
     // The profile lock makes these interrupted staging resources exclusively
     // owned by this worker. Never follow links while cleaning them up.
     for (final kind in [

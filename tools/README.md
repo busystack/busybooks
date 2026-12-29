@@ -80,6 +80,14 @@ installed reading uses the sibling helper. EPUBCheck validation additionally
 requires Java, `xmllint` and EPUBCheck 5.4.0; the CI workflow pins its download
 checksum. See [format fixture provenance](../test/fixtures/formats/PROVENANCE.md).
 
+## iPad reader checks
+
+Use [the iPad verification procedure](../docs/development/ipados-reader.md)
+for the executable WebKit probe and the isolated reader target. Run
+`python3 tools/ipados/stage.py --help` from a checkout. Staging copies tracked
+files into a new directory, leaving the production runner and assets alone.
+The reader target shares the non-CBR corpus with `prepare_engine_probe.dart`.
+
 ## Native desktop checks
 
 Linux probes require the development/runtime packages listed in
