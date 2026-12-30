@@ -137,7 +137,8 @@ final class Probe: XCTestCase {
     expect("Edit Note")
   }
 
-  func selectLibrary() {
+  @discardableResult
+  func selectLibrary() -> XCUICoordinate {
     start()
     epub()
     hit("More Actions")
@@ -150,7 +151,8 @@ final class Probe: XCTestCase {
     ).firstMatch
     XCTAssertTrue(paragraph.waitForExistence(timeout: 6))
     sleep(1)
-    paragraph.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.5)).press(forDuration: 1.2)
+    let word = paragraph.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.5))
+    word.press(forDuration: 1.2)
     sleep(1)
     capture("selection-with-search")
     expect("Highlight · Yellow")
@@ -158,10 +160,29 @@ final class Probe: XCTestCase {
     expect("Highlight · Pink")
     expect("Highlight · Blue")
     expect("English Wiktionary")
+    return word
   }
 
   func testSystemCopy() {
     selectLibrary()
+    copySelectionIntoSearch()
+  }
+
+  // Keep the direct check strict. Only exercise the second gesture when
+  // WebKit left the selection active without presenting its edit menu.
+  func testSelectionMenuRecovery() throws {
+    let word = selectLibrary()
+    try XCTSkipIf(
+      app.menuItems["Copy"].firstMatch.waitForExistence(timeout: 5),
+      "Copy was already available after the long press.")
+    expect("Highlight · Yellow")
+    word.tap()
+    XCTAssertTrue(app.menuItems["Copy"].firstMatch.waitForExistence(timeout: 5))
+    capture("menu-after-tap")
+    copySelectionIntoSearch()
+  }
+
+  private func copySelectionIntoSearch() {
     hit("Copy")
     let field = app.textFields.firstMatch
     field.tap()
@@ -1010,14 +1031,16 @@ final class Probe: XCTestCase {
     let letter = keyboard.keys.matching(
       NSPredicate(format: "label ==[c] 'x' OR identifier ==[c] 'x'")
     ).firstMatch
-    let ready = letter.waitForExistence(timeout: 4)
+    let ready =
+      letter.waitForExistence(timeout: 4)
       && letter.wait(for: \.isHittable, toEqual: true, timeout: 4)
     capture(phase)
     XCTAssertTrue(ready, "Software keyboard not ready at " + phase)
     print("KEYBOARD", phase, keyboard.frame, letter.frame)
     XCTAssertTrue(keyboard.frame.contains(letter.frame))
-    XCTAssertTrue(CGRect(origin: .zero, size: XCUIScreen.main.screenshot().image.size)
-      .contains(letter.frame))
+    XCTAssertTrue(
+      CGRect(origin: .zero, size: XCUIScreen.main.screenshot().image.size)
+        .contains(letter.frame))
   }
 
   private func exerciseCompactEditor(individualKeys: Bool) {

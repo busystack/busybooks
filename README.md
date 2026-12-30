@@ -27,6 +27,7 @@ on iPad. The new reading workspace is still undergoing qualification.
   circle below the book to highlight the selection. Use the magnifier to
   search the book or the book icon for English Wiktionary. BusyBooks asks
   before an online lookup. Copy and system Look Up stay in the iPad edit menu.
+  If you see the selection handles without the menu, tap the selected word.
 - Tap the bookmark beside Search to mark the current location. To mark part
   of a supported page or image, choose **More Actions → Add Region**, drag
   across the area, check the outline and tap **Save** or **Cancel**. With a

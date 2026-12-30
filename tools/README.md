@@ -72,6 +72,12 @@ sentence, drags each endpoint and checks the resulting search query and
 stationary page. Repeat by hand. Custom display tints, wrapped lines and
 alternate fonts can invalidate the locator.
 
+`testSystemCopy` requires the native Copy action after one long press.
+`testSelectionMenuRecovery` checks the case where the selection remains
+active without the edit menu. It taps the selected word once, checks for
+the native menu and verifies the pasted text in Search. It skips when
+Copy was already available. Report these outcomes separately.
+
 `testCompactEditor` and `testCompactKeys` use the same 375 × 486 window,
 Search field and seven extra lines in the disposable chapter note. The
 first types in bulk. The second taps Return and X individually. Disconnect
