@@ -1271,8 +1271,15 @@ async function applyAppearance(p,restoring=null){
     work.previous=restoring??previousWork?.previous??{prefs,localFont,fontSignature}
     const next={...prefs,...p}
     if(next.color==='system'&&next.systemDark===undefined)next.systemDark=matchMedia('(prefers-color-scheme: dark)').matches
-    const signature=JSON.stringify([next.publisher,next.resolvedFont])
-    const font=restoring?.localFont??(typography.fontFamily&&signature!==fontSignature?(next.publisher?{family:'serif',faces:[]}:createLocalFont(next.resolvedFont)):localFont)
+    // Hosts without a local font resolver can still use CSS generic families.
+    // Never interpolate a publication or user-supplied family name as CSS.
+    const generic=['serif','sans-serif','monospace'].includes(next.font)?next.font:'serif'
+    const signature=JSON.stringify([next.publisher,next.resolvedFont,generic])
+    let font=restoring?.localFont??localFont
+    if(!restoring&&typography.fontFamily&&signature!==fontSignature){
+        font=next.publisher?{family:'serif',faces:[]}:next.resolvedFont
+            ?createLocalFont(next.resolvedFont):{family:generic,faces:[]}
+    }
     const current=()=>owner===view&&typographyWork.current(work)
     try{
         if(typography.fontFamily){

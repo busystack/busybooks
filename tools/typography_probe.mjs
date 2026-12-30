@@ -106,6 +106,21 @@ function controlledAdapter(){
  return {context,events,publication,view,restorations,run,appearance,family,holdLoad,holdReady,releaseReady,loads}
 }
 {
+ const f=controlledAdapter()
+ // iPad has no desktop font resolver. All three choices must change the
+ // actual document family without installing local faces.
+ for(const [index,font] of ['serif','sans-serif','monospace','serif'].entries()){
+  const request=70+index
+  await f.run(`dispatch({action:'appearance',request:${request},value:{publisher:false,font:${JSON.stringify(font)}}})`)
+  assert.equal(f.family(),font,'generic family must reach the publication')
+  assert.equal(f.publication.fonts.size,0)
+  assert.equal(f.run('location.anchor.cfi'),'saved')
+  assert(f.events.some(event=>event.type==='appearanceResult'&&event.request===request&&!event.message))
+ }
+ await f.run("dispatch({action:'appearance',request:74,value:{publisher:true}})")
+ assert.equal(f.family(),'','publisher mode restores the authored family')
+}
+{
  const f=controlledAdapter();await f.appearance('Current',80)
  const family=f.family(),faces=[...f.publication.fonts],gate=f.holdLoad('Later')
  const change=f.appearance('Later',81);await entered(gate)
