@@ -194,6 +194,57 @@ void main() {
     expect(find.byTooltip('Search'), findsOneWidget);
     semantics.dispose();
   });
+  testWidgets(
+    'popup name, expanded state and tap share one accessible button',
+    (tester) async {
+      final semantics = tester.ensureSemantics();
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      tester.view.devicePixelRatio = 1;
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      try {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: Align(
+                alignment: Alignment.topRight,
+                child: BusyBooksHeaderPopupMenuButton<String>(
+                  tooltip: 'More Actions',
+                  icon: Icons.more_horiz,
+                  itemBuilder: (_) => const [
+                    BusyBooksPopupMenuItem(value: 'outline', label: 'Outline'),
+                  ],
+                  onSelected: (_) {},
+                ),
+              ),
+            ),
+          ),
+        );
+        for (final size in const [
+          Size(693, 630),
+          Size(834, 1194),
+          Size(1194, 834),
+        ]) {
+          tester.view.physicalSize = size;
+          await tester.pumpAndSettle();
+          final button = find.byType(IconButton);
+          final node = tester.getSemantics(button);
+          expect(node.label, 'More Actions');
+          expect(node.flagsCollection.isButton, isTrue);
+          expect(node.flagsCollection.isExpanded, Tristate.isFalse);
+          expect(
+            node.getSemanticsData().hasAction(SemanticsAction.tap),
+            isTrue,
+          );
+          expect(tester.getRect(button).right, size.width);
+          expect(button.hitTestable(), findsOneWidget);
+        }
+      } finally {
+        semantics.dispose();
+        debugDefaultTargetPlatformOverride = null;
+      }
+    },
+  );
   testWidgets('header hints center below controls and clamp at window edges', (
     tester,
   ) async {

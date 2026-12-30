@@ -78,21 +78,21 @@ class _BusyBooksHeaderPopupMenuButtonState<T>
   Widget build(BuildContext context) {
     return KeyedSubtree(
       key: _triggerKey,
-      child: Semantics(
+      // A separate expanded node above the button can retain an old
+      // window transform in the iPad accessibility bridge after rotation.
+      child: BusyBooksHeaderIconButton(
         expanded: _open,
-        child: BusyBooksHeaderIconButton(
-          tooltip: widget.tooltip,
-          tooltipPositionDelegate: widget.tooltipPositionDelegate,
-          icon: widget.icon,
-          shortcut: widget.shortcut,
-          selected: widget.highlightWhenOpen && (_loading || _open),
-          transparent: widget.transparent,
-          elevated: widget.elevated,
-          foregroundColor: widget.foregroundColor,
-          backgroundColor: widget.backgroundColor,
-          borderRadius: widget.borderRadius,
-          onPressed: _loadAndShowMenu,
-        ),
+        tooltip: widget.tooltip,
+        tooltipPositionDelegate: widget.tooltipPositionDelegate,
+        icon: widget.icon,
+        shortcut: widget.shortcut,
+        selected: widget.highlightWhenOpen && (_loading || _open),
+        transparent: widget.transparent,
+        elevated: widget.elevated,
+        foregroundColor: widget.foregroundColor,
+        backgroundColor: widget.backgroundColor,
+        borderRadius: widget.borderRadius,
+        onPressed: _loadAndShowMenu,
       ),
     );
   }

@@ -82,6 +82,7 @@ class BusyBooksHeaderIconButton extends StatelessWidget {
     required this.onPressed,
     this.nativeIcon,
     this.selected = false,
+    this.expanded,
     this.accented = false,
     this.transparent = true,
     this.elevated = false,
@@ -99,6 +100,7 @@ class BusyBooksHeaderIconButton extends StatelessWidget {
   final VoidCallback? onPressed;
   final BusyBooksLinuxHeaderIcon? nativeIcon;
   final bool selected;
+  final bool? expanded;
   final bool accented;
   final bool transparent;
 
@@ -171,6 +173,7 @@ class BusyBooksHeaderIconButton extends StatelessWidget {
       // hint; MSAA otherwise announces the label and tooltip twice.
       icon: Semantics(
         label: tooltip,
+        expanded: expanded,
         hint: shortcut,
         child: isIPad
             ? Icon(icon, size: 20)
