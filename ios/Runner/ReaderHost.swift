@@ -6,11 +6,101 @@ private func readerError(_ code: String, _ message: String) -> FlutterError {
   FlutterError(code: "reader-" + code, message: message, details: nil)
 }
 
+/// Observe the release point without winning a gesture or delaying WebKit.
+/// Only a matching DOM handle hit during this touch can request a callback.
+final class SelectionReleaseObserver: UIGestureRecognizer {
+  private var start: CGPoint?
+  private var size: CGSize?
+  private var request: Int?
+  var release: ((Int, CGVector) -> Void)?
+
+  override init(target: Any?, action: Selector?) {
+    super.init(target: target, action: action)
+    cancelsTouchesInView = false
+    delaysTouchesBegan = false
+    delaysTouchesEnded = false
+  }
+
+  override func canPrevent(_ other: UIGestureRecognizer) -> Bool { false }
+  override func canBePrevented(by other: UIGestureRecognizer) -> Bool { false }
+
+  override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+    guard start == nil, touches.count == 1, let touch = touches.first, touch.type == .direct,
+          let view else { state = .failed; return }
+    start = touch.location(in: view)
+    size = view.bounds.size
+  }
+
+  func arm(_ id: Int) {
+    if start != nil && state == .possible { request = id }
+  }
+
+  override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+    defer { state = .failed }
+    guard let request, let start, let view, view.bounds.size == size,
+          let touch = touches.first else { return }
+    let end = touch.location(in: view)
+    let delta = CGVector(dx: end.x - start.x, dy: end.y - start.y)
+    if hypot(delta.dx, delta.dy) >= 8 { release?(request, delta) }
+  }
+
+  override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { state = .failed }
+
+  override func reset() {
+    super.reset()
+    start = nil
+    request = nil
+    size = nil
+  }
+}
+
+/// Own the unmodified confirmation keys only while an explicit preview is
+/// active. UIKit can otherwise consume Return for focus navigation before it
+/// reaches either Flutter or the DOM. No extra view covers the document.
+final class RegionKeyContainer: UIView {
+  private var request: Int?
+  private var forward: ((String) -> Void)?
+  private var lease = UUID().uuidString
+  override var canBecomeFirstResponder: Bool { request != nil }
+
+  func begin(_ id: Int, forward: @escaping (String) -> Void) {
+    lease = UUID().uuidString
+    request = id
+    self.forward = forward
+    if window != nil { becomeFirstResponder() }
+    UIMenuSystem.main.setNeedsRebuild()
+  }
+
+  func finish(_ id: Int? = nil) {
+    guard let current = request, id == nil || current == id else { return }
+    request = nil
+    forward = nil
+    if isFirstResponder { resignFirstResponder() }
+    UIMenuSystem.main.setNeedsRebuild()
+  }
+
+  override var keyCommands: [UIKeyCommand]? {
+    guard request != nil, window == nil || isFirstResponder else { return nil }
+    return ["\r", UIKeyCommand.inputEscape].map { input in
+      let key = UIKeyCommand(title: "", action: #selector(handleReviewKey(_:)),
+                             input: input, propertyList: lease)
+      key.wantsPriorityOverSystemBehavior = true
+      return key
+    }
+  }
+
+  @objc func handleReviewKey(_ command: UIKeyCommand) {
+    guard window == nil || isFirstResponder, command.propertyList as? String == lease,
+          let input = command.input, input == "\r" || input == UIKeyCommand.inputEscape else { return }
+    forward?(input == "\r" ? "Enter" : "Escape")
+  }
+}
+
 private final class ReaderPane: NSObject, FlutterPlatformView {
-  let container: UIView
+  let container: RegionKeyContainer
   weak var owner: ReaderHost?
   init(frame: CGRect, owner: ReaderHost) {
-    container = UIView(frame: frame)
+    container = RegionKeyContainer(frame: frame)
     container.clipsToBounds = true
     self.owner = owner
   }
@@ -23,8 +113,9 @@ private final class ReaderPane: NSObject, FlutterPlatformView {
 /// each open. Neither a replaced view nor its pending tasks can publish events.
 final class ReaderHost: NSObject, FlutterPlatformViewFactory, WKNavigationDelegate, WKScriptMessageHandler {
   private let channel: FlutterMethodChannel
-  private weak var container: UIView?
+  private weak var container: RegionKeyContainer?
   private var web: WKWebView?
+  private weak var selectionRelease: SelectionReleaseObserver?
   private var scheme: ReaderScheme?
   private var endpoint: URL?
   private var session: String?
@@ -57,6 +148,7 @@ final class ReaderHost: NSObject, FlutterPlatformViewFactory, WKNavigationDelega
 
   fileprivate func detach(_ old: UIView) {
     if container === old {
+      container?.finish()
       container = nil
       requestedSize = nil
       close()
@@ -150,26 +242,11 @@ final class ReaderHost: NSObject, FlutterPlatformViewFactory, WKNavigationDelega
         reply(readerError("bounds", "Reader allocation changed")); return
       }
       visible = show
-      if !show { web?.endEditing(true) }
+      if !show { container?.finish(); web?.endEditing(true) }
       mount()
       reply(nil)
     case "dispatch":
-      guard let web = web, let token = session, let frame = call.arguments as? String,
-            Self.valid(frame, owner: token, command: true) else {
-        reply(readerError("dispatch", "Invalid or obsolete reader command")); return
-      }
-      // Pass JSON as a string argument so JS parses escaped UTF-16 chunk
-      // boundaries. Never interpolate a command into executable script.
-      web.callAsyncJavaScript("window.busybooks.dispatch(JSON.parse(frame))",
-                              arguments: ["frame": frame], in: nil, in: .page) { [weak self, weak web] result in
-        guard let web = web, self?.web === web else {
-          reply(readerError("closed", "Reader replaced")); return
-        }
-        switch result {
-        case .success: reply(nil)
-        case .failure(let error): reply(readerError("dispatch", error.localizedDescription))
-        }
-      }
+      dispatch(call.arguments as? String, reply)
     case "capture":
       guard let web = web, !web.isHidden else {
         reply(readerError("capture", "No visible reader")); return
@@ -198,6 +275,33 @@ final class ReaderHost: NSObject, FlutterPlatformViewFactory, WKNavigationDelega
         reply(readerError("focus", "Cannot focus the inactive reader"))
       }
     default: reply(FlutterMethodNotImplemented)
+    }
+  }
+
+  private func forward(_ command: [String: Any], session token: String) {
+    guard session == token, visible, web?.isHidden == false, sized else { return }
+    var frame = command
+    frame["session"] = token
+    guard let payload = try? JSONSerialization.data(withJSONObject: frame) else { return }
+    dispatch(String(decoding: payload, as: UTF8.self)) { _ in }
+  }
+
+  private func dispatch(_ frame: String?, _ reply: @escaping FlutterResult) {
+    guard let web = web, let token = session, let frame,
+          Self.valid(frame, owner: token, command: true) else {
+      reply(readerError("dispatch", "Invalid or obsolete reader command")); return
+    }
+    // Pass JSON as a string argument so JS parses escaped UTF-16 chunk
+    // boundaries. Never interpolate a command into executable script.
+    web.callAsyncJavaScript("window.busybooks.dispatch(JSON.parse(frame))",
+                            arguments: ["frame": frame], in: nil, in: .page) { [weak self, weak web] result in
+      guard let web = web, self?.web === web else {
+        reply(readerError("closed", "Reader replaced")); return
+      }
+      switch result {
+      case .success: reply(nil)
+      case .failure(let error): reply(readerError("dispatch", error.localizedDescription))
+      }
     }
   }
 
@@ -249,6 +353,14 @@ final class ReaderHost: NSObject, FlutterPlatformViewFactory, WKNavigationDelega
     config.userContentController.add(ReaderMessages(self), name: "busybooks")
     config.preferences.javaScriptCanOpenWindowsAutomatically = false
     let browser = WKWebView(frame: .zero, configuration: config)
+    let observer = SelectionReleaseObserver(target: nil, action: nil)
+    observer.release = { [weak self, weak browser, token = session] request, delta in
+      guard let self, let browser, browser === self.web, let token else { return }
+      self.forward(["action": "selectionHandle", "request": request, "dx": delta.dx, "dy": delta.dy],
+                   session: token)
+    }
+    browser.addGestureRecognizer(observer)
+    selectionRelease = observer
     browser.navigationDelegate = self
     browser.allowsLinkPreview = false
     browser.scrollView.contentInsetAdjustmentBehavior = .never
@@ -262,6 +374,7 @@ final class ReaderHost: NSObject, FlutterPlatformViewFactory, WKNavigationDelega
   }
 
   private func close(_ reason: FlutterError = readerError("closed", "Reader replaced")) {
+    container?.finish()
     let reply = opening
     opening = nil
     session = nil
@@ -287,12 +400,20 @@ final class ReaderHost: NSObject, FlutterPlatformViewFactory, WKNavigationDelega
     let action: String?
   }
 
-  static func valid(_ frame: String, owner: String, command: Bool) -> Bool {
+  private struct Interaction: Decodable {
+    let request: Int
+  }
+
+  private static func envelope(_ frame: String, owner: String, command: Bool) -> String? {
     guard frame.utf8.count <= frameLimit,
           let header = try? JSONDecoder().decode(Header.self, from: Data(frame.utf8)),
           header.session == owner,
-          let name = command ? header.action : header.type else { return false }
-    return !name.isEmpty
+          let name = command ? header.action : header.type, !name.isEmpty else { return nil }
+    return name
+  }
+
+  static func valid(_ frame: String, owner: String, command: Bool) -> Bool {
+    envelope(frame, owner: owner, command: command) != nil
   }
 
   func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -300,9 +421,26 @@ final class ReaderHost: NSObject, FlutterPlatformViewFactory, WKNavigationDelega
     guard let token = session, message.webView === web, frame.isMainFrame,
           frame.securityOrigin.protocol == "busybooks", frame.securityOrigin.host == endpoint?.host,
           frame.request.url == endpoint, let text = message.body as? String else { return }
-    guard Self.valid(text, owner: token, command: false) else {
+    guard let type = Self.envelope(text, owner: token, command: false) else {
       emitFailure("Invalid reader event or bridge frame limit exceeded", bridge: true)
       return
+    }
+    if type == "regionReview" || type == "regionSelected" || type == "regionDismissed" || type == "selectionHandle",
+       let event = try? JSONDecoder().decode(Interaction.self, from: Data(text.utf8)) {
+      switch type {
+      case "selectionHandle":
+        if visible && web?.isHidden == false { selectionRelease?.arm(event.request) }
+        return
+      case "regionReview":
+        guard visible, web?.isHidden == false else { return }
+        container?.begin(event.request) { [weak self] key in
+          self?.forward(["action": "regionKey", "request": event.request, "key": key], session: token)
+        }
+        return
+      case "regionSelected", "regionDismissed":
+        container?.finish(event.request)
+      default: break
+      }
     }
     channel.invokeMethod("event", arguments: text)
   }

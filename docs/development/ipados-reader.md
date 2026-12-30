@@ -11,12 +11,35 @@ do not create additional browser instances.
 
 WebKit presents its own selection controls. The app uses a separate,
 fixed-height strip outside the document and observes DOM selection changes.
+During a manual selection the paginated EPUB adapter intercepts touch
+movement and release in the capture phase. It leaves WebKit's default
+selection behavior intact and keeps the paginator out of a handle drag.
+Programmatic ranges leave ordinary page swipes available.
+
+Some WebKit iframe drags deliver a touch start and a compatibility mouse
+click at the handle without changing the range. The adapter recognizes
+that specific mouse event by its coordinates. For a horizontal text range,
+a passive UIKit observer reports the displacement on release. It never
+recognizes a gesture, cancels touches or delays delivery. A single-use
+request links the release to the touched endpoint. Only an unchanged
+manual range in the same document, session and viewport can use the
+[caret at the destination](https://developer.mozilla.org/en-US/docs/Web/API/Document/caretPositionFromPoint).
+WebKit retains its handles and menu. Native endpoint changes take priority.
+Multiple touches and cancellation invalidate the request.
+
 The [WKUIDelegate](https://developer.apple.com/documentation/webkit/wkuidelegate)
 edit-menu callbacks are lifecycle notifications. BusyBooks does not replace
 WebKit's interaction delegate, inspect private views or rewrite vendor code.
 The app's own overlay routes coexist with the platform view using Flutter's
 [gesture recognizer contract](https://api.flutter.dev/flutter/widgets/UiKitView/gestureRecognizers.html).
 The region adapter uses [pointer capture and cancellation](https://www.w3.org/TR/pointerevents/).
+The document container can become first responder only during region
+review. Its [key commands](https://developer.apple.com/documentation/uikit/uikeycommand)
+are scoped to that preview and session. Keys delivered to Flutter or the
+document use the same request and validator. When the user adjusts a
+valid preview with the keyboard, Save receives focus without scrolling.
+Return confirms only a valid, edited preview. Dismissal, replacement or a
+hidden surface revokes the native commands.
 Note bodies remain in the Flutter and SQLite layers. Reapplying an iPad
 swatch to an identical passage in the current book patches its color. An
 equal quotation at another anchor remains independent.

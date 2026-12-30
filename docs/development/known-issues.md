@@ -54,9 +54,21 @@ accessibility, offline provider access, WebKit process recovery and physical
 input on a signed build. Simulator and controller coverage cannot close
 these gates. Accessibility audits can flag short publication text fragments
 near links as small hit areas. Check the identified WebKit node and adjacent
-link with VoiceOver before classifying that finding. Long total frame spans
-during automated typing remain under
-investigation. Compare scheduling, build and raster phases separately.
+link with VoiceOver before classifying that finding.
+
+In a scrolling PDF, rotating a zoomed page and choosing Fit page can leave
+the top of that page outside the viewport. Fit changes the page dimensions
+while retaining the reading anchor. Check the rendered heading, viewport
+offset, footer and selected thumbnail separately.
+
+Verify ⇧⌘R and Escape on an external keyboard. XCTest can report a
+synthesized shortcut without the expected preview or menu dismissal.
+Use the [independent preview check](../../tools/README.md#ipad-reader-qualification)
+to distinguish shortcut delivery from confirmation.
+
+Long total frame spans during automated typing remain under investigation.
+Compare scheduling, build and raster phases separately. Check keyboard and
+accessibility work on the main thread with and without UI automation.
 A skipped lifecycle callback or forced kill can interrupt an outstanding
 write. See [draft persistence](reading-workspace.md#adaptive-ipad-workspace).
 

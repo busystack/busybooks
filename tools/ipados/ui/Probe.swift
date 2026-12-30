@@ -36,15 +36,25 @@ final class Probe: XCTestCase {
   }
 
   func expect(_ label: String, file: StaticString = #filePath, line: UInt = #line) {
+    let element = item(label)
     XCTAssertTrue(
-      item(label).waitForExistence(timeout: 10), "Missing " + label, file: file, line: line)
+      element.exists || element.waitForExistence(timeout: 10), "Missing " + label, file: file,
+      line: line)
   }
 
   func hit(_ label: String, file: StaticString = #filePath, line: UInt = #line) {
     let element = app.descendants(matching: .any).matching(
       NSPredicate(format: "label == %@", label)
     ).firstMatch
-    XCTAssertTrue(element.waitForExistence(timeout: 5), "Missing " + label, file: file, line: line)
+    XCTAssertTrue(
+      element.exists || element.waitForExistence(timeout: 5), "Missing " + label, file: file,
+      line: line)
+    // Route changes can briefly expose an offscreen item in the AX tree.
+    if !element.isHittable {
+      XCTAssertTrue(
+        element.wait(for: \.isHittable, toEqual: true, timeout: 4),
+        "Unreachable " + label, file: file, line: line)
+    }
     element.tap()
   }
 
@@ -53,16 +63,37 @@ final class Probe: XCTestCase {
     app.launch()
     expect("Open Book")
     let w = app.windows.firstMatch
-    if w.frame.width <= 500 {
-      w.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(
-        CGVector(dx: 0, dy: 16)
+    if w.frame.width <= 500 { expandWindow(w) }
+  }
+
+  func expandWindow(_ window: XCUIElement) {
+    // The title bar in a floating iPad window can occupy one or two rows.
+    for y: CGFloat in [16, 32] {
+      guard window.frame.width <= 500 else { return }
+      window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(
+        CGVector(dx: 0, dy: y)
       ).doubleTap()
       sleep(2)
     }
+    // Double-tapping the title bar can leave a floating window unchanged.
+    // Drag its actual resize handle to the screen corner in that case.
+    let frame = window.frame
+    guard frame.width <= 500 else { return }
+    let screen = XCUIScreen.main.screenshot().image.size
+    let destination = window.coordinate(withNormalizedOffset: .zero).withOffset(
+      CGVector(dx: screen.width - frame.minX - 10, dy: screen.height - frame.minY - 15))
+    window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1)).withOffset(
+      CGVector(dx: -7, dy: -7)
+    ).press(forDuration: 0.25, thenDragTo: destination)
+    sleep(2)
   }
 
   func recent(_ label: String) {
     if !item(label).exists && item("Show Sidebar").exists { hit("Show Sidebar") }
+    if label == pdf && !item(label).exists {
+      openFile("long", "pdf", first: true)
+      return
+    }
     expect(label)
     item(label).tap()
   }
@@ -131,6 +162,87 @@ final class Probe: XCTestCase {
     sleep(1)
     XCTAssertEqual(field.value as? String, "library")
     capture("system-copy")
+    hit("Close Search")
+    hit("Home")
+  }
+
+  // Locate the two blue handles on the standard-tint test iPad using the
+  // public screen image. The text frame alone varies by typeface and scale.
+  func handleCenter(_ line: CGRect, start: Bool) throws -> XCUICoordinate {
+    let screen = XCUIScreen.main.screenshot().image
+    let crop = CGRect(
+      x: line.minX, y: start ? line.minY - 16 : line.maxY - 3,
+      width: line.width * 0.55, height: 19
+    ).integral
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1
+    let image = UIGraphicsImageRenderer(size: crop.size, format: format).image { _ in
+      screen.draw(at: CGPoint(x: -crop.minX, y: -crop.minY))
+    }
+    let w = Int(crop.width)
+    let h = Int(crop.height)
+    var pixels = [UInt8](repeating: 0, count: w * h * 4)
+    try pixels.withUnsafeMutableBytes { bytes in
+      let context = try XCTUnwrap(
+        CGContext(
+          data: bytes.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+          space: CGColorSpaceCreateDeviceRGB(),
+          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+      context.draw(try XCTUnwrap(image.cgImage), in: CGRect(origin: .zero, size: crop.size))
+    }
+    var x = 0
+    var y = 0
+    var count = 0
+    for i in 0..<(w * h) {
+      let r = Int(pixels[i * 4])
+      let g = Int(pixels[i * 4 + 1])
+      let b = Int(pixels[i * 4 + 2])
+      guard b > 170, b - r > 100, b - g > 50 else { continue }
+      x += i % w
+      y += i / w
+      count += 1
+    }
+    let n = try XCTUnwrap(count > 20 ? CGFloat(count) : nil, "Missing blue handle")
+    let offset = CGVector(dx: crop.minX + CGFloat(x) / n, dy: crop.minY + CGFloat(y) / n)
+    return app.windows.firstMatch.coordinate(withNormalizedOffset: .zero).withOffset(offset)
+  }
+
+  func testSelectionHandles() throws {
+    start()
+    epub()
+    hit("More Actions")
+    hit("Outline")
+    hit("First chapter")
+    expect("Print page 17 · ")
+    hit("Search")
+    let line = app.staticTexts.matching(
+      NSPredicate(format: "label BEGINSWITH 'A library passage'")
+    ).firstMatch
+    XCTAssertTrue(line.waitForExistence(timeout: 6))
+    // In the English EPUB Two fixture this sentence fits on one line in
+    // landscape. Drag near each end of "passage" using the public text frame.
+    let before = line.frame
+    func point(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate {
+      line.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y))
+    }
+    point(0.22, 0.5).press(forDuration: 1.2)
+    expect("Highlight · Green")
+    capture("selected-passage")
+    try handleCenter(before, start: true).press(
+      forDuration: 0.36, thenDragTo: point(0.04, 0.4), withVelocity: .slow,
+      thenHoldForDuration: 0.35)
+    capture("extended-start")
+    try handleCenter(before, start: false).press(
+      forDuration: 0.36, thenDragTo: point(0.41, 0.6), withVelocity: .slow,
+      thenHoldForDuration: 0.35)
+    capture("extended-end")
+    XCTAssertEqual(before.midX, line.frame.midX, accuracy: 2)
+    XCTAssertEqual(before.midY, line.frame.midY, accuracy: 2)
+    hit("Search in This Book")
+    let field = app.textFields.firstMatch
+    let value = field.value as? String ?? ""
+    XCTAssertTrue(value.contains("library passage stays"))
+    capture("extended-query")
     hit("Close Search")
     hit("Home")
   }
@@ -447,6 +559,12 @@ final class Probe: XCTestCase {
     hit("Home")
   }
 
+  // A newline produces HID keyboardReturnOrEnter on iPad. The named
+  // XCUIKeyboardKey.return did not deliver a key press on the test runtimes.
+  func pressReturn() {
+    app.typeKey("\n", modifierFlags: [])
+  }
+
   func checkRegionKeys(_ name: String) {
     if item("Hide Sidebar").exists { hit("Hide Sidebar") }
     for save in [true, false] {
@@ -458,7 +576,9 @@ final class Probe: XCTestCase {
       XCTAssertTrue(item("Save").isEnabled)
       capture(name + (save ? "-key-save" : "-key-cancel"))
       if save {
-        app.typeKey(.return, modifierFlags: [])
+        pressReturn()
+        expect("Region saved")
+        capture(name + "-key-confirmed")
       } else {
         app.typeKey(.escape, modifierFlags: [])
       }
@@ -481,10 +601,18 @@ final class Probe: XCTestCase {
 
   func testKeyboardComic() {
     start()
-    recent(comic)
+    if item(comic).exists { recent(comic) } else { openFile("comic-long", "cbz", first: true) }
     expect("Next Page")
     sleep(1)
     checkRegionKeys("comic")
+  }
+
+  func testKeyboardFixed() {
+    start()
+    openFile("fixed-layout", "epub", first: true)
+    expect("Next Page")
+    sleep(1)
+    checkRegionKeys("fixed")
   }
 
   func testKeyboardIllustration() {
@@ -495,6 +623,30 @@ final class Probe: XCTestCase {
     hit("First chapter")
     expect("Print page 17 · ")
     checkRegionKeys("illustration")
+  }
+
+  func testReturnInPreview() {
+    start()
+    epub()
+    hit("More Actions")
+    hit("Outline")
+    hit("First chapter")
+    expect("Print page 17 · ")
+    if item("Hide Sidebar").exists { hit("Hide Sidebar") }
+    expect("Fixture art")
+    hit("More Actions")
+    addRegion()
+    expect("Save")
+    XCTAssertFalse(item("Save").isEnabled)
+    app.typeKey(.rightArrow, modifierFlags: [])
+    capture("preview-after-arrow")
+    XCTAssertTrue(item("Save").isEnabled)
+    pressReturn()
+    expect("Region saved")
+    capture("preview-after-return")
+    hit("Annotations")
+    expect("Region")
+    hit("Home")
   }
 
   func testKeyboardMenus() {
@@ -520,7 +672,11 @@ final class Probe: XCTestCase {
   func testRegions() {
     start()
     for (title, name) in [(pdf, "pdf"), (comic, "cbz")] {
-      recent(title)
+      if name == "cbz" && !item(title).exists {
+        openFile("comic-long", "cbz", first: true)
+      } else {
+        recent(title)
+      }
       expect("Next Page")
       if item("Hide Sidebar").exists { hit("Hide Sidebar") }
       sleep(1)
@@ -626,12 +782,7 @@ final class Probe: XCTestCase {
       .press(forDuration: 0.35, thenDragTo: origin.withOffset(CGVector(dx: 345, dy: 428)))
     sleep(2)
     capture("compact")
-    func restoreWindow() {
-      w.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(
-        CGVector(dx: 0, dy: 16)
-      ).doubleTap()
-    }
-    defer { if w.frame.width < 500 { restoreWindow() } }
+    defer { if w.frame.width < 500 { expandWindow(w) } }
     XCTAssertEqual(w.frame.width, 375, accuracy: 2)
     XCTAssertEqual(w.frame.height, 486, accuracy: 2)
     hit("Search")
@@ -646,8 +797,7 @@ final class Probe: XCTestCase {
     expect("Filter")
     capture("temporary")
     hit("Hide Sidebar")
-    restoreWindow()
-    sleep(2)
+    expandWindow(w)
     XCTAssertGreaterThan(w.frame.width, 780)
     expect("Hide Sidebar")
     expect("Filter")
@@ -905,23 +1055,48 @@ final class Probe: XCTestCase {
     start()
     recent(pdf)
     expect("View Options")
+    expect("Page 1 · ")
+    // The menu can be dismissed before PDF.js has replaced the page. Read
+    // the native publication geometry before taking each screenshot.
+    let page = app.otherElements.matching(
+      NSPredicate(format: "label BEGINSWITH 'Page ' AND label ENDSWITH ', region'")
+    ).firstMatch
+    let windowHeight = app.windows.firstMatch.frame.height
+    func waitForPage(_ name: String, _ matches: (CGRect) -> Bool) {
+      let deadline = Date().addingTimeInterval(10)
+      while Date() < deadline {
+        if page.exists {
+          let rect = page.frame
+          if rect.width > 0 && rect.height > 0 && matches(rect) {
+            print("PDFGEOMETRY", name, rect)
+            capture(name)
+            return
+          }
+        }
+        Thread.sleep(forTimeInterval: 0.2)
+      }
+      capture(name + "-timeout")
+      XCTFail(
+        "PDF geometry did not settle for \(name), last frame \(page.exists ? page.frame : .zero)")
+    }
     hit("View Options")
     capture("pdf-options")
     if item("View Options").exists && !item("Rotation").exists { hit("View Options") }
     item("Zoom").tap()
     hit("150%")
-    capture("zoom")
+    waitForPage("zoom") { $0.height > windowHeight && $0.height > $0.width }
     if item("View Options").exists && !item("Rotation").exists { hit("View Options") }
     item("Rotation").tap()
     hit("90°")
-    capture("rotate")
+    waitForPage("rotate") { $0.width > $0.height }
     if item("View Options").exists && !item("Rotation").exists { hit("View Options") }
     item("Rotation").tap()
     hit("0°")
+    waitForPage("upright") { $0.height > $0.width }
     if item("View Options").exists && !item("Zoom").exists { hit("View Options") }
     item("Zoom").tap()
-    item("Fit").tap()
-    capture("fit")
+    hit("Fit page")
+    waitForPage("fit") { $0.height < windowHeight && $0.height > $0.width }
     if item("Close").exists { hit("Close") }
     hit("Home")
   }
@@ -952,8 +1127,13 @@ final class Probe: XCTestCase {
   func local() {
     let side = app.cells["DOC.sidebar.item.On My iPad"].firstMatch
     if !side.waitForExistence(timeout: 1) {
-      if app.buttons["Show Sidebar"].firstMatch.exists {
-        app.buttons["Show Sidebar"].firstMatch.tap()
+      let sidebar = app.buttons["Show Sidebar"].firstMatch
+      if item("BB3-Tests, Actions Menu").exists && (!sidebar.exists || !sidebar.isHittable) {
+        // The compact picker is already inside the disposable directory.
+        return
+      }
+      if sidebar.exists && sidebar.isHittable {
+        sidebar.tap()
       } else if app.buttons["Browse"].firstMatch.exists {
         app.buttons["Browse"].firstMatch.tap()
       }

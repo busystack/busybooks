@@ -166,6 +166,7 @@ function followAnnotationGeometry(activation){
     update()
 }
 function userNavigation(event){
+    pendingHandle=null
     typographyWork.navigate();pinnedTypographyLocation=null
     selectionIntent=null
     ++selectionRevision
@@ -232,9 +233,107 @@ function rangeOrigin(doc,range,index){
     const owner=selectionOwners.get(doc)
     return !!sameEndpoints(owner,range)&&owner.programmatic===true
 }
+// iPad WebKit can consume every move on a selection handle in an iframe
+// and send a compatibility click at the original point instead. Arm a single
+// release only for a touch at an endpoint. Never replace a native range edit.
+let pendingHandle=null,handleRequest=0
+function beginHandle(doc,touch){
+    if(!touch)return
+    const range=doc.getSelection().getRangeAt(0)
+    const boxes=[...range.getClientRects()].filter(r=>r.width&&r.height)
+    if(!boxes.length)return
+    const a=boxes[0],b=boxes.at(-1),x=touch.clientX,y=touch.clientY
+    const style=doc.defaultView.getComputedStyle(range.startContainer.parentElement)
+    if(style.writingMode!=='horizontal-tb')return
+    const rtl=style.direction==='rtl'
+    const left=rtl?a.right:a.left,right=rtl?b.left:b.right
+    const first=Math.hypot(x-left,y-a.top),last=Math.hypot(x-right,y-b.bottom)
+    if(Math.min(first,last)>18)return
+    const start=first<last,box=start?a:b,request=++handleRequest
+    const {startContainer,startOffset,endContainer,endOffset}=range
+    pendingHandle={doc,request,start,box,edge:start?left:right,owner:selection,
+        revision:selectionRevision,geometry:selectionGeometryRevision,view,
+        startContainer,startOffset,endContainer,endOffset}
+    emit('selectionHandle',{request})
+    return {x,y}
+}
+function finishHandle({request,dx,dy}){
+    const drag=pendingHandle
+    if(!drag||request!==drag.request)return
+    pendingHandle=null
+    const {doc,box,start}=drag
+    if(view!==drag.view||selection!==drag.owner||selectedDocument!==doc||
+        selectionRevision!==drag.revision||selectionGeometryRevision!==drag.geometry||
+        !Number.isFinite(dx)||!Number.isFinite(dy)||Math.hypot(dx,dy)<8||
+        !drag.startContainer.isConnected||!drag.endContainer.isConnected)return
+    const value=doc.getSelection()
+    if(!value?.rangeCount||!sameEndpoints(drag,value.getRangeAt(0)))return
+    const x=drag.edge+dx,y=box.top+box.height/2+(Math.abs(dy)<box.height?0:dy)
+    const caret=doc.caretPositionFromPoint?.(x,y)
+    const fallback=caret?null:doc.caretRangeFromPoint?.(x,y)
+    const node=caret?.offsetNode??fallback?.startContainer,offset=caret?.offset??fallback?.startOffset
+    const fixed=start?drag.endContainer:drag.startContainer,at=start?drag.endOffset:drag.startOffset
+    if(node?.nodeType!==3||node.ownerDocument!==doc||!node.isConnected||
+        (node===fixed&&offset===at))return
+    value.setBaseAndExtent(fixed,at,node,offset)
+}
+// The paginated renderer normally cancels single-finger touchmove and snaps
+// on touchend. Keep those events out of its swipe handlers during native
+// selection. Passive capture leaves WebKit's default handle drag intact.
+function protectSelectionDrag(doc,publication){
+    if(!strings.confirmRegion||publication.isFixedLayout)return
+    let dragging=false,handle=null
+    const active=()=>{
+        if(selectedDocument!==doc||!selection||selection.programmatic)return false
+        const current=doc.getSelection()
+        return current?.rangeCount>0&&!current.isCollapsed
+    }
+    const route=event=>{
+        if(publication!==view)return
+        if(event.type==='touchstart'){
+            handle=null
+            if(event.touches.length===1){
+                dragging=active()
+                if(dragging){
+                    // Run the same navigation invalidation before recording
+                    // the owner. The bubble handler is skipped for this touch.
+                    event.stopPropagation()
+                    userNavigation(event)
+                    handle=beginHandle(doc,event.touches[0])
+                }
+            }else pendingHandle=null
+            return
+        }
+        // A long press can create the range after touchstart. Hold the drag
+        // across a transient collapse when one handle crosses the other.
+        dragging ||= active()
+        if(dragging)event.stopPropagation()
+        if(event.type==='touchcancel'){
+            pendingHandle=null
+            handle=null
+        }else if(handle&&event.type==='touchend'){
+            const end=event.changedTouches?.[0]
+            if(end)handle.end={x:end.clientX,y:end.clientY}
+        }
+        if(event.type==='touchcancel'||event.touches.length===0)dragging=false
+    }
+    // Depending on WebKit, the compatibility mouse sequence can precede
+    // or follow touchend. A new pointer always starts a separate gesture.
+    doc.addEventListener('pointerdown',()=>{handle=null},{capture:true,passive:true})
+    doc.addEventListener('mousedown',event=>{
+        const hit=handle
+        handle=null
+        if(!hit||publication!==view||!active())return
+        const at=point=>point&&Math.hypot(event.clientX-point.x,event.clientY-point.y)<2
+        if(at(hit)||at(hit.end))event.preventDefault()
+    },{capture:true})
+    for(const type of ['touchstart','touchmove','touchend','touchcancel'])
+        doc.addEventListener(type,route,{capture:true,passive:true})
+}
 function dropSelection(doc){
     selectionOwners.delete(doc)
     if(selectedDocument&&selectedDocument!==doc)return
+    pendingHandle=null
     selectedDocument=null
     selection=null
     clearTimeout(selectionTimer)
@@ -879,6 +978,17 @@ function reviewEdit(state,bounds){
     state.save.disabled=!validReview(state,bounds)
     return true
 }
+function reviewKeyboardEdit(state,bounds){
+    if(!reviewEdit(state,bounds)||state.save.disabled)return
+    // Give Return a native button target as well as the request-scoped key
+    // handler. Moving the keyboard focus must not pan the publication.
+    if(document.activeElement!==state.save)state.save.focus({preventScroll:true})
+}
+function reviewKey(event){
+    if(event.isComposing||event.keyCode===229)return
+    if(event.key==='Return'||event.key==='\r'||event.code==='NumpadEnter'||event.code==='Enter')return 'Enter'
+    return event.key
+}
 function beginVisualRegion(request){
     cancelVisualRegion()
     const target=visualRegionTargets()[0]
@@ -973,7 +1083,7 @@ function confirmVisualRegion(){
 function visualRegionKey(event){
     const state=visualRegionMode
     if(!state||event.isComposing)return false
-    const key=event.key
+    const key=reviewKey(event)
     if(!['Escape','Enter','ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(key))return false
     event.preventDefault();event.stopPropagation()
     if(key==='Escape'){cancelVisualRegion();return true}
@@ -987,7 +1097,7 @@ function visualRegionKey(event){
     const rect=state.rect,min=bounds[axis],max=min+bounds[axis+2]
     if(event.shiftKey)rect[axis+2]=Math.max(.001,Math.min(max-rect[axis],rect[axis+2]+increment))
     else rect[axis]=Math.max(min,Math.min(max-rect[axis+2],rect[axis]+increment))
-    reviewEdit(state,state.target.bounds)
+    reviewKeyboardEdit(state,state.target.bounds)
     refreshVisualSelection()
     return true
 }
@@ -1035,15 +1145,16 @@ function confirmRegion(){
     cancelRegion(true);selection=null;emit('regionSelected',{anchor,request:state.request,text:'',reference:`${strings.page} ${state.index+1}`,rect})
 }
 function regionKey(event){
-    if(!['Escape','Enter','ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key))return false
+    const key=reviewKey(event)
+    if(!['Escape','Enter','ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(key))return false
     event.preventDefault();event.stopPropagation()
-    if(event.key==='Escape'){cancelRegion();return true}
+    if(key==='Escape'){cancelRegion();return true}
     if(regionSelection.pointer!=null)return true
-    if(event.key==='Enter'){confirmRegion();return true}
-    const rect=regionSelection.rect,step=event.ctrlKey ? .001 : .01,axis=['ArrowLeft','ArrowRight'].includes(event.key)?0:1,delta=['ArrowLeft','ArrowUp'].includes(event.key)?-step:step
+    if(key==='Enter'){confirmRegion();return true}
+    const rect=regionSelection.rect,step=event.ctrlKey ? .001 : .01,axis=['ArrowLeft','ArrowRight'].includes(key)?0:1,delta=['ArrowLeft','ArrowUp'].includes(key)?-step:step
     if(event.shiftKey)rect[axis+2]=Math.max(.001,Math.min(1-rect[axis],rect[axis+2]+delta))
     else rect[axis]=Math.max(0,Math.min(1-rect[axis+2],rect[axis]+delta))
-    if(regionSelection.save)reviewEdit(regionSelection,comicBounds(regionSelection))
+    if(regionSelection.save)reviewKeyboardEdit(regionSelection,comicBounds(regionSelection))
     paintRegions();return true
 }
 function paintRegions(){
@@ -1082,6 +1193,7 @@ async function mountFoliate(book,config){
     view.history.addEventListener('index-change',reportNavigation)
     view.addEventListener('load',({detail:{doc,index}})=>{
         observePublicationFocus(doc,publication)
+        protectSelectionDrag(doc,publication)
         doc.addEventListener('pointerdown',userNavigation,{passive:true})
         doc.addEventListener('wheel',userNavigation,{passive:true})
         doc.addEventListener('touchstart',userNavigation,{passive:true})
@@ -1948,7 +2060,7 @@ function keys(event) {
     if (isTextInput(event) || event.isComposing) return
     const doc = event.currentTarget
     if (doc !== document && (!view || !getContents(view).some(part => part.doc === doc))) return
-    if(event.key==='Enter'&&event.target?.closest?.('#region-hint button'))return
+    if(reviewKey(event)==='Enter'&&event.target?.closest?.('#region-hint button'))return
     if (visualRegionMode && visualRegionKey(event)) return
     if (regionSelection && regionKey(event)) return
 
@@ -2121,8 +2233,15 @@ async function dispatchCommand(c){
     }
     case 'watchAnnotation':followAnnotationGeometry(c.activation);break
     case 'unwatchAnnotation':stopAnnotationGeometry(c.activation);break
-    case 'open':selectionOwners=new WeakMap();selectedDocument=null;selectionIntent=null;++selectionRevision;selection=null;stopAnnotationGeometry();cancelVisualRegion();regionAvailability=null;await annotationOperation;cacheFailureReported=false;activeFormat=c.format;annotations=c.annotations??annotations;typography=noTypography;theme(c.chrome??{});strings=c.labels??{};content.className='loading';content.textContent=strings.loadingBook??'';content.setAttribute('aria-busy','true');content.setAttribute('aria-label',c.title??'');prefs=c.appearance??{};if(c.format==='pdf'){if(await openPdf(c)===false)return}else if(['epub','fb2','cbz','cbr'].includes(c.format))await openFoliate(c);else throw Error('Unsupported publication format');content.removeAttribute('aria-busy');emit('opened',{typography});break
-    case 'beginRegion':beginRegion(c.request);break
+    case 'open':pendingHandle=null;selectionOwners=new WeakMap();selectedDocument=null;selectionIntent=null;++selectionRevision;selection=null;stopAnnotationGeometry();cancelVisualRegion();regionAvailability=null;await annotationOperation;cacheFailureReported=false;activeFormat=c.format;annotations=c.annotations??annotations;typography=noTypography;theme(c.chrome??{});strings=c.labels??{};content.className='loading';content.textContent=strings.loadingBook??'';content.setAttribute('aria-busy','true');content.setAttribute('aria-label',c.title??'');prefs=c.appearance??{};if(c.format==='pdf'){if(await openPdf(c)===false)return}else if(['epub','fb2','cbz','cbr'].includes(c.format))await openFoliate(c);else throw Error('Unsupported publication format');content.removeAttribute('aria-busy');emit('opened',{typography});break
+    case 'beginRegion':
+        // Finish the previous text interaction, including the native edit
+        // menu, before the explicit region picker takes keyboard focus.
+        if(strings.confirmRegion&&selection)await dispatchCommand({action:'clearSelection'})
+        beginRegion(c.request)
+        if((visualRegionMode??regionSelection)?.save)emit('regionReview',{request:c.request})
+        break
+    case 'selectionHandle':finishHandle(c);break
     case 'regionKey':forwardedRegionKey(c);break
     case 'chrome':theme(c.value);break
     case 'cancelAppearance':{

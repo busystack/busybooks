@@ -5,6 +5,38 @@ import Testing
 import UIKit
 
 struct RunnerTests {
+  @Test @MainActor func releaseObservationNeverWinsAgainstWebKit() {
+    let observer = SelectionReleaseObserver(target: nil, action: nil)
+    let native = UIPanGestureRecognizer()
+    #expect(!observer.canPrevent(native))
+    #expect(!observer.canBePrevented(by: native))
+    #expect(!observer.cancelsTouchesInView)
+    #expect(!observer.delaysTouchesBegan)
+    #expect(!observer.delaysTouchesEnded)
+  }
+
+  @Test @MainActor func returnAndEscapeAreOwnedByOneRegionPreview() throws {
+    let view = RegionKeyContainer()
+    var keys = [String]()
+    #expect(!view.canBecomeFirstResponder)
+    #expect(view.keyCommands == nil)
+    view.begin(7) { keys.append($0) }
+    let old = try #require(view.keyCommands?.first)
+    view.begin(8) { keys.append($0) }
+    view.finish(7)
+    view.handleReviewKey(old)
+    #expect(keys.isEmpty)
+    let commands = try #require(view.keyCommands)
+    #expect(commands.count == 2)
+    #expect(commands.allSatisfy { $0.wantsPriorityOverSystemBehavior })
+    for command in commands { view.handleReviewKey(command) }
+    #expect(keys == ["Enter", "Escape"])
+    view.finish(8)
+    view.handleReviewKey(commands[0])
+    #expect(keys.count == 2)
+    #expect(view.keyCommands == nil)
+  }
+
   @Test @MainActor func selectionAndAnnotationEventsBelongToTheLiveReader() {
     for type in ["selection", "regionSelected", "annotation", "annotationGeometry"] {
       let frame = #"{"session":"first","type":"\#(type)"}"#

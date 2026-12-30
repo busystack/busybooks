@@ -32,6 +32,120 @@ function adapter(){
     run(`pdf={numPages:5};pages=Array.from({length:5},()=>({element:{offsetTop:0,offsetLeft:0,offsetHeight:1000,hidden:false},viewport:{convertToPdfPoint:(x,y)=>[x,y],convertToViewportPoint:(x,y)=>[x,y]}}));queuePage=async()=>true`)
     return {events,content,context,document,run}
 }
+await check('native selection drag cannot move or snap the EPUB paginator',async()=>{
+    const {run,context}=adapter()
+    const handlers=new Map()
+    let range=false
+    context.chapter={
+        getSelection:()=>({rangeCount:range?1:0,isCollapsed:!range}),
+        addEventListener(type,handler,options){
+            assert.ok(options.capture&&(type==='mousedown'||options.passive))
+            handlers.set(type,handler)
+        },
+    }
+    run('view={};protectSelectionDrag(chapter,view)')
+    run('strings={confirmRegion:"Save"};protectSelectionDrag(chapter,{isFixedLayout:true})')
+    assert.equal(handlers.size,0)
+    run('protectSelectionDrag(chapter,view)')
+    function blocked(type,count=type==='touchend'?0:1){
+        let stopped=false
+        handlers.get(type)({type,touches:{length:count},stopPropagation(){stopped=true},
+            preventDefault(){assert.fail('never cancel WebKit input')}})
+        return stopped
+    }
+    assert.equal(blocked('touchstart'),false)
+    assert.equal(blocked('touchmove'),false)
+    assert.equal(blocked('touchmove',2),false)
+    assert.equal(blocked('touchend'),false)
+    range=true
+    run('selectedDocument=chapter;selection={programmatic:true}')
+    blocked('touchstart')
+    assert.equal(blocked('touchmove'),false)
+    assert.equal(blocked('touchend'),false)
+    blocked('touchstart')
+    run('selection.programmatic=false')
+    assert.equal(blocked('touchend'),true,'long press must not snap')
+    blocked('touchstart')
+    range=false
+    assert.equal(blocked('touchmove'),true)
+    assert.equal(blocked('touchend'),true)
+    blocked('touchstart')
+    assert.equal(blocked('touchmove'),false,'ordinary swiping resumes')
+    range=true
+    assert.equal(blocked('touchmove'),true)
+    assert.equal(blocked('touchcancel',0),true)
+    run('view={}')
+    assert.equal(blocked('touchmove'),false)
+})
+await check('handle fallback respects the current endpoints, gesture, session and viewport',async()=>{
+    const {context,run,events}=adapter()
+    const chapter={defaultView:{getComputedStyle:()=>({writingMode:'horizontal-tb',direction:'ltr'})}}
+    const node={nodeType:3,ownerDocument:chapter,isConnected:true}
+    const range={startContainer:node,startOffset:10,endContainer:node,endOffset:23,
+        getClientRects:()=>[{width:90,height:22,left:100,right:190,top:10,bottom:32}]}
+    const changes=[],handlers=new Map()
+    chapter.getSelection=()=>({rangeCount:1,isCollapsed:false,getRangeAt:()=>range,
+        setBaseAndExtent:(...args)=>changes.push(args)})
+    chapter.caretPositionFromPoint=(x,y)=>({offsetNode:node,offset:x<100?4:30})
+    chapter.addEventListener=(type,listener)=>handlers.set(type,listener)
+    context.chapter=chapter
+    run('view={};strings={confirmRegion:"Save"};protectSelectionDrag(chapter,view);selectedDocument=chapter;selection={programmatic:false}')
+    function start(x=100,y=7){
+        handlers.get('touchstart')({type:'touchstart',currentTarget:chapter,touches:[{clientX:x,clientY:y}],stopPropagation(){}})
+        return events.at(-1)?.request
+    }
+    function finish(id,dx=-42){run('finishHandle({request:'+id+',dx:'+dx+',dy:4})')}
+    start(60,7)
+    assert.ok(!events.some(e=>e.type==='selectionHandle'),'away from either endpoint')
+    const left=start()
+    assert.equal(events.at(-1).type,'selectionHandle')
+    let clicks=0
+    handlers.get('mousedown')({clientX:101,clientY:7,preventDefault(){clicks++}})
+    handlers.get('mousedown')({clientX:55,clientY:7,preventDefault(){clicks++}})
+    assert.equal(clicks,1)
+    finish(left)
+    finish(left)
+    finish(start(190,37),52)
+    assert.deepEqual(changes,[[node,23,node,4],[node,10,node,30]])
+    function releaseAt(x){
+        handlers.get('touchend')({type:'touchend',touches:[],changedTouches:[{clientX:x,clientY:16}],stopPropagation(){}})
+    }
+    function mouseAt(x,y){handlers.get('mousedown')({clientX:x,clientY:y,preventDefault(){clicks++}})}
+    start()
+    releaseAt(43)
+    mouseAt(100,7)
+    mouseAt(100,7)
+    assert.equal(clicks,2,'one compatibility click at the origin after touchend')
+    start()
+    releaseAt(43)
+    mouseAt(43,16)
+    assert.equal(clicks,3,'the same gesture can report the destination instead')
+    start()
+    releaseAt(43)
+    handlers.get('pointerdown')()
+    mouseAt(100,7)
+    assert.equal(clicks,3,'a fresh pointer is never intercepted')
+    const moved=start()
+    range.startOffset=9
+    finish(moved)
+    const before=start()
+    const after=start()
+    finish(before)
+    finish(after,0)
+    const cancelled=start()
+    handlers.get('touchcancel')({type:'touchcancel',touches:[],stopPropagation(){}})
+    finish(cancelled)
+    const pinch=start()
+    handlers.get('touchstart')({type:'touchstart',touches:[{},{}],stopPropagation(){}})
+    finish(pinch)
+    for(const invalidate of ['selectionRevision++','selectionGeometryRevision++',
+            'selection={programmatic:false}','view={}']){
+        const id=start()
+        run(invalidate)
+        finish(id)
+    }
+    assert.equal(changes.length,2)
+})
 await check('chapter capture never replays navigation or targets a replaced web document',async()=>{
     const {document,run}=adapter()
     run('view={};strings={confirmRegion:"Save"};let jumps=0')
@@ -62,7 +176,8 @@ await check('chapter capture never replays navigation or targets a replaced web 
 for(const kind of ['pdf-region','fixed-region','illustration-region','comic']){
     await check(kind+' keyboard creates, moves, resizes, validates and explicitly confirms a review',async()=>{
         const {run,context,events,document}=adapter()
-        document.createElement=()=>({style:{},append(){},setAttribute(){},remove(){},focus(){},setPointerCapture(){},
+        document.createElement=()=>({style:{},append(){},setAttribute(){},remove(){},
+            focus(options){document.activeElement=this;this.preventScroll=options?.preventScroll},setPointerCapture(){},
             addEventListener(key,action){this[key]=action}})
         document.body.append=()=>{}
         document.querySelector=()=>null
@@ -94,12 +209,17 @@ for(const kind of ['pdf-region','fixed-region','illustration-region','comic']){
         run("forwardedRegionKey({request:11,key:'ArrowRight'});forwardedRegionKey({request:11,key:'ArrowDown',shiftKey:true})")
         assert.deepEqual([...run('state().rect')],[.26,.25,.5,.51])
         assert.equal(run('state().save.disabled'),false)
+        assert.equal(document.activeElement,run('state().save'))
+        assert.equal(document.activeElement.preventScroll,true)
+        assert.equal(run("reviewKey({key:'Enter',isComposing:true})"),undefined)
+        assert.equal(run("reviewKey({key:'Unidentified',code:'NumpadEnter'})"),'Enter')
         run("key('Escape')")
         assert(events.some(e=>e.type==='regionDismissed'&&e.request===11))
         assert.equal(results().length,0)
         run("beginRegion(12);for(let n=0;n<50;n++)key('ArrowLeft',true);key('Enter')")
         assert.equal(run('state().save.disabled'),true,'minimum dimensions enforced')
-        run("key('Escape');beginRegion(13);key('ArrowRight');key('ArrowDown',true);key('Enter')")
+        run("key('Escape');beginRegion(13);key('ArrowRight');key('ArrowDown',true);key('Return')")
+        run("forwardedRegionKey({request:13,key:'Enter'})")
         assert.equal(results().length,1)
         const [{anchor,request}]=results()
         assert.equal(request,13)

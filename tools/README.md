@@ -56,6 +56,20 @@ attachments together. The PDF check reads the physical page footer, selected
 thumbnail and visible heading via Vision after cropping out the sidebar.
 The longer jump starts on physical page 1, scrolls to publisher page 30
 (physical page 16), verifies the selection after relaunch and restores page 1.
+Use `testPDFOptions` to wait for the rendered page dimensions after zoom,
+rotation and fit changes. In landscape with the standard blue selection tint,
+`testSelectionHandles` locates both native handles in the rendered EPUB Two
+sentence, drags each endpoint and checks the resulting search query and
+stationary page. Repeat by hand. Custom display tints, wrapped lines and
+alternate fonts can invalidate the locator.
+
+`testReturnInPreview` opens Add Region through the menu to isolate movement
+and confirmation from shortcut routing. The keyboard-only cases are
+`testKeyboardIllustration`, `testKeyboardFixed`, `testKeyboardComic` and
+`testKeyboardPDF`. Check the initial disabled Save, arrow movement, Shift
+resizing, Return, the saved row and Escape using an external keyboard.
+An XCTest key synthesis log alone cannot establish delivery of a key.
+
 The profile summary records event intervals overlapping frames longer than
 100 ms. Overlap alone cannot establish the cause of a delay.
 The Profile helper copies indexed application paths with local edits into
@@ -112,6 +126,11 @@ start_guard missing_original missing || exit 1
 SIMULATOR_ID="$IPAD" tools/ipados/run_ui.sh "$out/missing" testMissingOriginal
 wait "$guard"
 ```
+
+If the helper was forcibly stopped while the file was absent, run
+`python3 tools/ipados/missing_original.py "$IPAD" "$out/missing/run.log" --restore-only`
+with the interrupted run's output directory. It verifies the profile and
+backup against the test fixture and refuses to overwrite a replacement.
 
 For WebKit recovery, close other apps on a dedicated simulator. Start the
 helper first with a fresh output path. It checks the simulator and BusyBooks

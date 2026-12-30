@@ -1,5 +1,6 @@
 import io
 import os
+import sqlite3
 from pathlib import Path
 import tempfile
 import unittest
@@ -7,10 +8,45 @@ import zipfile
 from unittest.mock import patch
 
 from tools import qualification_output as outputs
-from tools.ipados import consent_fixture, profile_summary
+from tools.ipados import consent_fixture, missing_original, profile_summary
 
 
 class QualificationTest(unittest.TestCase):
+    def test_interrupted_locate_recovers_only_the_verified_missing_fixture(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'BB3-epub2.epub'
+            backup = Path(folder) / 'original.epub'
+            fixture = consent_fixture.SOURCE.read_bytes()
+            backup.write_bytes(b'unrelated')
+            with self.assertRaises(ValueError):
+                missing_original.restore_fixture(path, backup, fixture)
+            self.assertFalse(path.exists())
+            backup.write_bytes(fixture)
+            missing_original.restore_fixture(path, backup, fixture)
+            self.assertEqual(path.read_bytes(), fixture)
+            path.write_bytes(b'replacement')
+            with self.assertRaises(ValueError):
+                missing_original.restore_fixture(path, backup, fixture)
+            self.assertEqual(path.read_bytes(), b'replacement')
+            self.assertEqual(backup.read_bytes(), fixture)
+
+    def test_recovery_inventory_requires_the_noted_fixture_and_tracks_its_regions(self):
+        db = sqlite3.connect(':memory:')
+        self.addCleanup(db.close)
+        db.execute('CREATE TABLE records(id TEXT, kind TEXT, book_id TEXT, json TEXT)')
+        db.execute("INSERT INTO records VALUES ('r','annotation','epub','{}')")
+        with self.assertRaises(ValueError):
+            missing_original.fixture_annotations(db, 'epub')
+        db.execute("INSERT INTO records VALUES ('h','annotation','epub',?)",
+                   ('{"annotationKind":"highlight","text":"chapter","note":"café"}',))
+        before = missing_original.fixture_annotations(db, 'epub')
+        self.assertEqual([item[0] for item in before], ['h', 'r'])
+        db.execute("DELETE FROM records WHERE id='r'")
+        self.assertNotEqual(missing_original.fixture_annotations(db, 'epub'), before)
+        db.execute("INSERT INTO records VALUES ('other','book',NULL,'{}')")
+        with self.assertRaises(ValueError):
+            missing_original.fixture_annotations(db, 'epub')
+
     def test_frame_overlaps_use_whole_intervals_and_unordered_batches(self):
         rows = [
             dict(event='commit', time_us=310000, value=20000),
