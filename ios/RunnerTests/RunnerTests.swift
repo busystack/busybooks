@@ -5,6 +5,14 @@ import Testing
 import UIKit
 
 struct RunnerTests {
+  @Test @MainActor func fallbackKeysBelongToTheirOriginalSession() {
+    let keys = AppDelegate.readerCommands("first")
+    #expect(keys.map(\.input) == ["f", "r"])
+    #expect(keys.map(\.modifierFlags) == [.command, [.command, .shift]])
+    #expect(keys.allSatisfy { $0.propertyList as? String == "first" })
+    #expect(AppDelegate.readerCommands("new").allSatisfy { $0.propertyList as? String == "new" })
+  }
+
   @Test @MainActor func releaseObservationNeverWinsAgainstWebKit() {
     let observer = SelectionReleaseObserver(target: nil, action: nil)
     let native = UIPanGestureRecognizer()

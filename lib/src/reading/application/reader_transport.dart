@@ -71,8 +71,20 @@ final class ReaderTransport {
     required bool Function(Map<String, dynamic>) acknowledge,
     required Future<void> Function(Map<String, dynamic>) receive,
     required void Function(Object) onWarning,
+    void Function(String)? onShortcut,
   }) {
     channel.setMethodCallHandler((call) async {
+      if (call.method == 'readerShortcut') {
+        if (call.arguments case {
+          'session': final String owner,
+          'key': final String key,
+        }) {
+          if (owner == session() && (key == 'r' || key == 'f')) {
+            onShortcut?.call(key);
+          }
+        }
+        return;
+      }
       if (call.method == 'event' && call.arguments is String) {
         final text = call.arguments as String;
         if (text.length > readerBridgeFrameBytes ||

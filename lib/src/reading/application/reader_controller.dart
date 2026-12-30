@@ -365,6 +365,18 @@ class ReaderController extends Notifier<ReaderState>
     });
     _transport.listen(
       receive: _event,
+      onShortcut: (key) {
+        if (!isIPad || !interactive || controls.active || state.panel != null) {
+          return;
+        }
+        events.add({
+          'type': 'key',
+          'session': _session,
+          'key': key,
+          'meta': true,
+          'shift': key == 'r',
+        });
+      },
       onWarning: (error) => _operationResult(ReaderOperation.update, error),
       acknowledge: _acknowledge,
     );

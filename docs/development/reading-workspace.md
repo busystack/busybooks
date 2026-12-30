@@ -42,10 +42,10 @@ Choose Add Region or press ⇧⌘R to start a region. A primary pointer draws a
 preview. When the toolbar keeps focus, Flutter forwards region keys to the
 active renderer request. Native keys use the same adapter functions. The
 session and request must match on both sides. A canceled preview releases
-its keys. Arrow keys move the initial
-preview and Shift+Arrow changes its size. Confirm with Save or Enter after
-an edit. Both dimensions must measure at least eight CSS pixels in the live
-target. Escape, a second contact or pointer cancellation abandons the operation.
+its keys. Arrow keys move the initial preview and Shift+Arrow changes its
+size. Confirm with Save or Enter after an edit. Both dimensions must measure
+at least eight CSS pixels in the live target. Escape, a second contact or
+pointer cancellation abandons the operation.
 Persist PDF page space, intrinsic artwork coordinates or the normalized
 structural image anchor, as appropriate. A two-tone outline and shaded
 surround distinguish the preview from the saved mark. After the write

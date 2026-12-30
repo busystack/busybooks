@@ -3,6 +3,30 @@ import UIKit
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
+  private weak var reader: ReaderHost?
+
+  // UIKit continues up the responder chain when Flutter leaves the first
+  // chord unhandled. Never also dispatch from pressesBegan or a key monitor.
+  override var keyCommands: [UIKeyCommand]? {
+    guard let token = reader?.shortcutSession else { return super.keyCommands }
+    return (super.keyCommands ?? []) + Self.readerCommands(token)
+  }
+
+  static func readerCommands(_ session: String) -> [UIKeyCommand] {
+    ["f", "r"].map { input in
+      let command = UIKeyCommand(title: "", action: #selector(readerShortcut(_:)), input: input,
+                                 modifierFlags: input == "f" ? [.command] : [.command, .shift],
+                                 propertyList: session)
+      command.wantsPriorityOverSystemBehavior = true
+      return command
+    }
+  }
+
+  @objc func readerShortcut(_ command: UIKeyCommand) {
+    guard let token = command.propertyList as? String, let input = command.input else { return }
+    reader?.requestShortcut(input, session: token)
+  }
+
   override func application(
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
@@ -14,7 +38,10 @@ import UIKit
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "BusyBooksReader") {
       Documents.shared.register(registrar.messenger())
-      _ = ReaderHost(registrar: registrar)
+      // The engine retains its platform-view factory. The delegate must
+      // not extend that engine's lifetime when it is replaced.
+      let factory = ReaderHost(registrar: registrar)
+      reader = factory
     }
   }
 }

@@ -101,6 +101,14 @@ class _ReadingContentState extends ConsumerState<ReadingContent> {
           );
         }
         if (event['type'] == 'key' && !busyBooksTextInputComposing()) {
+          final focus = FocusManager.instance.primaryFocus;
+          if (event['meta'] == true &&
+              (focus is BusyBooksSearchFocusNode ||
+                  focus?.context?.widget is EditableText ||
+                  focus?.context?.findAncestorWidgetOfExactType<TextField>() !=
+                      null)) {
+            return;
+          }
           if (event['key'] == 'Escape' && event['isComposing'] != true) {
             if (ref.read(bookSearchSessionProvider).active) {
               ref.read(bookSearchSessionProvider.notifier).close();

@@ -89,9 +89,15 @@ in the reader tests to establish ordering while a write is pending.
 `testReturnInPreview` opens Add Region through the menu to isolate movement
 and confirmation from shortcut routing. The keyboard-only cases are
 `testKeyboardIllustration`, `testKeyboardFixed`, `testKeyboardComic` and
-`testKeyboardPDF`. Check the initial disabled Save, arrow movement, Shift
-resizing, Return, the saved row and Escape using an external keyboard.
-An XCTest key synthesis log alone cannot establish delivery of a key.
+`testKeyboardPDF`. Wait for enabled reading controls before sending the
+first chord. Compare the initial, moved and resized outlines, the enabled
+state of Save, the confirmation after Return and the saved row.
+The cancellation and menu cases send Command-period, which iPadOS can
+deliver as logical Escape. Run `testNamedEscape` separately to check XCTest
+delivery of the named key. Verify the physical Escape key independently.
+`testRegionFocus` sends the same keys to Search and then to the reader.
+It checks that plain text remains local, a shortcut cannot open a preview
+over the field, and cancelling an edited preview produces no save message.
 
 The profile summary records event intervals overlapping frames longer than
 100 ms. Overlap alone cannot establish the cause of a delay.

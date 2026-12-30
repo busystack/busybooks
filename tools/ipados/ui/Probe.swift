@@ -618,13 +618,67 @@ final class Probe: XCTestCase {
     app.typeKey("\n", modifierFlags: [])
   }
 
+  // iPadOS can map Command-period to logical Escape. Keep the named key
+  // separate so that the result distinguishes the two input paths.
+  func pressCancel() {
+    app.typeKey(".", modifierFlags: [.command])
+  }
+
+  func testNamedEscape() {
+    start()
+    epub()
+    hit("Appearance")
+    expect("Page color")
+    app.typeKey(.escape, modifierFlags: [])
+    XCTAssertTrue(item("Page color").waitForNonExistence(timeout: 4))
+    hit("Home")
+  }
+
+  func testRegionFocus() {
+    start()
+    epub()
+    hit("More Actions")
+    hit("Outline")
+    hit("First chapter")
+    expect("Print page 17 · ")
+    hit("Search")
+    let query = app.textFields.firstMatch
+    query.tap()
+    app.typeKey("r", modifierFlags: [])
+    XCTAssertEqual((query.value as? String)?.lowercased(), "r")
+    app.typeKey("r", modifierFlags: [.command, .shift])
+    XCTAssertFalse(item("Save").waitForExistence(timeout: 1))
+    XCTAssertEqual((query.value as? String)?.lowercased(), "r")
+    hit("Close Search")
+    app.typeKey("r", modifierFlags: [])
+    XCTAssertFalse(item("Save").waitForExistence(timeout: 1))
+    app.typeKey("r", modifierFlags: [.command, .shift])
+    expect("Save")
+    XCTAssertFalse(item("Save").isEnabled)
+    app.typeKey(.rightArrow, modifierFlags: [])
+    XCTAssertTrue(item("Save").isEnabled)
+    hit("Cancel")
+    XCTAssertTrue(item("Save").waitForNonExistence(timeout: 4))
+    XCTAssertFalse(item("Region saved").exists)
+    hit("Home")
+  }
+
   func checkRegionKeys(_ name: String) {
     if item("Hide Sidebar").exists { hit("Hide Sidebar") }
+    // Next Page is present even before the publication has loaded. Wait
+    // for the command policy to enable the actual reader after any resize.
+    let options = item(name == "illustration" ? "Appearance" : "View Options")
+    XCTAssertTrue(options.waitForExistence(timeout: 12))
+    XCTAssertTrue(options.wait(for: \.isEnabled, toEqual: true, timeout: 12))
     for save in [true, false] {
       app.typeKey("r", modifierFlags: [.command, .shift])
       expect("Save")
+      XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label == 'Save'")).count, 1)
       XCTAssertFalse(item("Save").isEnabled)
+      if save { capture(name + "-key-start") }
       app.typeKey(.rightArrow, modifierFlags: [])
+      XCTAssertTrue(item("Save").isEnabled)
+      if save { capture(name + "-key-moved") }
       app.typeKey(.downArrow, modifierFlags: [.shift])
       XCTAssertTrue(item("Save").isEnabled)
       capture(name + (save ? "-key-save" : "-key-cancel"))
@@ -633,7 +687,7 @@ final class Probe: XCTestCase {
         expect("Region saved")
         capture(name + "-key-confirmed")
       } else {
-        app.typeKey(.escape, modifierFlags: [])
+        pressCancel()
       }
       XCTAssertTrue(item("Cancel").waitForNonExistence(timeout: 5))
     }
@@ -648,7 +702,6 @@ final class Probe: XCTestCase {
     recent(pdf)
     expect("View Options")
     expect("Next Page")
-    sleep(1)
     checkRegionKeys("pdf")
   }
 
@@ -656,7 +709,7 @@ final class Probe: XCTestCase {
     start()
     if item(comic).exists { recent(comic) } else { openFile("comic-long", "cbz", first: true) }
     expect("Next Page")
-    sleep(1)
+    expect("Page ")
     checkRegionKeys("comic")
   }
 
@@ -664,7 +717,6 @@ final class Probe: XCTestCase {
     start()
     openFile("fixed-layout", "epub", first: true)
     expect("Next Page")
-    sleep(1)
     checkRegionKeys("fixed")
   }
 
@@ -710,14 +762,14 @@ final class Probe: XCTestCase {
     app.typeKey(.downArrow, modifierFlags: [])
     app.typeKey(.rightArrow, modifierFlags: [])
     capture("key-submenu")
-    app.typeKey(.escape, modifierFlags: [])
+    pressCancel()
     expect("Page color")
-    app.typeKey(.escape, modifierFlags: [])
+    pressCancel()
     XCTAssertTrue(item("Page color").waitForNonExistence(timeout: 4))
     app.typeKey("f", modifierFlags: [.command])
     expect("Close Search")
     capture("key-search")
-    app.typeKey(.escape, modifierFlags: [])
+    pressCancel()
     XCTAssertTrue(item("Close Search").waitForNonExistence(timeout: 4))
     hit("Home")
   }

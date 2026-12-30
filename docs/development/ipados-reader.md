@@ -40,6 +40,16 @@ document use the same request and validator. When the user adjusts a
 valid preview with the keyboard, Save receives focus without scrolling.
 Return confirms only a valid, edited preview. Dismissal, replacement or a
 hidden surface revokes the native commands.
+
+When Flutter leaves a reader shortcut unhandled, the app delegate can
+receive ⌘F or ⇧⌘R through the UIKit responder chain. This covers the first
+keypress when Flutter has yet to record the modifier keys. The command
+carries the original reader session. The native host rechecks ownership,
+visibility, geometry and first responder before forwarding it. Flutter
+checks the session again, respects text input and modal focus, then
+resolves the binding through the command registry. WebKit keeps its own
+focused document keys. Do not dispatch a second copy from a press observer.
+
 Note bodies remain in the Flutter and SQLite layers. Reapplying an iPad
 swatch to an identical passage in the current book patches its color. An
 equal quotation at another anchor remains independent.

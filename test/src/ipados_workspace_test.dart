@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:busybooks/src/app/app_settings.dart';
 import 'package:busybooks/src/book_workspace/application/book_sidebar_controller.dart';
 import 'package:busybooks/src/library/data/library_store.dart';
+import 'package:busybooks/src/reading/application/reader_controller.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -71,6 +72,47 @@ void main() {
     } finally {
       debugDefaultTargetPlatformOverride = null;
     }
+  });
+
+  test('UIKit fallback accepts only live, visible reader chords', () async {
+    final f = await ReaderFixture.create('text.pdf');
+    addTearDown(f.dispose);
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final keys = <Map<String, dynamic>>[];
+    final events = f.reader.events.stream
+        .where((event) => event['type'] == 'key')
+        .listen(keys.add);
+    addTearDown(events.cancel);
+    Future<void> shortcut(String key, {String? session}) async {
+      final reply = Completer<void>();
+      ServicesBinding.instance.channelBuffers.push(
+        readerChannel.name,
+        readerChannel.codec.encodeMethodCall(
+          MethodCall('readerShortcut', {
+            'key': key,
+            'session': session ?? f.reader.sessionId,
+          }),
+        ),
+        (_) => reply.complete(),
+      );
+      await reply.future;
+      await Future<void>.delayed(Duration.zero);
+    }
+
+    await shortcut('r', session: 'previous');
+    await shortcut('b');
+    await f.event('readerShortcut', {'key': 'f'});
+    await f.reader.show(false);
+    await shortcut('r');
+    expect(keys, isEmpty);
+    await f.reader.show(true);
+    await shortcut('f');
+    await shortcut('r');
+    expect(keys.map((e) => e['key']), ['f', 'r']);
+    expect(keys.map((e) => e['shift']), [false, true]);
+    expect(keys.every((e) => e['meta'] == true), isTrue);
+    expect(keys.every((e) => e['session'] == f.reader.sessionId), isTrue);
   });
 
   test('only the active preview can receive iPad region keys', () async {

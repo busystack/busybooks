@@ -241,6 +241,7 @@ final class ReaderHost: NSObject, FlutterPlatformViewFactory, WKNavigationDelega
       guard let show = call.arguments as? Bool, !show || sized else {
         reply(readerError("bounds", "Reader allocation changed")); return
       }
+      if visible != show { UIMenuSystem.main.setNeedsRebuild() }
       visible = show
       if !show { container?.finish(); web?.endEditing(true) }
       mount()
@@ -380,6 +381,7 @@ final class ReaderHost: NSObject, FlutterPlatformViewFactory, WKNavigationDelega
     session = nil
     endpoint = nil
     documentStarted = false
+    if visible { UIMenuSystem.main.setNeedsRebuild() }
     visible = false
     web?.navigationDelegate = nil
     web?.configuration.userContentController.removeScriptMessageHandler(forName: "busybooks")
@@ -443,6 +445,18 @@ final class ReaderHost: NSObject, FlutterPlatformViewFactory, WKNavigationDelega
       }
     }
     channel.invokeMethod("event", arguments: text)
+  }
+
+  var shortcutSession: String? {
+    guard visible, sized, let web, !web.isHidden, web.window?.isKeyWindow == true,
+          container?.canBecomeFirstResponder == false, !Self.hasResponder(web) else { return nil }
+    return session
+  }
+
+  func requestShortcut(_ input: String, session token: String) {
+    guard token == shortcutSession else { return }
+    // A separate method keeps UIKit shortcuts outside publication messages.
+    channel.invokeMethod("readerShortcut", arguments: ["session": token, "key": input])
   }
 
   private func emitFailure(_ message: String, bridge: Bool = false) {
