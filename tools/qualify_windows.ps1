@@ -13,6 +13,10 @@ Set-Location $source
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 $OutputEncoding = [Text.UTF8Encoding]::new($false)
 $FlutterSdk = (Resolve-Path $FlutterSdk).Path
+if ($env:GITHUB_ACTIONS -ne 'true') {
+    python tools/qualification_output.py --validate $EvidenceDirectory
+    if ($LASTEXITCODE -ne 0) { throw 'Choose a qualification directory outside the checkout' }
+}
 New-Item -ItemType Directory -Force $EvidenceDirectory | Out-Null
 $EvidenceDirectory = (Resolve-Path $EvidenceDirectory).Path
 $flutter = Join-Path $FlutterSdk 'bin\flutter.bat'

@@ -23,6 +23,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Check tracked paths for qualification output
+        run: python3 tools/qualification_output.py --check
       - id: identity
         run: python3 tools/release_metadata.py --check-event --github-output
   linux:

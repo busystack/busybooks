@@ -7,6 +7,7 @@ import '../../annotations/application/annotation_drafts.dart';
 import '../../library/data/record_validation.dart'
     show validateAnnotationAnchor;
 import '../../library/domain/book.dart';
+import '../../platform/app_platform.dart';
 import '../../workspace/workspace_controller.dart';
 import '../domain/annotation_transfer.dart';
 import '../domain/reading_navigation.dart';
@@ -37,7 +38,25 @@ final class ReaderAnnotations {
     if (session != host.sessionId || !canBeginRegion()) return;
     final request = ++_regionRequest;
     _regionSelection = (session, request);
-    await host.send('beginRegion', {'request': request});
+    try {
+      await host.send('beginRegion', {'request': request});
+    } catch (_) {
+      if (_regionSelection == (session, request)) _regionSelection = null;
+      rethrow;
+    }
+  }
+
+  void dismissRegion(Object? request) {
+    if (_regionSelection == (host.sessionId, request)) _regionSelection = null;
+  }
+
+  int? get regionRequest {
+    final selection = _regionSelection;
+    return selection != null &&
+            selection.$1 == host.sessionId &&
+            host.interactive
+        ? selection.$2
+        : null;
   }
 
   AnnotationCommands get _annotations => ref.read(annotationCommandsProvider);
@@ -79,7 +98,9 @@ final class ReaderAnnotations {
       before,
       after,
     ) {
-      if (state.ready && !host.suspended) {
+      if (state.ready &&
+          !host.suspended &&
+          (before == null || _marksChanged(before, after))) {
         unawaited(syncAnnotations().catchError((Object _) {}));
       }
     });
@@ -87,14 +108,64 @@ final class ReaderAnnotations {
       if (state.ready &&
           !host.suspended &&
           before != null &&
-          annotations.any(
-            (a) =>
-                before.effectiveNote(a).trim().isNotEmpty !=
-                after.effectiveNote(a).trim().isNotEmpty,
-          )) {
+          !identical(before.drafts, after.drafts) &&
+          _noteIndicatorsChanged(before, after)) {
         unawaited(syncAnnotations().catchError((Object _) {}));
       }
     });
+  }
+
+  bool _marksChanged(
+    List<ReadingAnnotation> before,
+    List<ReadingAnnotation> after,
+  ) {
+    if (before.length != after.length) return true;
+    final drafts = ref.read(annotationDraftsProvider);
+    for (var i = 0; i < after.length; i++) {
+      final a = before[i], b = after[i];
+      if (identical(a, b) ||
+          a.bookId != state.bookId && b.bookId != state.bookId) {
+        continue;
+      }
+      if (a.id != b.id ||
+          a.bookId != b.bookId ||
+          a.kind != b.kind ||
+          a.color != b.color ||
+          !sameReadingAnchor(a.anchor, b.anchor) ||
+          drafts.effectiveNote(a).trim().isNotEmpty !=
+              drafts.effectiveNote(b).trim().isNotEmpty) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  bool _noteIndicatorsChanged(
+    AnnotationDraftState before,
+    AnnotationDraftState after,
+  ) {
+    for (final id in {...before.drafts.keys, ...after.drafts.keys}) {
+      final old = before.drafts[id], next = after.drafts[id];
+      if (identical(old, next) ||
+          old != null &&
+              next != null &&
+              old.text.trim().isEmpty == next.text.trim().isEmpty) {
+        continue;
+      }
+      // Read the committed source only at an indicator transition or at
+      // draft removal. An acknowledged edit already has the same indicator.
+      final saved = ref
+          .read(workspaceControllerProvider)
+          .annotations
+          .where((a) => a.id == id && a.bookId == state.bookId)
+          .firstOrNull;
+      if (saved != null &&
+          before.effectiveNote(saved).trim().isEmpty !=
+              after.effectiveNote(saved).trim().isEmpty) {
+        return true;
+      }
+    }
+    return false;
   }
 
   List<ReadingAnnotation> get annotations => ref
@@ -173,13 +244,32 @@ final class ReaderAnnotations {
     final selected = passage ?? state.selection;
     final id = state.bookId, anchor = selected?['anchor'];
     if (id == null || selected == null || anchor is! Map) return;
+    // The native selection remains live while picking a swatch. Repeating
+    // the gesture on the same passage must not stack marks over its note.
+    final existing = isIPad && note.isEmpty && anchor['region'] == null
+        ? ref
+              .read(workspaceControllerProvider)
+              .annotations
+              .where(
+                (a) =>
+                    a.bookId == id &&
+                    a.kind == AnnotationKind.highlight &&
+                    a.text == selected['text'] &&
+                    sameReadingAnchor(a.anchor, anchor),
+              )
+              .firstOrNull
+        : null;
+    if (existing != null && existing.color.name == (color ?? highlightColor)) {
+      return;
+    }
     await _annotations.highlight(
       id,
       anchor.cast<String, dynamic>(),
       text: selected['text'] ?? '',
       reference: selected['reference'] ?? state.location['reference'] ?? '',
       note: note,
-      color: color,
+      color: existing == null ? color : color ?? highlightColor,
+      existing: existing,
     );
   }
 

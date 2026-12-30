@@ -19,6 +19,7 @@ import '../application/annotation_commands.dart';
 import '../application/annotation_drafts.dart';
 import 'annotation_actions.dart';
 import 'annotation_presentation.dart';
+import 'annotation_swatch.dart';
 
 part 'ipad_note.dart';
 

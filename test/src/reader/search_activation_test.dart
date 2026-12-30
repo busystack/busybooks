@@ -35,7 +35,9 @@ void main() {
           windowControls: WindowControlService(nativeWindow: HeaderWindow()),
           wrapStore: (store) => gate = AnnotationStoreGate(store),
         );
+        await waitForReader(() => f.reader.interactive);
         await f.openSelectionNote();
+        expect(f.state.selection?['text'], 'ABC');
         await f.reader.highlight(note: 'Saved note');
         pending = ReadingAnnotation({
           ...f.reader.annotations.single.toJson(),

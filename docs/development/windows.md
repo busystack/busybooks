@@ -111,7 +111,7 @@ $flutterSdk = Split-Path -Parent (Split-Path -Parent (Get-Command flutter).Sourc
 & ./tools/qualify_windows.ps1 `
   -FlutterSdk $flutterSdk `
   -SourceDirectory $PWD.Path `
-  -EvidenceDirectory (Join-Path $PWD 'evidence\windows-qualification') `
+  -EvidenceDirectory (python tools/qualification_output.py windows) `
   -SourceRevision (git rev-parse HEAD)
 ```
 
@@ -121,7 +121,7 @@ Flutter tests and storage/cache/order/JavaScript probes, builds the release and
 checks the shipped decoder, formats/resources, DirectWrite fonts and Win32 menus.
 It writes command logs, statuses, log hashes, release-file hashes and
 `automated-results.json` to the supplied evidence directory, and verifies that
-`pubspec.lock` is unchanged. Keep generated output outside maintained docs.
+`pubspec.lock` is unchanged. Keep generated output outside the checkout.
 
 The native menu probe compiles production `native_menu_host.cpp` with the
 Flutter message codec and exercises actual `TrackPopupMenuEx`, keyboard/pointer
@@ -144,11 +144,10 @@ Automated probes do not establish all GUI behavior. Actual Windows acceptance
 also checks WebView2 rendering/selection/footnotes, primary reader-panel placement and
 focus, minimize/restore, 100%/150%/200% display scaling, page/region notes after
 cache deletion/restart, native failed-save/Retry and backup/restore dialogs.
-Exercise all three book views, divider dragging/keyboard resizing, the approved
-collapsed-pane/widening behavior, note-to-passage alignment, focused-pane Ctrl+F
-and renderer recovery in Split. Use the shared
-[Split acceptance procedure](../../tools/README.md#split-workspace-acceptance),
-including bounds, modal/popup exclusion and hidden-pane focus checks.
+Exercise the [shared workspace](reading-workspace.md#qualification), including
+legacy Notebook and Split redirects, sidebar resizing, note-to-passage alignment,
+Ctrl+F and renderer recovery. Check native bounds, modal and popup exclusion,
+and focus when hiding the sidebar.
 Linux, Chromium and controlled Flutter results do not establish Win32/WebView2
 behavior. Physical GPU/driver performance, complex IME composition, audible voice
 quality and a full screen-reader audit need their own checks.

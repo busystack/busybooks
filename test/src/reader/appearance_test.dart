@@ -34,7 +34,14 @@ void main() {
       );
     });
     try {
-      await mountHeaderApplication(tester, f, '/read/${f.state.bookId}');
+      // Pump the real worker while the loading indicator animates.
+      // The reading surface can mount before its session is interactive.
+      await mountHeaderApplication(
+        tester,
+        f,
+        '/read/${f.state.bookId}',
+        settle: false,
+      );
       await pumpUntilWorker(tester, () => f.reader.interactive);
       await runWorkerAction(tester, () async {
         gate.failAppearance = gate.failPosition = true;

@@ -406,11 +406,15 @@ void main() {
     final changes = <int>[];
     final subscription = store.changes.listen(changes.add);
     try {
+      // Queue the token behind an independent full scan. Send cancellation
+      // immediately, before matcher construction lets a fast worker finish.
+      final unrelated = search(BookSearchCategory.annotations, 'no matches');
       final pending = search(
         BookSearchCategory.annotations,
         'absent',
         requestToken: 'cancel-this-request',
       );
+      final cancelled = store.cancelRecordSearch('cancel-this-request');
       final expectation = expectLater(
         pending,
         throwsA(
@@ -421,7 +425,8 @@ void main() {
           ),
         ),
       );
-      await store.cancelRecordSearch('cancel-this-request');
+      await cancelled;
+      expect((await unrelated).scanned, greaterThan(0));
       await store.execute(
         UpdateAnnotation(
           'annotation-record-1',

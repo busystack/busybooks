@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:window_manager/window_manager.dart';
 
@@ -113,7 +114,10 @@ Widget applicationFrame(Widget child) {
       },
     );
   }
-  if (Platform.isLinux) return LinuxWindowHost(child: child);
+  // Platform variants exercise the Linux header even on a Darwin test host.
+  if (Platform.isLinux || defaultTargetPlatform == TargetPlatform.linux) {
+    return LinuxWindowHost(child: child);
+  }
   if (Platform.isWindows) return WindowsWindowHost(child: child);
   return child;
 }

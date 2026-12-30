@@ -5,6 +5,7 @@ Works with BusyBooks or an untouched `flutter create --platforms=linux` template
 No engine changes, shutdown delays, forced exits or crash suppression are used.
 """
 import argparse
+from qualification_output import external
 import json
 import os
 from pathlib import Path
@@ -29,6 +30,7 @@ parser.add_argument('--exercise-template-button', action='store_true',
 args = parser.parse_args()
 if args.cycles < 1:
     parser.error('--cycles must be positive')
+args.evidence = external(args.evidence)
 args.evidence.mkdir(parents=True, exist_ok=True)
 runtime = Path(tempfile.mkdtemp(prefix='busybooks-shutdown-proof-'))
 environment = {**os.environ, 'DISPLAY': args.display, 'GDK_BACKEND': 'x11',

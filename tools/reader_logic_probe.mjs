@@ -56,7 +56,7 @@ await import('./comic_interaction_probe.mjs')
 
 await import('./literal_search_probe.mjs')
 
-const {box,intersection,regionIndicatorPosition}=await import('../assets/reader/region_geometry.mjs')
+const {box,intersection,regionIndicatorPosition,touchIndicatorPosition}=await import('../assets/reader/region_geometry.mjs')
 const viewport=box(0,0,220,180)
 for(const rect of [box(0,0,2,6),box(190,136,30,44),box(30,70,108,30)]) {
     const placed=[]
@@ -69,3 +69,18 @@ for(const rect of [box(0,0,2,6),box(190,136,30,44),box(30,70,108,30)]) {
     }
 }
 console.log(JSON.stringify({status:'passed',checks:36,scope:'separate region indicator targets at overlapping and edge regions'}))
+
+const marginMarks=[]
+for(const mark of [box(10,0,48,25),box(18,0,32,30),box(0,165,120,40)]){
+    const hit=touchIndicatorPosition(mark,viewport,marginMarks,false)
+    assert.equal(hit.width,44)
+    assert.equal(hit.height,44)
+    assert.equal(hit.right,viewport.right)
+    assert.deepEqual(intersection(hit,viewport),hit)
+    assert(!marginMarks.some(other=>intersection(other,hit)))
+    marginMarks.push(hit)
+}
+assert.equal(touchIndicatorPosition(box(0,-60,12,24),viewport,[],false),null)
+const regionButton=regionIndicatorPosition(box(174,12,45,50),viewport,marginMarks,44)
+assert.equal(regionButton.width,44)
+assert(!marginMarks.some(other=>intersection(other,regionButton)))

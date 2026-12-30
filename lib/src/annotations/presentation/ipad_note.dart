@@ -22,12 +22,14 @@ class _NoteState extends ConsumerState<_Note> {
   late Rect anchor = widget.anchor;
   late final text = TextEditingController();
   late bool editing = widget.owner._editing;
+  VoidCallback? closeActions;
   int revision = 0;
   bool loaded = false;
   bool get current =>
       widget.id == widget.owner._id && widget.owner._annotation != null;
   @override
   void dispose() {
+    closeActions?.call();
     text.dispose();
     super.dispose();
   }
@@ -61,6 +63,34 @@ class _NoteState extends ConsumerState<_Note> {
     );
   }
 
+  Future<void> more(BuildContext button, bool hasNote) async {
+    if (!current || closeActions != null) return;
+    final box = button.findRenderObject()! as RenderBox;
+    final l = context.l10n;
+    final result = await showIPadMenu<String>(
+      context,
+      box.localToGlobal(Offset.zero) & box.size,
+      [
+        if (hasNote)
+          BusyBooksPopupMenuItem(
+            value: 'deleteNote',
+            label: l.deleteNote,
+            destructive: true,
+          ),
+        BusyBooksPopupMenuItem(
+          value: 'deleteAnnotation',
+          label: l.deleteAnnotation,
+          icon: BusyBooksGlyphs.delete,
+          destructive: true,
+        ),
+      ],
+      own: (cancel) => closeActions = cancel,
+      focusFirst: true,
+    );
+    closeActions = null;
+    if (mounted && current && result != null) send(result);
+  }
+
   void read() {
     FocusManager.instance.primaryFocus?.unfocus();
     setState(() => editing = false);
@@ -69,8 +99,23 @@ class _NoteState extends ConsumerState<_Note> {
 
   @override
   Widget build(BuildContext context) {
-    final drafts = ref.watch(annotationDraftsProvider);
-    ref.watch(workspaceControllerProvider.select((s) => s.annotations));
+    final id = widget.owner._annotationId;
+    ref.watch(
+      annotationDraftsProvider.select(
+        (s) => (
+          s.drafts[id]?.error,
+          editing ? null : s.drafts[id]?.text,
+          s.sources[id]?.id,
+        ),
+      ),
+    );
+    ref.watch(
+      workspaceControllerProvider.select((s) {
+        final saved = s.annotations.where((a) => a.id == id).firstOrNull;
+        return (saved?.id, saved?.color, editing ? null : saved?.note);
+      }),
+    );
+    final drafts = ref.read(annotationDraftsProvider);
     if (!current) return const SizedBox.shrink();
     final annotation = widget.owner._annotation!;
     final value = drafts.effectiveNote(annotation);
@@ -121,6 +166,14 @@ class _NoteState extends ConsumerState<_Note> {
                       ),
                     ),
                   ),
+                  if (!editing)
+                    Builder(
+                      builder: (button) => BusyBooksHeaderIconButton(
+                        tooltip: l.moreActions,
+                        icon: BusyBooksGlyphs.menuHorizontal,
+                        onPressed: () => more(button, value.isNotEmpty),
+                      ),
+                    ),
                   BusyBooksHeaderIconButton(
                     tooltip: l.close,
                     icon: BusyBooksGlyphs.close,
@@ -150,12 +203,22 @@ class _NoteState extends ConsumerState<_Note> {
                 )
               else ...[
                 if (annotation.text.isNotEmpty)
-                  Text(
-                    annotationPreview(annotation.text),
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      color: BusyBooksSurfaceColors.of(context).mutedForeground,
+                  Container(
+                    margin: const EdgeInsets.only(top: 6, bottom: 8),
+                    padding: const EdgeInsetsDirectional.only(start: 12),
+                    decoration: BoxDecoration(
+                      border: BorderDirectional(
+                        start: BorderSide(
+                          color: annotationHighlightColor(annotation.color),
+                          width: 4,
+                        ),
+                      ),
+                    ),
+                    child: Text(
+                      annotationPreview(annotation.text),
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodyLarge,
                     ),
                   ),
                 if (value.isNotEmpty)
@@ -184,50 +247,51 @@ class _NoteState extends ConsumerState<_Note> {
               ],
               if (!editing && annotation.kind != AnnotationKind.bookmark)
                 Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
                   children: [
-                    for (final color in AnnotationColor.values)
-                      BusyBooksHeaderIconButton(
-                        tooltip: annotationColorLabel(l, color),
-                        selected: annotation.color == color,
-                        icon: annotation.color == color
-                            ? BusyBooksGlyphs.checkedBox
-                            : BusyBooksGlyphs.task,
-                        foregroundColor: annotationHighlightColor(color),
-                        onPressed: () => send('color:${color.name}'),
+                    Text(
+                      annotation.kind == AnnotationKind.region
+                          ? l.regionColor
+                          : l.highlightColor,
+                      style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                        color: BusyBooksSurfaceColors.of(context)
+                            .mutedForeground,
                       ),
+                    ),
+                    Wrap(
+                      children: [
+                        for (final color in AnnotationColor.values)
+                          AnnotationSwatch(
+                            label: annotationColorLabel(l, color),
+                            color: color,
+                            selected: annotation.color == color,
+                            onTap: () {
+                              if (annotation.color != color) {
+                                send('color:${color.name}');
+                              }
+                            },
+                          ),
+                      ],
+                    ),
                   ],
                 ),
               const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  if (editing)
-                    action(
-                      MaterialLocalizations.of(context).okButtonLabel,
-                      read,
-                    )
-                  else ...[
-                    action(value.trim().isEmpty ? l.addNote : l.editNote, () {
-                      text.value = TextEditingValue(
-                        text: value,
-                        selection: TextSelection.collapsed(
-                          offset: value.length,
-                        ),
-                      );
-                      setState(() => editing = true);
-                      send('edit');
-                    }),
-                    if (value.isNotEmpty)
-                      action(l.deleteNote, () => send('deleteNote')),
-                    BusyBooksPushButton.destructive(
-                      context: context,
-                      onPressed: () => send('deleteAnnotation'),
-                      child: Text(l.deleteAnnotation),
-                    ),
-                  ],
-                ],
-              ),
+              if (editing)
+                action(MaterialLocalizations.of(context).okButtonLabel, read)
+              else
+                BusyBooksPushButton.standardIcon(
+                  icon: const Icon(BusyBooksGlyphs.edit, size: 18),
+                  label: Text(value.trim().isEmpty ? l.addNote : l.editNote),
+                  onPressed: () {
+                    text.value = TextEditingValue(
+                      text: value,
+                      selection: TextSelection.collapsed(offset: value.length),
+                    );
+                    setState(() => editing = true);
+                    send('edit');
+                  },
+                ),
             ],
           ),
         ),

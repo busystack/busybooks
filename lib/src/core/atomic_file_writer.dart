@@ -5,7 +5,7 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 
 import 'atomic_file_exceptions.dart';
-import 'linux_atomic_file_api.dart';
+import 'posix_atomic_file_api.dart';
 import 'windows_atomic_file_api.dart';
 
 export 'atomic_file_exceptions.dart';
@@ -27,7 +27,7 @@ class AtomicFileWriter {
     // Only the plain, app-owned byte writer has this contract. External
     // exports require no-replace or validated exchange semantics.
     final darwin = Platform.isIOS || Platform.isMacOS;
-    if (darwin &&
+    if (Platform.isIOS &&
         (!overwrite ||
             acceptReplaced != null ||
             validateTarget != null ||
@@ -91,12 +91,12 @@ class AtomicFileWriter {
         if (acceptReplaced != null) {
           if (targetType == FileSystemEntityType.notFound) {
             validateTarget?.call(absoluteTarget);
-            final errorNumber = LinuxAtomicFileApi.instance.publishNoReplace(
+            final errorNumber = PosixAtomicFileApi.instance.publishNoReplace(
               stagedFile.absolute.path,
               absoluteTarget,
             );
             if (errorNumber == null) return;
-            if (errorNumber == LinuxAtomicFileApi.fileExistsError) {
+            if (errorNumber == PosixAtomicFileApi.fileExistsError) {
               throw AtomicFileChangedException(absoluteTarget);
             }
             throw FileSystemException(
@@ -105,10 +105,10 @@ class AtomicFileWriter {
               OSError('no-replace publication failed', errorNumber),
             );
           }
-          final atomicApi = LinuxAtomicFileApi.instance;
+          final atomicApi = PosixAtomicFileApi.instance;
           if (!atomicApi.isAvailable) {
             throw FileSystemException(
-              'Conflict-safe replacement requires Linux renameat2',
+              'Conflict-safe replacement requires an atomic exchange',
               absoluteTarget,
             );
           }
@@ -147,7 +147,7 @@ class AtomicFileWriter {
           // Keep the protection check and native publication synchronous: no
           // event-loop turn can invalidate the decision after staged generation.
           validateTarget(absoluteTarget);
-          final error = LinuxAtomicFileApi.instance.replace(
+          final error = PosixAtomicFileApi.instance.replace(
             stagedFile.path,
             absoluteTarget,
           );
@@ -155,7 +155,7 @@ class AtomicFileWriter {
             throw FileSystemException(
               'Atomic publication failed',
               absoluteTarget,
-              OSError('renameat2', error),
+              OSError('atomic rename', error),
             );
           }
         } else {
@@ -165,14 +165,14 @@ class AtomicFileWriter {
       }
 
       validateTarget?.call(absoluteTarget);
-      final errorNumber = LinuxAtomicFileApi.instance.publishNoReplace(
+      final errorNumber = PosixAtomicFileApi.instance.publishNoReplace(
         stagedFile.absolute.path,
         absoluteTarget,
       );
       if (errorNumber == null) {
         return;
       }
-      if (errorNumber == LinuxAtomicFileApi.fileExistsError) {
+      if (errorNumber == PosixAtomicFileApi.fileExistsError) {
         throw AtomicFileAlreadyExistsException(absoluteTarget);
       }
       throw FileSystemException(

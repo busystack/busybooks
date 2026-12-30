@@ -1,0 +1,1090 @@
+import Vision
+import XCTest
+
+// Standalone UI test target. The only supported data set is the disposable
+// BB3-Tests folder with an Alpine collection and a noted "chapter" highlight.
+@MainActor
+final class Probe: XCTestCase {
+  #if targetEnvironment(simulator)
+    let app = XCUIApplication(bundleIdentifier: "io.busystack.busybooks")
+  #else
+    let app = XCUIApplication(bundleIdentifier: "io.busystack.busybooks.dev")
+  #endif
+  let pdf = "A Quiet PDF Library · Book · BB3-long.pdf"
+  let comic = "Comic Library · Book · BB3-comic-long.cbz"
+
+  override func setUp() {
+    super.setUp()
+    continueAfterFailure = false
+  }
+
+  func mark(_ event: String) {
+    print("MEASURE", Int(Date().timeIntervalSince1970 * 1_000_000), event)
+  }
+
+  func capture(_ name: String) {
+    let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    screenshot.name = name
+    screenshot.lifetime = .keepAlways
+    add(screenshot)
+    print("CAPTURE", name, app.windows.firstMatch.frame)
+  }
+
+  func item(_ label: String) -> XCUIElement {
+    app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", label))
+      .firstMatch
+  }
+
+  func expect(_ label: String, file: StaticString = #filePath, line: UInt = #line) {
+    XCTAssertTrue(
+      item(label).waitForExistence(timeout: 10), "Missing " + label, file: file, line: line)
+  }
+
+  func hit(_ label: String, file: StaticString = #filePath, line: UInt = #line) {
+    let element = app.descendants(matching: .any).matching(
+      NSPredicate(format: "label == %@", label)
+    ).firstMatch
+    XCTAssertTrue(element.waitForExistence(timeout: 5), "Missing " + label, file: file, line: line)
+    element.tap()
+  }
+
+  func start() {
+    app.terminate()
+    app.launch()
+    expect("Open Book")
+    let w = app.windows.firstMatch
+    if w.frame.width <= 500 {
+      w.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(
+        CGVector(dx: 0, dy: 16)
+      ).doubleTap()
+      sleep(2)
+    }
+  }
+
+  func recent(_ label: String) {
+    if !item(label).exists && item("Show Sidebar").exists { hit("Show Sidebar") }
+    expect(label)
+    item(label).tap()
+  }
+
+  func epub() {
+    if item("Show Sidebar").exists && !item("BB3 Alpine").exists { hit("Show Sidebar") }
+    if item("BB3 Alpine").exists {
+      recent("BB3 Alpine")
+      expect("EPUB Two")
+      item("EPUB Two").tap()
+    } else {
+      recent("EPUB Two")
+    }
+    expect("Next Page")
+    expect("Print page")
+  }
+
+  func showAnnotations() {
+    if !item("Filter").exists {
+      hit("More Actions")
+      hit("Annotations")
+    }
+    expect("Filter")
+  }
+
+  func openNote() {
+    showAnnotations()
+    let row = app.descendants(matching: .any)
+      .matching(NSPredicate(format: "label BEGINSWITH 'Highlight' AND label CONTAINS 'chapter'"))
+      .firstMatch
+    XCTAssertTrue(row.waitForExistence(timeout: 5))
+    row.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
+    expect("Edit Note")
+  }
+
+  func selectLibrary() {
+    start()
+    epub()
+    hit("More Actions")
+    hit("Outline")
+    hit("First chapter")
+    expect("Print page 17 · ")
+    hit("Search")
+    let paragraph = app.staticTexts.matching(
+      NSPredicate(format: "label BEGINSWITH 'A library passage'")
+    ).firstMatch
+    XCTAssertTrue(paragraph.waitForExistence(timeout: 6))
+    sleep(1)
+    paragraph.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.5)).press(forDuration: 1.2)
+    sleep(1)
+    capture("selection-with-search")
+    expect("Highlight · Yellow")
+    expect("Highlight · Green")
+    expect("Highlight · Pink")
+    expect("Highlight · Blue")
+    expect("English Wiktionary")
+  }
+
+  func testSystemCopy() {
+    selectLibrary()
+    hit("Copy")
+    let field = app.textFields.firstMatch
+    field.tap()
+    field.press(forDuration: 1.1)
+    hit("Paste")
+    sleep(1)
+    XCTAssertEqual(field.value as? String, "library")
+    capture("system-copy")
+    hit("Close Search")
+    hit("Home")
+  }
+
+  func addRegion() {
+    // The command exposes its shortcut alongside the accessible title.
+    expect("Add Region")
+    let command = item("Add Region")
+    XCTAssertTrue(command.isEnabled)
+    command.tap()
+  }
+
+  func testIllustrationRegion() {
+    start()
+    epub()
+    hit("More Actions")
+    hit("Outline")
+    hit("First chapter")
+    expect("Print page 17 · ")
+    if item("Hide Sidebar").exists { hit("Hide Sidebar") }
+    expect("Fixture art")
+    let art = item("Fixture art")
+    let startPoint = art.coordinate(withNormalizedOffset: CGVector(dx: 0.21, dy: 0.24))
+    let endPoint = art.coordinate(withNormalizedOffset: CGVector(dx: 0.73, dy: 0.81))
+    hit("More Actions")
+    addRegion()
+    expect("Cancel")
+    startPoint.press(forDuration: 0.3, thenDragTo: endPoint)
+    XCTAssertTrue(item("Save").isEnabled)
+    capture("illustration-preview")
+    hit("Save")
+    expect("Region saved")
+    capture("illustration-confirmation")
+    hit("Annotations")
+    expect("Filter")
+    expect("Region")
+    capture("illustration-annotations")
+    hit("Home")
+  }
+
+  func testFixedRegion() {
+    start()
+    openFile("fixed-layout", "epub", first: true)
+    expect("Next Page")
+    if item("Hide Sidebar").exists { hit("Hide Sidebar") }
+    sleep(1)
+    hit("More Actions")
+    addRegion()
+    expect("Cancel")
+    let w = app.windows.firstMatch
+    w.coordinate(withNormalizedOffset: CGVector(dx: 0.41, dy: 0.44)).press(
+      forDuration: 0.3,
+      thenDragTo: w.coordinate(withNormalizedOffset: CGVector(dx: 0.48, dy: 0.6)))
+    capture("fixed-region-review")
+    XCTAssertTrue(item("Save").isEnabled)
+    hit("Save")
+    expect("Region saved")
+    hit("Annotations")
+    expect("Filter")
+    expect("Region")
+    capture("fixed-region-saved")
+    hit("Home")
+  }
+
+  func testSelectionActions() {
+    selectLibrary()
+    hit("English Wiktionary · Online")
+    expect("Look Up")
+    capture("dictionary-consent")
+    hit("Cancel")
+    if !item("Highlight · Yellow").exists {
+      let paragraph = app.staticTexts.matching(
+        NSPredicate(format: "label BEGINSWITH 'A library passage'")
+      ).firstMatch
+      paragraph.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.5)).press(
+        forDuration: 1.2)
+    }
+    expect("Search in This Book")
+    hit("Search in This Book")
+    sleep(2)
+    capture("selection-query")
+    XCTAssertEqual(app.textFields.firstMatch.value as? String, "library")
+    hit("Close Search")
+    hit("Home")
+  }
+
+  func testSelectionWithSearch() {
+    selectLibrary()
+    hit("Highlight · Green")
+    sleep(1)
+    capture("green-mark")
+    hit("Close Search")
+    showAnnotations()
+    XCTAssertTrue(
+      app.descendants(matching: .any).matching(
+        NSPredicate(format: "label BEGINSWITH 'Highlight' AND label CONTAINS 'library'")
+      ).firstMatch.waitForExistence(timeout: 5))
+    capture("saved-highlight")
+    let annotation = app.descendants(matching: .any).matching(
+      NSPredicate(format: "label BEGINSWITH 'Highlight' AND label CONTAINS 'library'")
+    ).firstMatch
+    annotation.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).tap()
+    expect("Close")
+    expect("Highlight Color")
+    hit("Blue")
+    sleep(1)
+    XCTAssertTrue(item("Blue").isSelected)
+    capture("changed-highlight")
+    if item("Close").exists { app.buttons["Close"].firstMatch.tap() }
+    hit("Home")
+  }
+
+  func testInput() {
+    start()
+    epub()
+    for n in 1...3 {
+      openNote()
+      mark("editor \(n)")
+      hit("Edit Note")
+      XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4))
+      mark("typing \(n)")
+      app.typeText(" café \(n)")
+      mark("typed \(n)")
+      sleep(1)
+      capture("input-\(n)")
+      hit("OK")
+      expect("Edit Note")
+      app.buttons["Close"].firstMatch.tap()
+      mark("search \(n)")
+      hit("Search")
+      if item("Clear text").exists { hit("Clear text") }
+      app.textFields.firstMatch.tap()
+      mark("query \(n)")
+      app.typeText("chap")
+      mark("entered \(n)")
+      sleep(1)
+      app.typeText("ter")
+      sleep(1)
+      capture("results-\(n)")
+      mark("results \(n)")
+      hit("Close Search")
+      expect("Filter")
+    }
+    hit("Home")
+    sleep(2)
+  }
+
+  func testSwitching() {
+    start()
+    for n in 1...5 {
+      for (title, kind) in [(pdf, "pdf"), (comic, "comic")] {
+        mark("open \(kind) \(n)")
+        recent(title)
+        expect("Next Page")
+        expect("Page ")
+        mark("ready \(kind) \(n)")
+        if item("Hide Sidebar").exists { hit("Hide Sidebar") }
+        hit("Show Sidebar")
+        hit("Hide Sidebar")
+        hit("Next Page")
+        sleep(1)
+        hit("Previous Page")
+        sleep(1)
+        mark("close \(kind) \(n)")
+        hit("Home")
+        sleep(2)
+        mark("rest \(kind) \(n)")
+      }
+    }
+  }
+
+  func thumbnail(_ number: Int) -> XCUIElement {
+    app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Physical page \(number) / 400"))
+      .firstMatch
+  }
+
+  // The fixture has Roman page labels, a physical-page footer and a unique
+  // heading in the embedded page. Crop the sidebar OUT of the OCR input.
+  func verifyPage(_ number: Int, _ name: String) throws {
+    expect("Page \(number) · ")
+    let selected = thumbnail(number)
+    XCTAssertTrue(selected.waitForExistence(timeout: 5))
+    XCTAssertTrue(selected.isSelected)
+    let other = thumbnail(number == 1 ? 2 : 1)
+    if other.exists { XCTAssertFalse(other.isSelected) }
+    sleep(1)
+    capture(name)
+    // The device may provide portrait backing pixels with rotation metadata.
+    // Render in UIKit coordinates first. Never accept text from a thumbnail.
+    let image = XCUIScreen.main.screenshot().image
+    let size = image.size
+    XCTAssertGreaterThan(size.width, size.height)
+    let crop = CGRect(
+      x: size.width * 0.36, y: size.height * 0.11,
+      width: size.width * 0.63, height: size.height * 0.42)
+    let rendered = UIGraphicsImageRenderer(size: crop.size).image { _ in
+      image.draw(at: CGPoint(x: -crop.minX, y: -crop.minY))
+    }
+    let page = try XCTUnwrap(rendered.cgImage)
+    let proof = XCTAttachment(image: rendered)
+    proof.name = name + "-document"
+    proof.lifetime = .keepAlways
+    add(proof)
+    let request = VNRecognizeTextRequest()
+    request.recognitionLevel = .accurate
+    request.recognitionLanguages = ["en-US"]
+    try VNImageRequestHandler(cgImage: page).perform([request])
+    let text = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(
+      separator: " "
+    ).lowercased()
+    print(
+      "PDFSTATE", name, selected.label.replacingOccurrences(of: "\n", with: "/"),
+      selected.isSelected, text)
+    XCTAssertTrue(text.contains("quiet library"))
+    XCTAssertFalse(text.contains("page " + String(number + 1)))
+    XCTAssertNotNil(text.range(of: "page +\(number)\\b", options: .regularExpression))
+  }
+
+  func firstPhysicalPage() throws {
+    let footer = app.staticTexts.matching(
+      NSPredicate(format: "label MATCHES %@", "Page [0-9]+ · [0-9]+%")
+    ).firstMatch
+    XCTAssertTrue(footer.waitForExistence(timeout: 8))
+    let label = footer.label
+    let initial = try XCTUnwrap(Int(label.split(separator: " ")[1]))
+    print("STARTING PAGE", initial)
+    guard (1...10).contains(initial) else {
+      XCTFail("Start the disposable PDF within its first ten physical pages")
+      return
+    }
+    for number in (1..<initial).reversed() {
+      hit("Previous Page")
+      expect("Page \(number) · ")
+    }
+    expect("Page 1 · ")
+  }
+
+  func testThumbnails() throws {
+    start()
+    recent(pdf)
+    expect("Next Page")
+    try firstPhysicalPage()
+    hit("More Actions")
+    hit("Thumbnails")
+    // Restoring page 1 may legitimately restore its lower half. Explicitly
+    // jump to the top of page 1 before checking the first heading.
+    XCTAssertTrue(thumbnail(1).waitForExistence(timeout: 6))
+    thumbnail(1).tap()
+    try verifyPage(1, "initial")
+    let target = thumbnail(2)
+    XCTAssertTrue(target.isHittable)
+    print("DESTINATION", target.label)
+    target.tap()
+    try verifyPage(2, "destination")
+    hit("Home")
+    expect("Open Book")
+    start()
+    recent(pdf)
+    expect("Next Page")
+    try verifyPage(2, "reopened")
+    hit("Previous Page")
+    expect("Page 1 · ")
+    hit("Home")
+  }
+
+  // Scroll only the thumbnail list. Keep the physical page unchanged until
+  // the requested preview is visibly inside the sidebar and tapped.
+  func revealPreview(_ number: Int, movingForward: Bool) {
+    let w = app.windows.firstMatch
+    let upper = w.coordinate(withNormalizedOffset: CGVector(dx: 0.14, dy: 0.32))
+    let lower = upper.withOffset(CGVector(dx: 0, dy: 340))
+    let start = movingForward ? lower : upper
+    let end = movingForward ? upper : lower
+    let target = thumbnail(number)
+    for _ in 0..<14 {
+      if target.exists && target.isHittable { return }
+      start.press(
+        forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.25)
+    }
+    XCTFail("Could not reveal physical page \(number)")
+  }
+
+  func testDistantThumbnails() throws {
+    start()
+    openFile("long", "pdf", first: true)
+    expect("Next Page")
+    try firstPhysicalPage()
+    hit("More Actions")
+    hit("Thumbnails")
+    expect("Page i · Physical page 1 / 400")
+    thumbnail(1).tap()
+    try verifyPage(1, "far-initial")
+    revealPreview(16, movingForward: true)
+    expect("Page 1 · ")
+    let target = thumbnail(16)
+    // The publisher starts decimal numbering at 17 on physical page 3.
+    XCTAssertTrue(target.label.hasPrefix("Page 30 · Physical page 16 / 400"))
+    XCTAssertFalse(target.isSelected)
+    print("DESTINATION", target.label)
+    capture("far-preview")
+    target.tap()
+    try verifyPage(16, "far-destination")
+    hit("Home")
+    expect("Open Book")
+    start()
+    recent(pdf)
+    expect("Next Page")
+    try verifyPage(16, "far-reopened")
+    revealPreview(1, movingForward: false)
+    thumbnail(1).tap()
+    try verifyPage(1, "far-restored")
+    hit("Home")
+  }
+
+  func checkRegionKeys(_ name: String) {
+    if item("Hide Sidebar").exists { hit("Hide Sidebar") }
+    for save in [true, false] {
+      app.typeKey("r", modifierFlags: [.command, .shift])
+      expect("Save")
+      XCTAssertFalse(item("Save").isEnabled)
+      app.typeKey(.rightArrow, modifierFlags: [])
+      app.typeKey(.downArrow, modifierFlags: [.shift])
+      XCTAssertTrue(item("Save").isEnabled)
+      capture(name + (save ? "-key-save" : "-key-cancel"))
+      if save {
+        app.typeKey(.return, modifierFlags: [])
+      } else {
+        app.typeKey(.escape, modifierFlags: [])
+      }
+      XCTAssertTrue(item("Cancel").waitForNonExistence(timeout: 5))
+    }
+    showAnnotations()
+    expect("Region")
+    capture(name + "-key-result")
+    hit("Home")
+  }
+
+  func testKeyboardPDF() {
+    start()
+    recent(pdf)
+    expect("View Options")
+    expect("Next Page")
+    sleep(1)
+    checkRegionKeys("pdf")
+  }
+
+  func testKeyboardComic() {
+    start()
+    recent(comic)
+    expect("Next Page")
+    sleep(1)
+    checkRegionKeys("comic")
+  }
+
+  func testKeyboardIllustration() {
+    start()
+    epub()
+    hit("More Actions")
+    hit("Outline")
+    hit("First chapter")
+    expect("Print page 17 · ")
+    checkRegionKeys("illustration")
+  }
+
+  func testKeyboardMenus() {
+    start()
+    epub()
+    hit("Appearance")
+    expect("Page color")
+    app.typeKey(.downArrow, modifierFlags: [])
+    app.typeKey(.rightArrow, modifierFlags: [])
+    capture("key-submenu")
+    app.typeKey(.escape, modifierFlags: [])
+    expect("Page color")
+    app.typeKey(.escape, modifierFlags: [])
+    XCTAssertTrue(item("Page color").waitForNonExistence(timeout: 4))
+    app.typeKey("f", modifierFlags: [.command])
+    expect("Close Search")
+    capture("key-search")
+    app.typeKey(.escape, modifierFlags: [])
+    XCTAssertTrue(item("Close Search").waitForNonExistence(timeout: 4))
+    hit("Home")
+  }
+
+  func testRegions() {
+    start()
+    for (title, name) in [(pdf, "pdf"), (comic, "cbz")] {
+      recent(title)
+      expect("Next Page")
+      if item("Hide Sidebar").exists { hit("Hide Sidebar") }
+      sleep(1)
+      for confirm in [false, true] {
+        hit("More Actions")
+        addRegion()
+        expect("Cancel")
+        let w = app.windows.firstMatch
+        // Fit and rotation can leave a page boundary at window center.
+        // Stay within one visible physical page and outside the review bar.
+        var bounds = w.frame.insetBy(dx: w.frame.width * 0.32, dy: w.frame.height * 0.22)
+        if name == "pdf" {
+          let pages = app.otherElements.matching(
+            NSPredicate(format: "label BEGINSWITH 'Page ' AND label ENDSWITH ', region'")
+          ).allElementsBoundByIndex
+          let visible = pages.lazy.map { $0.frame.intersection(bounds) }
+            .filter { !$0.isNull && $0.height >= 80 }
+          guard let page = visible.first else {
+            XCTFail("No visible PDF target")
+            return
+          }
+          bounds = page
+        }
+        let origin = w.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
+        let start = origin.withOffset(
+          CGVector(
+            dx: bounds.minX - w.frame.minX + bounds.width * 0.25,
+            dy: bounds.minY - w.frame.minY + bounds.height * 0.25))
+        start.press(
+          forDuration: 0.3,
+          thenDragTo: start.withOffset(
+            CGVector(dx: bounds.width * 0.35, dy: bounds.height * 0.35)))
+        capture(name + (confirm ? "-review" : "-cancel"))
+        XCTAssertTrue(item("Save").isEnabled)
+        hit(confirm ? "Save" : "Cancel")
+        if confirm {
+          expect("Region saved")
+          capture(name + "-saved")
+          hit("Annotations")
+          expect("Filter")
+        }
+        XCTAssertTrue(item("Cancel").waitForNonExistence(timeout: 4))
+      }
+      expect("Region")
+      capture(name + "-annotations")
+      hit("Home")
+    }
+  }
+
+  func testLayout() {
+    start()
+    epub()
+    hit("More Actions")
+    hit("Outline")
+    expect("First chapter")
+    capture("wide")
+    if app.windows.firstMatch.frame.width >= 780 {
+      let parent = item("First chapter")
+      let disclosure = parent.coordinate(withNormalizedOffset: CGVector(dx: 0.09, dy: 0.5))
+      if item("Nested passage").exists {
+        disclosure.tap()
+        XCTAssertTrue(item("Nested passage").waitForNonExistence(timeout: 3))
+        capture("collapsed-outline")
+      }
+      disclosure.tap()
+      expect("Nested passage")
+      capture("expanded-outline")
+      item("Nested passage").tap()
+      expect("Print page 17 · ")
+    }
+    hit("Second chapter")
+    capture("jump")
+    expect("Print page 18 · ")
+    sleep(1)
+    capture("destination")
+    if !item("First chapter").exists { hit("Show Sidebar") }
+    hit("Return to Previous Passage")
+    expect("Print page 17 · ")
+    capture("history-return")
+    if !item("First chapter").exists { hit("Show Sidebar") }
+    hit("First chapter")
+    expect("Print page 17 · ")
+    sleep(1)
+    capture("return")
+    XCUIDevice.shared.orientation = .portrait
+    sleep(2)
+    expect("Next Page")
+    capture("portrait")
+    XCUIDevice.shared.orientation = .landscapeLeft
+    sleep(2)
+    expect("Next Page")
+    capture("landscape")
+    hit("Home")
+  }
+
+  func testCompact() {
+    start()
+    epub()
+    showAnnotations()
+    let w = app.windows.firstMatch
+    let origin = w.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
+    w.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1)).withOffset(CGVector(dx: -9, dy: -9))
+      .press(forDuration: 0.35, thenDragTo: origin.withOffset(CGVector(dx: 345, dy: 428)))
+    sleep(2)
+    capture("compact")
+    func restoreWindow() {
+      w.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(
+        CGVector(dx: 0, dy: 16)
+      ).doubleTap()
+    }
+    defer { if w.frame.width < 500 { restoreWindow() } }
+    XCTAssertEqual(w.frame.width, 375, accuracy: 2)
+    XCTAssertEqual(w.frame.height, 486, accuracy: 2)
+    hit("Search")
+    app.textFields.firstMatch.tap()
+    app.typeText("chapter")
+    let visible = app.keyboards.firstMatch.waitForExistence(timeout: 4)
+    capture("compact-keyboard")
+    print("SOFTWARE_KEYBOARD", visible)
+    hit("Close Search")
+    expect("Next Page")
+    hit("Show Sidebar")
+    expect("Filter")
+    capture("temporary")
+    hit("Hide Sidebar")
+    restoreWindow()
+    sleep(2)
+    XCTAssertGreaterThan(w.frame.width, 780)
+    expect("Hide Sidebar")
+    expect("Filter")
+    capture("permanent-restored")
+    hit("Home")
+  }
+
+  func testAppearance() {
+    start()
+    epub()
+    hit("Appearance")
+    capture("appearance")
+    for scheme in ["Sepia", "Light", "Dark", "System"] {
+      if !item("Page color").exists && item("Appearance").exists { hit("Appearance") }
+      item("Page color").tap()
+      hit(scheme)
+      sleep(1)
+      capture(scheme)
+    }
+    if item("Close").exists { hit("Close") }
+    expect("Print page")
+    hit("Home")
+  }
+
+  func testTypography() {
+    start()
+    epub()
+    hit("More Actions")
+    hit("Outline")
+    hit("First chapter")
+    expect("Print page 17 · ")
+    let changes = [("Font family", "Sans Serif"), ("Font size", "20 px"), ("Margins", "32 px")]
+    for (name, choice) in changes {
+      hit("Appearance")
+      hit(name)
+      hit(choice)
+      expect("Print page 17 · ")
+      capture("updated-" + name)
+    }
+    hit("Home")
+    expect("Open Book")
+    start()
+    epub()
+    expect("Print page 17 · ")
+    for (name, choice) in changes {
+      hit("Appearance")
+      hit(name)
+      expect(choice)
+      let selected = item(choice)
+      print("PREFERENCE", name, choice, selected.isSelected, selected.value as Any)
+      capture("persisted-" + name)
+      XCTAssertTrue(selected.isSelected || (selected.value as? String) == "1")
+      selected.tap()
+    }
+    hit("Home")
+  }
+
+  func testBookmark() throws {
+    start()
+    recent(pdf)
+    try firstPhysicalPage()
+    if !item("Remove Bookmark").exists { hit("Bookmark") }
+    expect("Remove Bookmark")
+    hit("Next Page")
+    expect("Page 2 · ")
+    showAnnotations()
+    capture("saved-bookmark")
+    for row in app.descendants(matching: .any).matching(
+      NSPredicate(format: "label BEGINSWITH 'Bookmark'")
+    ).allElementsBoundByIndex {
+      print("BOOKMARK", row.label.prefix(95), row.frame)
+    }
+    let mark = app.descendants(matching: .any).matching(
+      NSPredicate(format: "label BEGINSWITH 'Bookmark' AND label != 'Bookmark'")
+    ).firstMatch
+    XCTAssertTrue(mark.waitForExistence(timeout: 5))
+    mark.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
+    expect("Close")
+    capture("reopened-bookmark")
+    app.buttons["Close"].firstMatch.tap()
+    expect("Page 1 · ")
+    expect("Remove Bookmark")
+    hit("Remove Bookmark")
+    if item("Delete").exists { hit("Delete") }
+    expect("Bookmark")
+    capture("removed-bookmark")
+    hit("Home")
+  }
+
+  func testSearch() {
+    start()
+    epub()
+    showAnnotations()
+    hit("Search")
+    app.textFields.firstMatch.tap()
+    app.typeText("chapxyz")
+    app.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 3) + "ter")
+    sleep(1)
+    capture("matches")
+    hit("Next Result")
+    sleep(1)
+    capture("next")
+    hit("Previous Result")
+    sleep(1)
+    capture("previous")
+    hit("Close Search")
+    expect("Filter")
+    hit("Home")
+  }
+
+  func testSavedSearch() {
+    start()
+    epub()
+    hit("Search")
+    let category = app.buttons.matching(
+      NSPredicate(format: "label CONTAINS 'Book Text' OR label CONTAINS 'Search category'")
+    ).firstMatch
+    XCTAssertTrue(category.waitForExistence(timeout: 5))
+    category.tap()
+    hit("Annotations")
+    app.textFields.firstMatch.tap()
+    app.typeText("café")
+    sleep(1)
+    capture("book-notes")
+    let scope = app.buttons.matching(
+      NSPredicate(
+        format:
+          "label CONTAINS 'Search scope' OR label CONTAINS 'This Book' OR label CONTAINS 'EPUB Two' OR label CONTAINS 'BB3 Alpine'"
+      )
+    ).firstMatch
+    XCTAssertTrue(scope.waitForExistence(timeout: 5))
+    scope.tap()
+    item("Current Collection").tap()
+    sleep(1)
+    capture("collection-notes")
+    scope.tap()
+    item("All Saved Books").tap()
+    sleep(1)
+    capture("all-notes")
+    hit("Close Search")
+    hit("Home")
+  }
+
+  func testSort() {
+    start()
+    epub()
+    showAnnotations()
+    for sort in ["Type", "Recently added", "Book order"] {
+      hit("Sort")
+      hit(sort)
+      capture(sort)
+    }
+    for filter in ["Highlights", "Bookmarks", "Regions", "All types"] {
+      hit("Filter")
+      hit(filter)
+      capture("filter-" + filter)
+    }
+    hit("Filter")
+    hit("With notes only")
+    capture("notes-only")
+    hit("Filter")
+    hit("With notes only")
+    hit("Home")
+  }
+
+  func testReopenNote() {
+    start()
+    epub()
+    openNote()
+    capture("read-only")
+    hit("Edit Note")
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4))
+    let edit = "Été " + String(Int(Date().timeIntervalSince1970))
+    app.typeText("\n" + edit)
+    capture("editing")
+    XCUIDevice.shared.press(.home)
+    sleep(2)
+    app.activate()
+    sleep(2)
+    start()
+    epub()
+    openNote()
+    capture("cold-note")
+    XCTAssertTrue(
+      app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", edit))
+        .firstMatch.exists)
+    app.buttons["Close"].firstMatch.tap()
+    hit("Home")
+  }
+
+  func testEnlargedText() {
+    start()
+    capture("enlarged-home")
+    epub()
+    capture("enlarged-reader")
+    hit("More Actions")
+    capture("enlarged-menu")
+    hit("Annotations")
+    openNote()
+    capture("enlarged-note")
+    app.buttons["Close"].firstMatch.tap()
+    hit("Search")
+    app.textFields.firstMatch.tap()
+    app.typeText("chapter")
+    sleep(1)
+    expect("Next Result")
+    capture("enlarged-search")
+    hit("Close Search")
+    hit("Home")
+  }
+
+  func testAccess() throws {
+    start()
+    epub()
+    if item("Show Sidebar").exists { hit("Show Sidebar") }
+    capture("reader-audit")
+    if #available(iOS 17.0, *) {
+      try app.performAccessibilityAudit { issue in
+        if let target = issue.element {
+          print("AUDIT", target.label.prefix(64), target.frame, issue.compactDescription)
+        }
+        return false
+      }
+    }
+    hit("Home")
+  }
+
+  func testCollection() {
+    start()
+    capture("home")
+    epub()
+    hit("More Actions")
+    hit("Books")
+    capture("books")
+    item("A Quiet PDF Library").tap()
+    expect("View Options")
+    capture("switched")
+    hit("Home")
+  }
+
+  func testSettings() {
+    start()
+    capture("home")
+    hit("Settings")
+    capture("settings")
+    item("Application appearance").tap()
+    hit("Light")
+    capture("light-settings")
+    item("Application appearance").tap()
+    hit("Dark")
+    capture("dark-settings")
+  }
+
+  func testPDFOptions() {
+    start()
+    recent(pdf)
+    expect("View Options")
+    hit("View Options")
+    capture("pdf-options")
+    if item("View Options").exists && !item("Rotation").exists { hit("View Options") }
+    item("Zoom").tap()
+    hit("150%")
+    capture("zoom")
+    if item("View Options").exists && !item("Rotation").exists { hit("View Options") }
+    item("Rotation").tap()
+    hit("90°")
+    capture("rotate")
+    if item("View Options").exists && !item("Rotation").exists { hit("View Options") }
+    item("Rotation").tap()
+    hit("0°")
+    if item("View Options").exists && !item("Zoom").exists { hit("View Options") }
+    item("Zoom").tap()
+    item("Fit").tap()
+    capture("fit")
+    if item("Close").exists { hit("Close") }
+    hit("Home")
+  }
+
+  func fixture(_ name: String, _ ext: String, _ root: XCUIApplication? = nil) -> XCUIElement {
+    let folder = (root ?? app)
+    let query = folder.cells.matching(
+      NSPredicate(
+        format:
+          "identifier == %@ OR identifier == %@ OR label BEGINSWITH %@ OR label BEGINSWITH %@",
+        "BB3-" + name + ", " + ext, "BB3-" + name + "." + ext + ", " + ext,
+        "BB3-" + name + ", " + ext, "BB3-" + name + "." + ext + ", " + ext)
+    ).firstMatch
+    for _ in 0..<6 {
+      if query.exists { return query }
+      let start = folder.coordinate(withNormalizedOffset: CGVector(dx: 0.63, dy: 0.69))
+      let end = folder.coordinate(withNormalizedOffset: CGVector(dx: 0.63, dy: 0.32))
+      start.press(forDuration: 0.05, thenDragTo: end)
+      sleep(2)
+    }
+    return query
+  }
+
+  func local() {
+    let side = app.cells["DOC.sidebar.item.On My iPad"].firstMatch
+    if !side.waitForExistence(timeout: 1) {
+      if app.buttons["Show Sidebar"].firstMatch.exists {
+        app.buttons["Show Sidebar"].firstMatch.tap()
+      } else if app.buttons["Browse"].firstMatch.exists {
+        app.buttons["Browse"].firstMatch.tap()
+      }
+    }
+    if side.waitForExistence(timeout: 3) { side.tap() } else { hit("On My iPad") }
+    sleep(1)
+    app.cells.matching(NSPredicate(format: "label BEGINSWITH 'BB3-Tests'")).firstMatch.tap()
+    sleep(1)
+  }
+  func openFile(_ name: String, _ ext: String, first: Bool = false) {
+    expect("Open Book")
+    item("Open Book").tap()
+    sleep(2)
+    if first
+      || !app.otherElements.matching(NSPredicate(format: "identifier ENDSWITH 'Title: BB3-Tests'"))
+        .firstMatch.exists && !item("BB3-Tests").exists
+    {
+      local()
+    }
+    let selected = fixture(name, ext)
+    if !selected.exists {
+      XCTFail("fixture absent: " + name)
+      return
+    }
+    selected.tap()
+    sleep(1)
+    if app.buttons["Open"].firstMatch.exists && app.buttons["Open"].firstMatch.isHittable {
+      app.buttons["Open"].firstMatch.tap()
+    }
+    sleep(2)
+  }
+
+  func testExternalConsent() {
+    start()
+    openFile("consent", "epub", first: true)
+    expect("Next Page")
+    hit("More Actions")
+    hit("Outline")
+    hit("First chapter")
+    expect("Check external link")
+    item("Check external link").tap()
+    expect("Open External Link")
+    let url = app.descendants(matching: .any).matching(
+      NSPredicate(format: "label CONTAINS 'https://example.org/busybooks'")
+    ).firstMatch
+    XCTAssertTrue(url.waitForExistence(timeout: 4))
+    capture("external-consent")
+    hit("Cancel")
+    XCTAssertTrue(item("Open External Link").waitForNonExistence(timeout: 4))
+    expect("Check external link")
+    capture("external-cancel")
+    hit("Home")
+  }
+
+  func testFormats() {
+    start()
+    let formats = [
+      ("epub2", "epub"), ("reflowable", "epub"), ("fixed-layout", "epub"), ("text", "pdf"),
+      ("image-only", "pdf"), ("fiction-utf8", "fb2"), ("fiction", "fbz"), ("fiction.fb2", "zip"),
+      ("comic-deflated", "cbz"),
+    ]
+    for (name, ext) in formats {
+      openFile(name, ext, first: name == "epub2")
+      expect("Next Page")
+      capture(name + "-" + ext)
+      hit("Home")
+      expect("Open Book")
+    }
+  }
+
+  #if targetEnvironment(simulator)
+    // The separate simulator-only helper takes the write lock. Runner has
+    // no diagnostic flags, no error injection and no alternate store.
+    func testWriteLock() {
+      start()
+      epub()
+      openNote()
+      hit("Edit Note")
+      for (cycle, value) in [(1, "R"), (2, "D")] {
+        print("LOCK_REQUEST", cycle)
+        sleep(2)
+        app.typeText(value)
+        expect("Retry")
+        expect("Discard")
+        capture("protected-\(cycle)")
+        sleep(3)
+        if cycle == 1 {
+          hit("Retry")
+        } else {
+          hit("Discard")
+          let confirm = app.buttons.matching(NSPredicate(format: "label == 'Discard'"))
+          XCTAssertTrue(confirm.firstMatch.waitForExistence(timeout: 3))
+          confirm.element(boundBy: confirm.count - 1).tap()
+        }
+        XCTAssertTrue(item("Retry").waitForNonExistence(timeout: 6))
+        capture("restored-\(cycle)")
+      }
+    }
+
+    func testMissingOriginal() {
+      start()
+      print("MISSING_SIM")
+      sleep(3)
+      recent("EPUB Two")
+      expect("Locate Book")
+      capture("missing-file")
+      sleep(3)
+      hit("Locate Book")
+      sleep(2)
+      if !item("BB3-Tests").exists { local() }
+      let source = fixture("epub2", "epub")
+      XCTAssertTrue(source.exists)
+      source.tap()
+      sleep(1)
+      if app.buttons["Open"].firstMatch.exists { app.buttons["Open"].firstMatch.tap() }
+      sleep(2)
+      if !item("Next Page").exists { recent("EPUB Two") }
+      expect("Print page")
+      openNote()
+      capture("relocated-note")
+    }
+
+    func testWebProcess() {
+      start()
+      print("BEFORE_WEBVIEW")
+      sleep(2)
+      epub()
+      sleep(2)
+      capture("before-interruption")
+      print("WEBVIEW_OPEN")
+      expect("Retry")
+      capture("interrupted")
+      hit("Retry")
+      expect("Print page")
+      capture("recovered")
+      openNote()
+      capture("recovered-note")
+    }
+  #endif
+}

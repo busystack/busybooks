@@ -4,7 +4,7 @@ import 'dart:math';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
-import '../../core/linux_atomic_file_api.dart';
+import '../../core/posix_atomic_file_api.dart';
 import '../../core/windows_atomic_file_api.dart';
 import 'file_identity.dart';
 import 'book_paths.dart';
@@ -40,7 +40,7 @@ class BookMoveService {
         overwrite: false,
       );
     } else {
-      final error = LinuxAtomicFileApi.instance.publishNoReplace(
+      final error = PosixAtomicFileApi.instance.publishNoReplace(
         source,
         target,
       );

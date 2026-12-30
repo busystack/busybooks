@@ -34,6 +34,16 @@ details for its current book and one candidate during a switch. It releases
 the previous details on activation and reloads them from SQLite on a revisit.
 Pending annotation drafts have their own lifetime.
 
+## Host filesystem checks
+
+The macOS test host uses Darwin `getattrlist` with no-follow semantics to
+check the physical type, device and file ID. Its `statvfs` block count is
+32-bit. Exclusive publication and conditional replacement use `renamex_np`
+with `RENAME_EXCL` and `RENAME_SWAP` respectively. A rejected exchange retains
+the displaced bytes for recovery. Linux continues to use `renameat2` and
+Windows uses its handle-based publication API. The [iPad host](ipados-reader.md#darwin-storage)
+only replaces app-owned data and keeps document access read-only.
+
 ## Worker operations
 
 `ReadingDataStore.execute<T>` takes a sealed `StoreRequest<T>`. Each request

@@ -4,6 +4,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' show SemanticsRole;
 
+import 'package:collection/collection.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -30,6 +31,27 @@ import '../../workspace/workspace_controller.dart';
 import '../application/reader_controller.dart';
 import '../domain/publication_outline.dart';
 import 'publication_location.dart';
+
+// While editing, a row shows "Unsaved Note". Only membership, failure
+// and the with-notes filter depend on a live draft, not every character.
+class _DraftRows {
+  _DraftRows(AnnotationDraftState state, String bookId)
+    : rows = {
+        for (final entry in state.drafts.entries)
+          if (state.sources[entry.key]?.bookId == bookId)
+            entry.key: (
+              entry.value.text.trim().isNotEmpty,
+              entry.value.error != null,
+            ),
+      };
+  final Map<String, (bool, bool)> rows;
+  static const _equality = MapEquality<String, (bool, bool)>();
+  @override
+  bool operator ==(Object other) =>
+      other is _DraftRows && _equality.equals(rows, other.rows);
+  @override
+  int get hashCode => _equality.hash(rows);
+}
 
 String readerPanelLabel(BuildContext c, BookSidebarPanel panel) =>
     switch (panel) {
@@ -135,7 +157,8 @@ class ReadingSidebarBody extends ConsumerWidget {
 double _rowHeight(BuildContext c) => math.max(
   isIPad ? 44.0 : BusyBooksSizes.sidebarTreeRowHeight,
   MediaQuery.textScalerOf(c)
-          .scale(Theme.of(c).textTheme.bodyMedium?.fontSize ?? 14) +
+              .scale(Theme.of(c).textTheme.bodyMedium?.fontSize ?? 14) *
+          (isIPad ? 1.55 : 1.0) +
       BusyBooksSpacing.sm,
 );
 
@@ -182,10 +205,17 @@ class _SidebarRowSurface extends StatelessWidget {
                   : null,
               borderRadius: BorderRadius.circular(BusyBooksRadius.md),
             ),
-            child: SizedBox(
-              height: height ?? _rowHeight(context),
-              child: child,
-            ),
+            child: isIPad && announceSelection
+                ? ConstrainedBox(
+                    constraints: BoxConstraints(
+                      minHeight: height ?? _rowHeight(context),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: child,
+                    ),
+                  )
+                : SizedBox(height: height ?? _rowHeight(context), child: child),
           ),
         ),
       ),
@@ -749,7 +779,7 @@ class _AnnotationsPanelState extends _RetainedPanelState<_AnnotationsPanel> {
     final readerBook = ref.watch(
       readerControllerProvider.select((s) => s.bookId),
     );
-    ref.watch(annotationDraftsProvider.select((s) => (s.drafts, s.sources)));
+    ref.watch(annotationDraftsProvider.select((s) => _DraftRows(s, bookId)));
     final notes = ref.read(annotationDraftsProvider),
         ui = ref.read(bookSidebarProvider(bookId)),
         reader = ref.read(readerControllerProvider.notifier),
@@ -881,7 +911,10 @@ class _AnnotationsPanelState extends _RetainedPanelState<_AnnotationsPanel> {
                           .read(workspaceControllerProvider)
                           .bookById(bookId),
                     );
-              final title = a.text.isEmpty
+              final region = isIPad && a.kind == AnnotationKind.region;
+              final title = region
+                  ? l.region
+                  : a.text.isEmpty
                   ? refText
                   : annotationPreview(a.text);
               final subtitle = draft?.error != null
@@ -924,7 +957,7 @@ class _AnnotationsPanelState extends _RetainedPanelState<_AnnotationsPanel> {
                           AnnotationKind.highlight => BusyBooksGlyphs.edit,
                         },
                         size: BusyBooksSizes.iconSm,
-                        semanticLabel: isIPad
+                        semanticLabel: isIPad && !region
                             ? annotationTypeLabel(c, a.kind)
                             : null,
                         color: annotationHighlightColor(a.color),

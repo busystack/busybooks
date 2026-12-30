@@ -27,21 +27,50 @@ through every submenu depth, and removes that specific route on cancellation.
 Commands recheck policy and book ownership. Appearance uses the same
 capability rules, acknowledgements, saved profiles and rollback as desktop.
 
-The selection strip replaces the page controls without changing document
-height. WebKit keeps its edit menu. The first-party adapter identifies
-programmatic ranges so a search or annotation jump keeps navigation visible.
-Region mode requires a completed drag with both dimensions at least eight
-CSS pixels and explicit confirmation. Multi-touch or pointer cancellation
-abandons the operation. The existing adapter converts the preview to the
-publication's anchor space before persistence.
+The selection strip replaces the location bar at the same height. WebKit
+owns handles, Copy and system Look Up. The four named swatches apply a
+highlight directly, including during a manual selection with Search open.
+The book icon identifies the separate online dictionary. Touch annotation
+buttons use 44-point targets. Text indicators stack along the outside margin.
+Each live document has a weakly held snapshot of the two DOM boundary points.
+A navigation intent belongs to the current view, section, revision and CFI.
+Changing either endpoint transfers ownership to the reader. A layout restore
+carries the original ownership with the selection, including PDF logical
+offsets. Unchanged native ranges stay untouched. Never infer origin from time.
+
+Choose Add Region or press ⇧⌘R to start a region. A primary pointer draws a
+preview. When the toolbar keeps focus, Flutter forwards region keys to the
+active renderer request. Native keys use the same adapter functions. The
+session and request must match on both sides. A canceled preview releases
+its keys. Arrow keys move the initial
+preview and Shift+Arrow changes its size. Confirm with Save or Enter after
+an edit. Both dimensions must measure at least eight CSS pixels in the live
+target. Escape, a second contact or pointer cancellation abandons the operation.
+Persist PDF page space, intrinsic artwork coordinates or the normalized
+structural image anchor, as appropriate. A two-tone outline and shaded
+surround distinguish the preview from the saved mark. After the write
+completes, the confirmation links to Annotations through the current
+command registry. The link expires with the reader session.
+
+Keyboard menus focus the first enabled row on request. Arrows traverse
+choices and submenus. Escape returns one level or dismisses the owned route.
+The initiating control can reclaim focus only on the same active route.
+Changing the book or session cancels any pending choice.
 
 `AnnotationPopoverPresentation` owns one editor for a captured book, session,
 annotation and presentation. A Flutter route shows a read-only view or an
 explicitly requested editor. The compact sheet and anchored presentation
-use the same state. The editing controller keeps its selection and composing
+use the same state. The read view uses the selection strip's color swatches.
+Its owned menu keeps note and annotation deletion separate from editing.
+The editing controller keeps its selection and composing
 range during save acknowledgements. Only a matching discard revision can
-replace its text. The draft service starts an iPad save on the next event
-turn and serializes revisions. Search and filters use effective draft text.
+replace its text. The draft service starts the first iPad save on the next event
+turn. Subsequent edits to the same note share a deadline 180 ms after the
+previous write started. Explicit save and lifecycle flush bypass the delay.
+Writes serialize by annotation. The renderer sees changes to identity, anchor,
+type, color or note presence. Editing the body of a nonempty note leaves the
+rendered mark alone. Only the search panel tracks keyboard inset changes.
+Search and filters use effective draft text.
 Leaving the reader drains drafts before closing the reader, saving the
 position and ending Files presentation. Inactivity requests a further flush.
 A forced termination can still lose a write that has not committed.

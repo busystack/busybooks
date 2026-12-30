@@ -10,9 +10,9 @@ export function intersection(a,b) {
 
 // Place the button near the top edge of the visible mark. Spread coincident
 // buttons across rows so that each annotation retains its own hit target.
-export function regionIndicatorPosition(rect,viewport,occupied) {
+export function regionIndicatorPosition(rect,viewport,occupied,size=18) {
     if(!rect)return null
-    const size=18,gap=3,step=size+gap
+    const gap=3,step=size+gap
     if(viewport.width<size||viewport.height<size)return null
     const right=viewport.right-size,bottom=viewport.bottom-size
     const startX=Math.max(viewport.left,Math.min(right,rect.right-size))
@@ -30,6 +30,15 @@ export function regionIndicatorPosition(rect,viewport,occupied) {
         }
     }
     return null
+}
+// Keep the larger touch buttons off the selected line and its native
+// handles. Stack nearby marks vertically in the outside page margin.
+export function touchIndicatorPosition(rect,viewport,occupied,bookmark) {
+    const size=44
+    if(!rect||!intersection(rect,viewport)||viewport.width<size)return null
+    const top=bookmark?rect.top:rect.top+(rect.height-size)/2
+    const column=box(viewport.right-size,viewport.top,size,viewport.height)
+    return regionIndicatorPosition(box(column.left,top+size+3,size,0),column,occupied,size)
 }
 export function toAbsolute(rect,bounds) {
     return box(bounds.left+rect[0]*bounds.width,bounds.top+rect[1]*bounds.height,

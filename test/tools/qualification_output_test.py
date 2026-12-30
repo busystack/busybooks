@@ -1,0 +1,64 @@
+import io
+import os
+from pathlib import Path
+import tempfile
+import unittest
+import zipfile
+from unittest.mock import patch
+
+from tools import qualification_output as outputs
+from tools.ipados import consent_fixture, profile_summary
+
+
+class QualificationTest(unittest.TestCase):
+    def test_frame_overlaps_use_whole_intervals_and_unordered_batches(self):
+        rows = [
+            dict(event='commit', time_us=310000, value=20000),
+            dict(event='edit', time_us=150000, value=0),
+            dict(event='transport-search', time_us=99999, value=100),
+            dict(event='frame', time_us=300000, value=4, total_us=200000,
+                 vsync_overhead_us=198000),
+            dict(event='frame', time_us=450000, value=5, total_us=100000),
+        ]
+        self.assertEqual(profile_summary.long_frames(rows), [
+            dict(frame=4, total_us=200000, vsync_overhead_us=198000,
+                 overlaps={'edit': 1, 'commit': 1})])
+
+    def test_consent_variant_changes_only_the_title_identity_and_link(self):
+        data = consent_fixture.publication()
+        self.assertEqual(data, consent_fixture.publication())
+        with zipfile.ZipFile(consent_fixture.SOURCE) as original, zipfile.ZipFile(io.BytesIO(data)) as copy:
+            self.assertEqual(original.namelist(), copy.namelist())
+            self.assertEqual(copy.getinfo('mimetype').compress_type, zipfile.ZIP_STORED)
+            changed = {name for name in copy.namelist() if copy.read(name) != original.read(name)}
+            self.assertEqual(changed, {'OPS/book.opf', 'OPS/first.xhtml'})
+            self.assertIn(b'Consent Fixture', copy.read('OPS/book.opf'))
+            self.assertIn(b'https://example.org/busybooks', copy.read('OPS/first.xhtml'))
+
+    def test_output_cannot_alias_the_checkout(self):
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder).resolve()
+            root = base / 'checkout'
+            root.mkdir()
+            self.assertEqual(outputs.external(base / 'logs', root), base / 'logs')
+            with self.assertRaises(ValueError):
+                outputs.external(root / 'out' / '..', root)
+            if os.name != 'nt':
+                (base / 'link').symlink_to(root, target_is_directory=True)
+                with self.assertRaises(ValueError):
+                    outputs.external(base / 'link' / 'evidence', root)
+
+    def test_local_component_uses_external_override(self):
+        with tempfile.TemporaryDirectory() as folder:
+            with patch.dict(os.environ, {'BUSYBOOKS_QUALIFICATION_DIR': folder,
+                                         'GITHUB_ACTIONS': 'false'}):
+                self.assertEqual(outputs.output('linux'), Path(folder).resolve() / 'linux')
+
+    def test_generated_and_maintained_files(self):
+        for name in ['docs/development/example-results.json', 'tools/ipados/run.log',
+                     'ios/Results.xcresult/data/0', 'evidence/foo.json', 'X.trace/data',
+                     'docs/review.png', 'ios/My.mobileprovision']:
+            self.assertTrue(outputs.generated(name), name)
+        for name in ['docs/development/desktop-control-contracts.json',
+                     'test/fixtures/a.png', 'assets/icon.png', 'ios/Runner/Info.plist']:
+            self.assertFalse(outputs.generated(name), name)

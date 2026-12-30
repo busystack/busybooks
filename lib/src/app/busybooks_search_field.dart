@@ -1,8 +1,11 @@
 // Adapted from BusyMark (BusyStack, Apache-2.0); modified for BusyBooks.
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:yaru/yaru.dart';
 
+import '../platform/app_platform.dart';
 import 'busybooks_design.dart';
 
 /// Identifies local query input to the application's early keyboard route.
@@ -221,7 +224,16 @@ class _BusyBooksSearchFieldState extends State<BusyBooksSearchField> {
         return KeyEventResult.ignored;
       },
       child: SizedBox(
-        height: kYaruTitleBarItemHeight,
+        height: isIPad
+            ? math.max(
+                44.0,
+                MediaQuery.textScalerOf(
+                          context,
+                        ).scale(theme.textTheme.titleMedium?.fontSize ?? 16) *
+                        1.5 +
+                    12,
+              )
+            : kYaruTitleBarItemHeight,
         // Query editing stays local even if an application command acquires
         // one of the platform's ordinary text-editing combinations.
         child: BusyBooksLocalTextEditingShortcuts(
@@ -240,8 +252,8 @@ class _BusyBooksSearchFieldState extends State<BusyBooksSearchField> {
               filled: true,
               fillColor: theme.colorScheme.surface,
               prefixIcon: const Icon(YaruIcons.search),
-              prefixIconConstraints: const BoxConstraints.tightFor(
-                width: kYaruTitleBarItemHeight,
+              prefixIconConstraints: BoxConstraints.tightFor(
+                width: isIPad ? 44.0 : kYaruTitleBarItemHeight,
               ),
               suffixIcon: _textIsEmpty
                   ? null
@@ -256,8 +268,8 @@ class _BusyBooksSearchFieldState extends State<BusyBooksSearchField> {
                         ),
                       ),
                     ),
-              suffixIconConstraints: const BoxConstraints.tightFor(
-                width: kYaruTitleBarItemHeight,
+              suffixIconConstraints: BoxConstraints.tightFor(
+                width: isIPad ? 44.0 : kYaruTitleBarItemHeight,
               ),
             ),
           ),

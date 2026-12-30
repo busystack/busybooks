@@ -15,7 +15,8 @@ foreach ($file in @($WebViewRuntimeInstaller, $VisualCppRuntimeInstaller)) {
     }
 }
 if (!$QualificationDirectory) {
-    $QualificationDirectory = Join-Path $PWD 'build/release/windows'
+    $QualificationDirectory = python tools/qualification_output.py windows
+    if ($LASTEXITCODE -ne 0) { throw 'Invalid qualification output directory' }
     $sdk = Split-Path -Parent (Split-Path -Parent (Get-Command flutter).Source)
     & ./tools/qualify_windows.ps1 -FlutterSdk $sdk -EvidenceDirectory $QualificationDirectory -SourceRevision (git rev-parse HEAD)
 }

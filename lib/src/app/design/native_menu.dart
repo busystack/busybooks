@@ -104,6 +104,7 @@ Future<T?> showBusyBooksMenu<T>({
         context,
         anchor,
         itemSnapshot,
+        focusFirst: focusFirst,
         own: (dismiss) => presentation._dismissIPad = dismiss,
       );
     } finally {

@@ -1091,7 +1091,11 @@ class AppLocalizationsEn extends AppLocalizations {
   String get directionRtl => 'Right to left';
 
   @override
-  String get touchRegionInstructions => 'Draw a rectangle, then tap Save.';
+  String get regionSaved => 'Region saved';
+
+  @override
+  String get touchRegionInstructions =>
+      'Drag to select or use the arrow keys. Hold Shift to resize.';
 
   @override
   String get regionInstructions =>

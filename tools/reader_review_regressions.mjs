@@ -5,7 +5,8 @@ import fs from 'node:fs/promises'
 import vm from 'node:vm'
 import * as typography from '../assets/reader/typography.mjs'
 import { validPage } from '../assets/reader/reading_geometry.mjs'
-import { comicAnchor } from '../assets/reader/comic_book.mjs'
+import * as geometry from '../assets/reader/region_geometry.mjs'
+import { comicAnchor, normalizedRegion } from '../assets/reader/comic_book.mjs'
 import { FixedLayoutIntegration, readerContents } from '../assets/reader/fixed_layout_integration.mjs'
 import { literalRanges, literalTextMatches, excerptParts } from '../assets/reader/literal_search.mjs'
 
@@ -23,13 +24,102 @@ async function check(name,run){
 function adapter(){
     const events=[],content={scrollLeft:0,scrollTop:0,clientWidth:800,clientHeight:600,style:{},addEventListener(){},setAttribute(){},removeAttribute(){},replaceChildren(){}}
     const document={querySelectorAll:()=>[],querySelector:()=>content,addEventListener(){},getSelection:()=>null,body:{style:{setProperty(){}}}}
-    const context=vm.createContext({...typography,FixedLayoutIntegration,readerContents,literalRanges,literalTextMatches,excerptParts,AbortController,URL,console,Uint8Array,TextDecoder,TextEncoder,ReadableStream,crypto,setTimeout,clearTimeout,structuredClone,validPage,comicAnchor,performance,
+    const context=vm.createContext({...geometry,normalizedRegion,...typography,FixedLayoutIntegration,readerContents,literalRanges,literalTextMatches,excerptParts,AbortController,URL,console,Uint8Array,TextDecoder,TextEncoder,ReadableStream,crypto,setTimeout,clearTimeout,structuredClone,validPage,comicAnchor,performance,
         requestAnimationFrame:()=>{},pdfjs:{GlobalWorkerOptions:{}},ResizeObserver:class{observe(){}},document,
         window:{location:{href:'https://busybooks.local/?session=review'},chrome:{webview:{postMessage:x=>events.push(JSON.parse(x))}}}})
     vm.runInContext(source,context)
     const run=code=>vm.runInContext(code,context)
     run(`pdf={numPages:5};pages=Array.from({length:5},()=>({element:{offsetTop:0,offsetLeft:0,offsetHeight:1000,hidden:false},viewport:{convertToPdfPoint:(x,y)=>[x,y],convertToViewportPoint:(x,y)=>[x,y]}}));queuePage=async()=>true`)
     return {events,content,context,document,run}
+}
+await check('chapter capture never replays navigation or targets a replaced web document',async()=>{
+    const {document,run}=adapter()
+    run('view={};strings={confirmRegion:"Save"};let jumps=0')
+    document.visibilityState='visible'
+    const move=()=>run('turnChapter(()=>++jumps)')
+    await move()
+    assert.equal(run('jumps'),1)
+    document.startViewTransition=()=>{throw Error('unavailable')}
+    await move()
+    assert.equal(run('jumps'),2)
+    document.startViewTransition=update=>({
+        ready:Promise.reject(Error('capture skipped')),
+        finished:Promise.resolve(),updateCallbackDone:Promise.resolve().then(update),
+    })
+    await move()
+    assert.equal(run('jumps'),3)
+    const obsolete=move()
+    run('view={}')
+    await obsolete
+    assert.equal(run('jumps'),3)
+    await assert.rejects(run("turnChapter(()=>{++jumps;throw Error('navigation')})"),/navigation/)
+    assert.equal(run('jumps'),4)
+    run('strings={}')
+    document.startViewTransition=()=>assert.fail('desktop should not capture')
+    await move()
+    assert.equal(run('jumps'),5)
+})
+for(const kind of ['pdf-region','fixed-region','illustration-region','comic']){
+    await check(kind+' keyboard creates, moves, resizes, validates and explicitly confirms a review',async()=>{
+        const {run,context,events,document}=adapter()
+        document.createElement=()=>({style:{},append(){},setAttribute(){},remove(){},focus(){},setPointerCapture(){},
+            addEventListener(key,action){this[key]=action}})
+        document.body.append=()=>{}
+        document.querySelector=()=>null
+        context.kind=kind
+        run(`
+            activeFormat=kind==='comic'?'cbz':kind==='pdf-region'?'pdf':'epub'
+            strings={page:'Page',confirmRegion:'Save',cancelRegion:'Cancel'}
+            const bounds=box(0,0,400,500)
+            const image={localName:'img',getBoundingClientRect:()=>bounds}
+            const doc={querySelector:()=>image,createRange:()=>({selectNodeContents(){},collapse(){}})}
+            view={book:{format:activeFormat,sections:[{pageId:'comic-one'}]},getCFI:()=>'epubcfi(/6/2!)',
+                renderer:{getContents:()=>[{doc,index:0}],focusView(){}}}
+            location={anchor:{page:0}}
+            const target={key:kind,kind,bounds,visible:bounds,doc,index:0,page:0,spineItem:'part',
+                p:{viewport:{width:800,height:1000,viewBox:[0,0,800,1000],convertToPdfPoint:(x,y)=>[x,1000-y]}},
+                ...(kind==='fixed-region'?{size:[800,1000]}:kind==='illustration-region'?{element:image,path:[1,2]}:{})}
+            visualRegionTargets=()=>[target]
+            paintRegions=()=>{}
+            regionPopoverRect=()=>({x:1,y:1,width:1,height:1})
+            const state=()=>regionSelection??visualRegionMode
+            const key=(key,shiftKey=false)=>(regionSelection?regionKey:visualRegionKey)({key,shiftKey,preventDefault(){},stopPropagation(){}})
+            beginRegion(11);key('Enter')
+        `)
+        const results=()=>events.filter(x=>x.type==='regionSelected')
+        if(kind!=='comic')assert.match(run('state().mark.style.boxShadow'),/inset.*#111/)
+        assert.equal(results().length,0,'an untouched default cannot be saved')
+        run("forwardedRegionKey({request:10,key:'ArrowRight'})")
+        assert.equal(run('state().save.disabled'),true,'ignore obsolete Flutter preview input')
+        run("forwardedRegionKey({request:11,key:'ArrowRight'});forwardedRegionKey({request:11,key:'ArrowDown',shiftKey:true})")
+        assert.deepEqual([...run('state().rect')],[.26,.25,.5,.51])
+        assert.equal(run('state().save.disabled'),false)
+        run("key('Escape')")
+        assert(events.some(e=>e.type==='regionDismissed'&&e.request===11))
+        assert.equal(results().length,0)
+        run("beginRegion(12);for(let n=0;n<50;n++)key('ArrowLeft',true);key('Enter')")
+        assert.equal(run('state().save.disabled'),true,'minimum dimensions enforced')
+        run("key('Escape');beginRegion(13);key('ArrowRight');key('ArrowDown',true);key('Enter')")
+        assert.equal(results().length,1)
+        const [{anchor,request}]=results()
+        assert.equal(request,13)
+        assert.equal(anchor.kind,kind)
+        assert.deepEqual(anchor.region,kind==='pdf-region'?[208,240,400,510]:kind==='fixed-region'?[208,250,400,510]:[.26,.25,.5,.51])
+        if(kind==='comic')assert.equal(anchor.pageId,'comic-one')
+        if(kind==='illustration-region')assert.deepEqual(anchor.elementPath,[1,2])
+        if(kind==='comic')return
+        run(`
+            beginRegion(14)
+            const surface=state().overlay, press={pointerId:2,isPrimary:true,button:0,clientX:80,clientY:50,preventDefault(){}}
+            surface.pointerdown(press);surface.pointermove({...press,clientX:220,clientY:260})
+            key('Enter');surface.pointerup(press)
+        `)
+        assert.equal(results().length,1,'drag requires explicit review')
+        run('state().save.onclick()')
+        assert.equal(results().length,2)
+        run('beginRegion(15);state().overlay.pointerdown(press);state().overlay.pointercancel(press)')
+        assert.equal(results().length,2,'interrupted touch cannot commit')
+    })
 }
 await check('an older PDF render cannot commit after a newer destination',async()=>{
     const {run,events}=adapter()

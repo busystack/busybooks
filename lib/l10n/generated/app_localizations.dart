@@ -2112,10 +2112,16 @@ abstract class AppLocalizations {
   /// **'Right to left'**
   String get directionRtl;
 
+  /// No description provided for @regionSaved.
+  ///
+  /// In en, this message translates to:
+  /// **'Region saved'**
+  String get regionSaved;
+
   /// No description provided for @touchRegionInstructions.
   ///
   /// In en, this message translates to:
-  /// **'Draw a rectangle, then tap Save.'**
+  /// **'Drag to select or use the arrow keys. Hold Shift to resize.'**
   String get touchRegionInstructions;
 
   /// No description provided for @regionInstructions.

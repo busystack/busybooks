@@ -2,13 +2,14 @@
 # Complete Linux verification. Snap packaging follows this gate in CI.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-mkdir -p build/release/linux
-exec > >(tee build/release/linux/verification.log) 2>&1
-trap 'code=$?; printf "{\"exitCode\":%s,\"sourceRevision\":\"%s\"}\n" "$code" "$(git rev-parse HEAD)" > build/release/linux/automated-results.json' EXIT
+results=$(python3 tools/qualification_output.py linux)
+mkdir -p "$results"
+exec > >(tee "$results"/verification.log) 2>&1
+trap 'code=$?; printf "{\"exitCode\":%s,\"sourceRevision\":\"%s\"}\n" "$code" "$(git rev-parse HEAD)" > "$results"/automated-results.json' EXIT
 flutter_bin=$(realpath "$(command -v "${BUSYBOOKS_FLUTTER_BIN:-flutter}")")
 dart_bin="$(dirname "$flutter_bin")/cache/dart-sdk/bin/dart"
 export PATH="$(dirname "$dart_bin"):$(dirname "$flutter_bin"):$PATH"
-python3 tools/release_metadata.py --toolchain --flutter-bin "$flutter_bin" --evidence build/release/linux
+python3 tools/release_metadata.py --toolchain --flutter-bin "$flutter_bin" --evidence "$results"
 python3 tools/verify_vendor.py
 python3 -m unittest discover -v -s test/tools -p '*_test.py'
 # Both native desktop integration tests are mandatory on the CI Linux host.
@@ -31,7 +32,7 @@ python3 tools/check_epub2_fixtures.py "$RUNNER_TEMP/epubcheck/epubcheck-5.4.0/ep
 "$dart_bin" run tools/annotation_order_probe.dart
 "$flutter_bin" build linux --release
 python3 tools/verify_vendor.py --platform linux --bundle build/linux/x64/release/bundle --build-tree build/linux/x64/release
-python3 tools/verify_distribution.py --platform linux --bundle build/linux/x64/release/bundle --output build/release/linux/distribution.json
+python3 tools/verify_distribution.py --platform linux --bundle build/linux/x64/release/bundle --output "$results"/distribution.json
 python3 tools/probe_linux_mime.py build/linux/x64/release/bundle/share/mime
 export BUSYBOOKS_COMIC_DECODER="$PWD/build/linux/x64/release/bundle/busybooks_comic_archive"
 python3 tools/qualify_rar.py "$BUSYBOOKS_COMIC_DECODER"

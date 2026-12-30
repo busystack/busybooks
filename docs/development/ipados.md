@@ -1,41 +1,22 @@
 # iPadOS development
 
-Milestone 1 runs the shared Flutter Home, Settings and collection workspace on
-iPad. Choose **Create Collection** to name an empty collection. Use **Home** to
+Home, Settings and collections share the Flutter workspace. Choose **Create Collection** to name an empty collection. Use **Home** to
 return, **Open Collection** to list saved collections, or the Recent sidebar to
 reopen one. In a narrow window, **Show Sidebar** exposes Recent and collection
 management. Settings includes System, Light and Dark appearance, system or
 English/German language, and the system reduced-motion status.
 
-Milestone 3 connects the [native reader](ipados-reader.md) to
+The [native reader](ipados-reader.md) opens documents through
 [Files and the shared catalog](ipados-files.md). Choose **Open Book** at
 Home or **Add Books** inside a collection. Recent and collection entries
 retain access to the original when the provider permits it.
 
-Milestone 4 enables the [adaptive reading workspace](reading-workspace.md),
+The [adaptive reading workspace](reading-workspace.md) includes
 annotation notes, scoped search and reading appearance. See the
 [reading guide](../../README.md#reading-on-ipad). This is a development build
 with incomplete device qualification. CBR, moves, backup/restore, speech,
 system font discovery, iPhone, multiple app windows, cloud sync and
 distribution remain outside this build.
-
-### Milestone 4 qualification status
-
-On 29 December 2026 the development-signed Release opened the nine
-disposable format cases on iPadOS 26.7.3. The test window retained its
-passage between 1194 × 834 and 375 × 486. The compact note editor accepted
-input above the software keyboard. The simulator runs used iPadOS 27.3
-on A16, 13-inch Pro and mini. The wide reader passed one automated
-accessibility audit. Manual VoiceOver, enlarged text, selection handles
-and external input still need qualification.
-
-The Linux ARM64 Flutter suite passed 649 cases with three skips. On macOS
-the same 360 tests failed before and after the work, with 283 and 286
-passes respectively and four skips. The Linux shutdown defect is still
-open. No Linux x64 or native Windows host was available. The device
-Profile runs recorded long frame spans during automated keyboard entry.
-Performance, write failures, interrupted sessions and the full regression
-matrix remain open. See the local report for evidence and limits.
 
 ### Reader checks
 
@@ -63,7 +44,8 @@ starting anchor. Record Flutter build, raster and total frame spans with
 [DevTools](https://docs.flutter.dev/perf/ui-performance) and sample the app
 and WebKit separately with Instruments. Record the reported refresh rate.
 Keep automation time distinct from app latency. Report the actual samples
-and any missing scenarios in `evidence/ipados/milestone4/report.md`.
+and any missing scenarios in an external report. See the
+[standalone XCTest and Profile tools](../../tools/README.md#ipad-reader-qualification).
 
 ## Toolchain and runner
 
@@ -79,7 +61,7 @@ The provisional deployment target is **iPadOS 15.0**. Both the pinned Flutter
 runner template and the installed Xcode SDK's supported deployment range
 start at 15.0. Flutter and the built Objective-C native asset target 15.0.
 The Swift plugins support 13.0 and the SQLite device and simulator binaries
-target 12.0 and 14.0 respectively. No Milestone 1 API raises the minimum.
+target 12.0 and 14.0 respectively. The deployment target and reader runtime floor are separate.
 The PDF host requires iPadOS 26.2 for a JavaScript API in the pinned PDF.js.
 The oldest actual reader run was on 26.7.3. Execution on 15.0 and 26.2
 remains unverified.
@@ -237,7 +219,7 @@ simulators for separate profiles. Desktop absolute overrides still work.
   A failed publication leaves the previous file in place. Cleanup runs
   on exit. A damaged input is preserved as `settings.json.damaged-*`
   before replacement. Exclusive publication and validated external file
-  exchange remain unsupported on Darwin.
+  exchange remain unsupported on iPadOS.
 - `reading-data.sqlite` and `.reading-data-lock` retain the established
   [worker, transactions, migrations and profile lock](storage.md).
   Collection operations use database records. Private publication preparation
@@ -267,7 +249,7 @@ flutter test --no-pub
 ```
 
 The iPad suite uses real temporary profiles, SQLite and failure injection.
-Desktop file identity and publication tests require Linux or Windows.
+macOS can run the host tests. Native Linux and Windows coverage still requires each platform.
 Keep the [desktop qualification procedures](releases.md) intact.
 
 On a standard and a large iPad, verify fresh Home, Settings, a theme change,
@@ -275,12 +257,12 @@ collection creation with the software keyboard, navigation via Home and Open
 Collection, rename, rotation and floating window resizing. Check Recent and
 the sidebar at minimum width. Exercise unsupported shortcuts and inspect the
 menus. Background and resume repeatedly. Terminate and relaunch several times
-to verify the theme, collection and Recent. Save screenshots and logs under
-ignored `evidence/ipados/`.
+to verify the theme, collection and Recent. Store screenshots and logs outside the checkout.
 
 ```sh
-mkdir -p evidence/ipados
-xcrun simctl io "$IPAD" screenshot evidence/ipados/home.png
+out="${BUSYBOOKS_QUALIFICATION_DIR:-$HOME/busystack-qualification/busybooks}/ipados"
+mkdir -p "$out"
+xcrun simctl io "$IPAD" screenshot "$out/home.png"
 xcrun simctl terminate "$IPAD" io.busystack.busybooks
 data="$(xcrun simctl get_app_container "$IPAD" io.busystack.busybooks data)"
 support="$data/Library/Application Support"
@@ -298,25 +280,12 @@ Inspect the console for plugin, SQLite, loader, layout and lifecycle errors.
 
 ## Physical qualification
 
-On 2026-12-29, the development-signed arm64 Release build of 0.1.3+1
-from `38454a5` passed M1-01 through M1-18 on an 11-inch iPad Pro
-running iPadOS 26.7.3 (23H131). The test used a fresh
-`io.busystack.busybooks.dev` container. The app retained the active
-collection across three background cycles. Four cold starts confirmed
-the renamed collection and Dark appearance. Rotation covered 834 × 1194
-and 1194 × 834 points. A 375 × 486 window supported Recent, navigation
-and input by tapping the software keyboard.
-
-For the startup test, the app was stopped and its disposable profile
-backed up with the SQLite WAL. Two checkpointed copies preserved every
-row. One had a newer schema version. The app rejected it and showed
-Retry. After the valid copy was restored, Retry reopened the renamed
-collection in the same process. SQLite integrity and foreign key checks
-passed. Never substitute a database in a user's profile.
-
-The local report, screenshots, build identity and test logs are under
-`evidence/ipados/device/` on the qualification Mac. Keep device captures,
-profiles, Xcode result bundles and personal identifiers out of Git.
+Confirm the development identifier and provisioning expiry locally. Use only
+disposable publications. Compare the saved anchor after relaunch, check
+SQLite and original digests, then restore the normal signed Release after
+any isolated probes. Keep device identifiers, signing settings, profiles,
+captures and result bundles outside version control. A simulator run cannot
+qualify device gestures, memory or recovery.
 
 ## Technical references
 

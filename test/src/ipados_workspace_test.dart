@@ -1,20 +1,165 @@
+import 'dart:async';
+
+import 'package:busybooks/src/app/app_settings.dart';
 import 'package:busybooks/src/book_workspace/application/book_sidebar_controller.dart';
+import 'package:busybooks/src/library/data/library_store.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../support/annotation_store_gate.dart';
+import '../support/reader_fixture.dart';
+
 void main() {
-  test('temporary navigation cannot overwrite permanent visibility or outline state', () {
-    const wide = BookSidebarState(
-      open: true,
-      expanded: {'volume'},
-      scroll: {'outline': 72},
+  test(
+    'temporary navigation preserves the stored sidebar across width changes',
+    () async {
+      final f = await ReaderFixture.create('text.pdf');
+      addTearDown(f.dispose);
+      final controller = f.sidebarController;
+      await controller.setOpen(true);
+      controller.toggle('volume');
+      controller.scrolled('outline', 72);
+      final expansion = f.sidebar.expanded;
+      await controller.selectPanel(
+        BookSidebarPanel.annotations,
+        temporary: true,
+      );
+      expect(f.sidebar.temporaryOpen, isTrue);
+      await controller.setOpen(false, temporary: true);
+      expect(f.sidebar.visible(true), isFalse);
+      expect(f.sidebar.visible(false), isTrue);
+      expect(f.sidebar.expanded, expansion);
+      expect(f.sidebar.scroll['outline'], 72);
+      final data = f.container.read(appSettingsControllerProvider).data;
+      expect(data['readerSidebar'], true);
+      expect(data['readerPanel'], 'annotations');
+      await controller.setOpen(false);
+      await controller.setOpen(true, temporary: true);
+      expect(f.sidebar.visible(false), isFalse);
+      expect(
+        f.container.read(appSettingsControllerProvider).data['readerSidebar'],
+        false,
+      );
+    },
+  );
+
+  test('reselecting the exact passage recolors one persisted iPad mark and keeps its note', () async {
+    final f = await ReaderFixture.create('text.pdf');
+    addTearDown(f.dispose);
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    try {
+      await f.openSelectionNote();
+      await f.reader.highlight(color: 'green', note: 'Keep me');
+      final first = f.reader.annotations.single;
+      await f.openSelectionNote();
+      await f.reader.highlight(color: 'blue');
+      final saved = (await f.store.execute(LoadAnnotations(first.bookId)))
+          .single;
+      expect(saved.id, first.id);
+      expect(saved.note, 'Keep me');
+      expect(saved.color.name, 'blue');
+      expect(saved.anchor, first.anchor);
+      await f.reader.highlight(
+        color: 'pink',
+        passage: {
+          'anchor': {'page': 1, 'textOffset': 1, 'textLength': 3},
+          'text': 'ABC',
+        },
+      );
+      expect((await f.store.execute(LoadAnnotations(first.bookId))).length, 2);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  test('only the active preview can receive iPad region keys', () async {
+    final f = await ReaderFixture.create('text.pdf');
+    addTearDown(f.dispose);
+    await f.event('regionAvailability', {'available': true});
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    try {
+      bool move() => f.reader.handleRegionKey(
+        const KeyDownEvent(
+          physicalKey: PhysicalKeyboardKey.arrowRight,
+          logicalKey: LogicalKeyboardKey.arrowRight,
+          timeStamp: Duration.zero,
+        ),
+        shift: true,
+        control: false,
+      );
+      expect(move(), isFalse);
+      await f.reader.beginRegion();
+      final old = f.acceptedDispatches.last['request'];
+      await f.reader.beginRegion();
+      final current = f.acceptedDispatches.last['request'];
+      await f.event('regionDismissed', {'request': old});
+      expect(move(), isTrue);
+      await Future<void>.delayed(Duration.zero);
+      expect(f.acceptedDispatches.last, containsPair('action', 'regionKey'));
+      expect(f.acceptedDispatches.last, containsPair('request', current));
+      expect(f.acceptedDispatches.last, containsPair('shiftKey', true));
+      await f.event('regionDismissed', {'request': current});
+      expect(move(), isFalse);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  test('iPad flush persists the newest edit and only note presence changes reach the renderer', () async {
+    late AnnotationStoreGate gate;
+    final f = await ReaderFixture.create(
+      'text.pdf',
+      wrapStore: (s) => gate = AnnotationStoreGate(s),
     );
-    final narrow = wide.copy(temporaryOpen: true).copy(temporaryOpen: false);
-    expect(narrow.visible(true), isFalse);
-    expect(narrow.visible(false), isTrue);
-    expect(narrow.expanded, {'volume'});
-    expect(narrow.scroll['outline'], 72);
-    final overlay = const BookSidebarState().copy(temporaryOpen: true);
-    expect(overlay.visible(false), isFalse);
-    expect(overlay.visible(true), isTrue);
+    addTearDown(f.dispose);
+    await f.event('location', {
+      'anchor': {'page': 1},
+    });
+    final inserted = Completer<void>();
+    f.onDispatch = (command) async {
+      if (command['action'] == 'annotations' && !inserted.isCompleted) {
+        inserted.complete();
+      }
+    };
+    await f.reader.toggleBookmark(note: 'First');
+    await inserted.future;
+    await Future<void>.delayed(Duration.zero);
+    f.onDispatch = null;
+    expect(
+      f.acceptedDispatches.where((e) => e['action'] == 'annotations'),
+      hasLength(1),
+    );
+    final saved = f.reader.annotations.single;
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    try {
+      f.acceptedDispatches.clear();
+      gate.calls.clear();
+      for (final text in ['A', 'AB', 'ABC', 'ABC', 'Newest 📝']) {
+        f.notes.edit(saved, text);
+      }
+      await f.notes.flush();
+      expect(gate.calls.where((c) => c == UpdateAnnotation), hasLength(1));
+      expect(
+        (await f.store.execute(LoadAnnotations(saved.bookId))).single.note,
+        'Newest 📝',
+      );
+      expect(
+        f.acceptedDispatches.where((e) => e['action'] == 'annotations'),
+        isEmpty,
+      );
+      f.notes.edit(f.reader.annotations.single, '');
+      await f.notes.flush();
+      expect(
+        f.acceptedDispatches.where((e) => e['action'] == 'annotations'),
+        hasLength(1),
+      );
+      expect(
+        (await f.store.execute(LoadAnnotations(saved.bookId))).single.note,
+        isEmpty,
+      );
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
   });
 }

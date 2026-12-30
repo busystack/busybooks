@@ -1,8 +1,5 @@
 // Adapted from BusyMark (BusyStack, Apache-2.0); modified for BusyBooks.
-import 'dart:ffi';
-import 'dart:io';
-
-import 'package:ffi/ffi.dart';
+part of 'posix_atomic_file_api.dart';
 
 typedef _RenameAt2Native = Int32 Function(
   Int32 oldDirectory,
@@ -31,7 +28,7 @@ typedef _LinkDart = int Function(Pointer<Utf8> oldPath, Pointer<Utf8> newPath);
 /// Exchanging a staged file with its destination lets callers verify the exact
 /// inode that was replaced and exchange it back without overwriting a
 /// concurrent writer.
-final class LinuxAtomicFileApi {
+final class LinuxAtomicFileApi implements PosixAtomicFileApi {
   LinuxAtomicFileApi._() {
     if (!Platform.isLinux) {
       return;
@@ -66,12 +63,15 @@ final class LinuxAtomicFileApi {
   _LinkDart? _link;
   DynamicLibrary? _library;
 
+  @override
   bool get isAvailable => _renameAt2 != null && _errnoLocation != null;
 
   /// Returns `null` on success, otherwise the Linux errno value.
+  @override
   int? exchange(String firstPath, String secondPath) =>
       _rename(firstPath, secondPath, _renameExchange);
 
+  @override
   int? replace(String source, String destination) =>
       _rename(source, destination, 0);
 
@@ -101,6 +101,7 @@ final class LinuxAtomicFileApi {
   /// Publishes [oldPath] at [newPath] without replacing an existing entity.
   ///
   /// Returns `null` on success, otherwise the Linux errno value.
+  @override
   int? publishNoReplace(
     String oldPath,
     String newPath, {

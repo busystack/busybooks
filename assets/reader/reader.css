@@ -33,6 +33,16 @@ dialog.footnote article{max-width:100%}
 .annotation-bookmark{background:var(--annotation-color);color:#242424}
 .annotation-indicator:focus-visible{outline:2px solid var(--accent,#3584e4);outline-offset:2px}
 
-#region-hint.touch-review{display:flex;align-items:center;gap:8px;flex-wrap:wrap;pointer-events:auto;border:0;border-radius:14px;box-shadow:0 2px 12px #0003;font: -apple-system-body}
-#region-hint.touch-review button{font:inherit;padding:0 14px;min-height:44px;color:inherit;background:transparent;border:1px solid currentColor;border-radius:22px}
+#region-hint.touch-review{display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap;width:fit-content;max-width:calc(100% - 24px);margin-inline:auto;box-sizing:border-box;padding:8px 10px 8px 16px;pointer-events:auto;border:0;border-radius:16px;box-shadow:0 2px 12px #0003;font:-apple-system-body}
+#region-hint.touch-review button{font:inherit;padding:0 14px;min-height:44px;color:inherit;background:transparent;border:0;border-radius:22px}
+#region-hint.touch-review button:last-child{background:#1363bd;color:white;font-weight:600}
 #region-hint.touch-review button:disabled{opacity:.45}
+
+/* The target is 44 CSS pixels. Keep the ink small in the reading margin. */
+.annotation-indicator.touch-indicator{border:0;background:transparent;display:grid;place-items:center}
+.touch-indicator::before{content:attr(data-glyph);display:grid;place-items:center;width:22px;height:22px;border-radius:6px;border:1px solid var(--annotation-color);background:var(--canvas,#fff);color:var(--foreground,#242424);font-size:16px}
+.touch-indicator.annotation-bookmark::before{background:var(--annotation-color);color:#242424}
+
+/* Hold the previous chapter during replacement. No crossfade or motion. */
+::view-transition-group(root),::view-transition-old(root),::view-transition-new(root){animation:none}
+::view-transition-old(root){display:none}

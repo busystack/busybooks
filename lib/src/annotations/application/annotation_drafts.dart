@@ -101,6 +101,12 @@ class AnnotationDraftController extends Notifier<AnnotationDraftState> {
   final _baselines = <String, Future<ReadingAnnotation>>{};
   final _resolving = <String, Completer<void>>{};
   int _revision = 0;
+  // A leading write is prompt. During continuous input the next deadline is
+  // bounded by the previous write, never postponed by another keystroke.
+  static const _interval = Duration(milliseconds: 180);
+  final _clock = Stopwatch()..start();
+  String? _lastId;
+  Duration _lastWrite = Duration.zero;
   @override
   AnnotationDraftState build() {
     ref.onDispose(() {
@@ -113,6 +119,9 @@ class AnnotationDraftController extends Notifier<AnnotationDraftState> {
 
   void edit(ReadingAnnotation annotation, String text) {
     final previous = state.drafts[annotation.id];
+    if (previous != null && previous.text == text && previous.error == null) {
+      return;
+    }
     state = state.copy(
       sources: {
         ...state.sources,
@@ -200,7 +209,11 @@ class AnnotationDraftController extends Notifier<AnnotationDraftState> {
     _timers.remove(id)?.cancel();
     if (_resolving.containsKey(id) || !state.drafts.containsKey(id)) return;
     _timers[id] = Timer(
-      isIPad ? Duration.zero : const Duration(milliseconds: 600),
+      isIPad
+          ? id == _lastId
+                ? _interval - (_clock.elapsed - _lastWrite)
+                : Duration.zero
+          : const Duration(milliseconds: 600),
       () => unawaited(save(id).catchError((Object _) {})),
     );
   }
@@ -260,6 +273,10 @@ class AnnotationDraftController extends Notifier<AnnotationDraftState> {
           );
         }
         final workspace = ref.read(workspaceControllerProvider.notifier);
+        if (isIPad) {
+          _lastId = id;
+          _lastWrite = _clock.elapsed;
+        }
         if (draft.creating && !draft.creationWritten) {
           await workspace.saveAnnotation(
             ReadingAnnotation.withNote(source, draft.text),

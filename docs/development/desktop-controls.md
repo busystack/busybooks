@@ -2,9 +2,7 @@
 
 Reference: BusyMark commit `7008772` in the adjacent, unmodified BusyMark checkout.
 This review covers application-owned presentation under `lib/`, both native reader
-hosts, and owned reader assets. The older `desktop-ui-audit.tsv` records the
-previous popup migration; the control-specific decisions below supersede its
-broad primitive classifications.
+hosts and first-party reader assets.
 
 `desktop-control-contracts.json` inventories every permitted direct control
 constructor by source, owning class, constructor and exact occurrence count. Its
@@ -171,7 +169,7 @@ Linux shutdown remains a release blocker. See the
 [Flutter 3.50 release notes][flutter-linux-renderers],
 [Wayland subsurface protocol][wayland-subsurface],
 [mixed-scale issue][flutter-mixed-scale], [XWayland architecture][xwayland],
-and [shutdown investigation](linux-shutdown-mutex-followup.md).
+and [shutdown limits](known-issues.md#intermittent-linux-shutdown-abort).
 
 The entry point and feature files that use foundational Flutter APIs import
 `widgets.dart` or the narrower APIs they use. The shared design system retains

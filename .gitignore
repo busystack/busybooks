@@ -38,7 +38,21 @@ migrate_working_dir/
 /test-results/
 /evidence/
 /docs/development/evidence/
-# Execution results belong in evidence/, test-results/ or CI artifacts.
+# Store local qualification outside this checkout. CI uses disposable jobs.
+**/evidence/
+/qualification/
+**/*.xcresult/
+**/*.trace/
+**/DerivedData/
+*.xcactivitylog
+*.profraw
+*.mobileprovision
+*.p12
+*.ips
+reader-profile.csv
+*-timings.csv
+*-rss.csv
+**/xcuserdata/
 /docs/development/*-results.json
 /docs/development/*-verification.json
 /docs/development/format-review-corrections.json

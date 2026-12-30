@@ -26,6 +26,14 @@
       "construction": "A focusable menu row with 48-point minimum height, checked state, and the same ink interaction for pointer and touch."
     },
     {
+      "source": "lib/src/annotations/presentation/annotation_swatch.dart",
+      "owner": "AnnotationSwatch",
+      "constructor": "InkWell",
+      "count": 1,
+      "reference": "lib/src/app/busymark_design.dart:_BusyMarkSidebarRecordRowState",
+      "construction": "New and saved marks share a 44-point focusable color swatch with a named target and a check on the selected color."
+    },
+    {
       "source": "lib/src/book_workspace/presentation/book_workspace_screen.dart",
       "owner": "_BookWorkspaceScreenState",
       "constructor": "Material",

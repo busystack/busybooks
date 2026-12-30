@@ -8,7 +8,8 @@ const source=(await fs.readFile(new URL('../assets/reader/reader.js',import.meta
 const events=[],frames=[],rootListeners=new Map(),listeners=new Map()
 const target={closest:()=>null},content={clientWidth:900,clientHeight:600,style:{setProperty(){}},addEventListener(){},contains:value=>value===target}
 let connected=true,selected=true,left=30
-const range={get startContainer(){return {isConnected:connected}},getClientRects:()=>[{left,top:40,right:left+70,bottom:60}]}
+const container={get isConnected(){return connected}}
+const range={startContainer:container,startOffset:0,endContainer:container,endOffset:7,getClientRects:()=>[{left,top:40,right:left+70,bottom:60}]}
 const selectedText={get rangeCount(){return selected?1:0},get isCollapsed(){return !selected},getRangeAt:()=>range,toString:()=> 'library'}
 const doc={addEventListener:(name,listener)=>{const group=listeners.get(name)??[];group.push(listener);listeners.set(name,group)},getSelection:()=>selectedText,defaultView:{frameElement:{clientWidth:800,clientHeight:600,getBoundingClientRect:()=>({left:10,top:20,width:800,height:600})}}}
 const publication={parts:[{doc,index:0}]}
@@ -97,6 +98,41 @@ vm.runInContext('scheduleSelectionGeometry();view={parts:[]}',context)
 while(frames.length)frames.shift()()
 assert.equal(events.length,0,'late resize work cannot publish into a replacement renderer')
 vm.runInContext('view=fixtureView',context)
+// Reuse the same live Range and change a handle with no delay. A timer cannot
+// distinguish this from the late selectionchange for a search result.
+range.cloneRange=()=>({...range})
+publication.getProgressOf=()=>({})
+publication.getCFI=()=>'epubcfi(/6/2!/4/2,/1:53,/1:60)'
+context.destination={...range}
+vm.runInContext(`
+    selectionIntent={view,index:0,revision:selectionRevision,anchor:()=>destination}
+    reportEpubSelection(fixtureDoc,0,false)
+    selectionIntent=null
+    reportEpubSelection(fixtureDoc,0,false)
+`,context)
+assert.equal(events.at(-1).programmatic,true)
+context.performance.now=()=>90000
+vm.runInContext('refreshSelectionGeometry()',context)
+assert.equal(events.at(-1).programmatic,true,'resizing preserves programmatic ownership indefinitely')
+range.startOffset=1
+vm.runInContext('reportEpubSelection(fixtureDoc,0,false)',context)
+assert.equal(events.at(-1).programmatic,false,'dragging the same DOM Range is a user selection')
+selectedText.setBaseAndExtent=()=>assert.fail('native handles must not be replaced')
+vm.runInContext(`
+    typographyWork.canRestore=()=>true
+    const restore={selections:captureEpubSelections()}
+    restoreEpubSelections(restore)
+`,context)
+assert.equal(events.at(-1).programmatic,false)
+const size=events.length
+vm.runInContext('reportEpubSelection({getSelection:()=>null},0);dropSelection({})',context)
+assert.equal(events.length,size,'detached content cannot clear a different selection')
+vm.runInContext(`
+    selectionIntent={view,index:0,revision:selectionRevision-1,anchor:()=>fixtureDoc.getSelection().getRangeAt(0)}
+    reportEpubSelection(fixtureDoc,0,false)
+    selectionIntent=null
+`,context)
+assert.equal(events.at(-1).programmatic,false,'obsolete navigation cannot claim a handle adjustment')
 connected=false
 vm.runInContext('refreshSelectionGeometry()',context)
 assert.equal(events.at(-1).anchor,null,'a detached range clears stale native selection')

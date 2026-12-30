@@ -196,7 +196,7 @@ newer Microsoft runtimes already installed. Do not substitute a runtime variant.
 Check complete resources, SQLite/plugins, decoder and notices. Launch Home, then
 exercise all book formats through the chooser, associations, drops and forwarded
 paths. Perform [Windows GUI qualification](windows.md#reproducible-qualification)
-and the shared [Split acceptance procedure](../../tools/README.md#split-workspace-acceptance),
+and [workspace qualification](reading-workspace.md#qualification),
 including WebView2 rendering/selection, keyboard/menus, fonts, dialogs, 100/150/200%
 scaling, restart/cache/backup behavior and offline operation. Close cleanly, uninstall,
 verify associations/shortcuts/application removal, and confirm user documents and

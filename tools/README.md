@@ -18,10 +18,111 @@ final artifacts, the required main ruleset and installed-package acceptance.
 `qualify_linux.sh` preserves the full Linux verification entry;
 `qualify_windows.ps1` records the full Windows verification. Packaging validates
 the verified outputs rather than treating compilation as release acceptance.
-Keep execution logs/screenshots/qualification JSON in ignored `evidence/`, test
-output in `test-results/`, and automated logs in CI artifacts. Selected release
-records can be release attachments. Maintained docs describe contracts and
-procedures, rather than individual executions.
+Keep local logs, reports, screenshots and traces outside the checkout. Set
+`BUSYBOOKS_QUALIFICATION_DIR` to override `~/busystack-qualification/busybooks`.
+Linux verification and Snap and standalone packaging select a subdirectory
+there. The Windows helpers also accept the existing explicit evidence directory
+in the verification script. Use a fresh location per run. Hosted packaging
+passes receipts between steps in the disposable build tree. Run
+`python3 tools/qualification_output.py --check` to audit the Git index.
+
+## iPad reader qualification
+
+The standalone XCTest project has no dependency in Runner. Build, sign and
+install the [normal app](../docs/development/ipados.md#build-and-run). Use
+an isolated profile containing only the [disposable Files set](../docs/development/ipados-files.md#repeating-qualification).
+Create **BB3 Alpine** with EPUB Two and A Quiet PDF Library, open the long
+PDF and comic from Files so they appear in Recent, and save a highlight
+on “chapter” with a note. Begin the long PDF on physical page 1 in single
+page mode. Set English, enable the software keyboard and start full screen
+in landscape. The UI tests modify only this test data. Run the same named
+tests in each build. Some actions require resetting the initial page or panel.
+
+```sh
+out="${BUSYBOOKS_QUALIFICATION_DIR:-$HOME/busystack-qualification/busybooks}/ipados/$(date +%Y%m%d-%H%M%S)"
+mkdir -p "$out"
+DEVICE_ID="$DEVICE" tools/ipados/run_ui.sh "$out/physical" testThumbnails testDistantThumbnails testLayout
+SIMULATOR_ID="$IPAD" tools/ipados/run_ui.sh "$out/simulator" testSearch testAppearance
+python3 tools/ipados/profile_stage.py "$out/profile-source"
+```
+
+For `testExternalConsent`, run `python3 tools/ipados/consent_fixture.py "$out/fixtures"`
+and put the resulting BB3-consent.epub in the disposable BB3-Tests folder.
+This variant adds a single example.org link to EPUB Two. The test checks the
+URL in the confirmation and cancels without opening an external site.
+
+The UI runner keeps the build directory, log, result bundle and exported
+attachments together. The PDF check reads the physical page footer, selected
+thumbnail and visible heading via Vision after cropping out the sidebar.
+The longer jump starts on physical page 1, scrolls to publisher page 30
+(physical page 16), verifies the selection after relaunch and restores page 1.
+The profile summary records event intervals overlapping frames longer than
+100 ms. Overlap alone cannot establish the cause of a delay.
+The Profile helper copies indexed application paths with local edits into
+a fresh external directory and checks every instrumentation point. Stage
+new sources before copying. Resolve the locked dependencies and regenerate
+localizations in the copy. Use the original checkout's local signing override
+with the Profile configuration. Run `testInput` or `testSwitching` and retrieve
+`Library/Caches/reader-profile.csv` with `devicectl device copy from` before
+another launch. Each launch replaces the CSV. A commit sample includes the
+worker round trip. A transport sample measures dispatch completion. Neither
+measures user-perceived input latency. Correlate these with the phase
+timestamps, the test log's MEASURE markers and Instruments traces. Reinstall
+the normal signed Release before manual checks. No measurement code or
+failure injection runs in that app.
+
+Summarize a run with `python3 tools/ipados/profile_summary.py "$out/physical"`.
+The distribution reports p95 and maximum for each phase, sampled RSS and
+round trips. Windows include XCTest overhead and any explicit waits.
+
+Start each simulator helper before its runner creates the result path.
+Use a fresh output directory and wait for the fixture checks to finish.
+
+```sh
+start_guard() {
+  guard_log="$out/$2-guard.log"
+  python3 "tools/ipados/$1.py" "$IPAD" "$out/$2/run.log" >"$guard_log" 2>&1 &
+  guard=$!
+  until grep -q '^READY$' "$guard_log" 2>/dev/null; do
+    kill -0 "$guard" 2>/dev/null || { cat "$guard_log"; return 1; }
+    sleep 0.2
+  done
+}
+```
+
+For failure recovery use a separate simulator profile containing **only**
+the noted EPUB Two fixture from Recent. Start the helper in the background
+immediately before the UI test. It takes a temporary write reservation and
+rolls back without changing records. The app's Retry must commit the first
+edit, and Discard must leave exactly that edit after the second failure.
+
+```sh
+start_guard hold_write lock || exit 1
+SIMULATOR_ID="$IPAD" tools/ipados/run_ui.sh "$out/lock" testWriteLock
+wait "$guard"
+```
+
+On the same isolated simulator, store the file under On My iPad →
+BB3-Tests → BB3-epub2.epub. The helper compares the exact repository bytes,
+saves an independent copy, temporarily removes only this fixture, restores
+it for Locate Book and checks that the annotation and note survived.
+
+```sh
+start_guard missing_original missing || exit 1
+SIMULATOR_ID="$IPAD" tools/ipados/run_ui.sh "$out/missing" testMissingOriginal
+wait "$guard"
+```
+
+For WebKit recovery, close other apps on a dedicated simulator. Start the
+helper first with a fresh output path. It checks the simulator and BusyBooks
+process identities twice and stops if another WebContent process is present.
+Verify the Retry screen and previously saved note in the exported images.
+
+```sh
+start_guard interrupt_webcontent web || exit 1
+SIMULATOR_ID="$IPAD" tools/ipados/run_ui.sh "$out/web" testWebProcess
+wait "$guard"
+```
 
 ## Core and format checks
 
@@ -215,8 +316,7 @@ finalization, balanced holds and no remaining ownership or contract violations.
 Keep `SIGABRT`, `SIGSEGV`, harness failures and GPU health failures separate.
 Mesa/Xvfb runs with GPU devices hidden do not qualify the physical desktop
 backend. See the unresolved
-[Linux shutdown issue](../docs/development/known-issues.md#intermittent-linux-shutdown-abort)
-and [causality report](../docs/development/linux-shutdown-causality.md).
+[Linux shutdown issue](../docs/development/known-issues.md#intermittent-linux-shutdown-abort).
 
 ## Memory and performance diagnostics
 
@@ -241,7 +341,7 @@ its optional input outside committed fixtures with
 and backup in a disposable profile. Position samples use the production worker
 operation with a plain PDF, a cover, and a cover plus 2,500 outline entries.
 Compile/run it the same way and redirect JSON
-to `evidence/`; its timings exclude native rendering and Flutter frames.
+to the external run directory. Timings exclude native rendering and Flutter frames.
 Standalone SQLite probes need their resolved native asset; use the pinned Dart
 native-asset build output appropriate to the platform.
 

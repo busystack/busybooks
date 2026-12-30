@@ -7,6 +7,7 @@ commands on stdin; screenshots contain the real native WebKit/popover/menu
 windows. No application test channel or mocked renderer is used.
 """
 import argparse
+from qualification_output import external
 import hashlib
 import json
 import os
@@ -40,6 +41,7 @@ if args.wayland_display and not (args.wayland_runtime and args.nested_wayland_wi
     raise SystemExit('Supply the private Wayland runtime and its nested X11 compositor window')
 if not args.xdotool or not (args.seed / 'input.json').is_file():
     raise SystemExit('Supply xdotool and a prepared, disposable seed directory')
+args.evidence = external(args.evidence)
 args.evidence.mkdir(parents=True, exist_ok=True)
 # The desktop portal must read the same disposable settings as the application.
 # Per-process GSettings alone does not control Flutter's portal text scaling.

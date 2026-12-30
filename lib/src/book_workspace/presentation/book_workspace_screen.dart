@@ -4,8 +4,10 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import '../../annotations/presentation/annotation_presentation.dart';
+import '../../annotations/presentation/annotation_swatch.dart';
 import '../../library/domain/book.dart';
 import '../../app/command_menu.dart';
+import '../../app/ipad_menu.dart';
 import '../../app/command_policy.dart';
 import 'reading_location_control.dart';
 
@@ -23,6 +25,7 @@ import '../../app/linux/linux_page_frame.dart';
 import '../../app/localization.dart';
 import '../../app/failure_messages.dart';
 import '../../reading/application/reader_controller.dart';
+import '../../reading/domain/reading_navigation.dart';
 import '../../reading/presentation/reader_screen.dart';
 import '../../reading/presentation/reader_sidebar.dart';
 import '../../search/book_search_session.dart';
@@ -50,18 +53,65 @@ class _BookWorkspaceScreenState extends ConsumerState<BookWorkspaceScreen> {
   bool _loading = true;
   int _loadRevision = 0;
   bool? _readerVisible;
+  // Keep the publication child stable when toolbar state changes. It watches
+  // its own session, geometry and failure state.
+  late ReadingContent _publication = _content();
+  ReadingContent _content() => ReadingContent(
+    key: ValueKey('reading-${widget.id}'),
+    id: widget.id,
+    active: true,
+    visible: true,
+    focusOnOpen: false,
+  );
+
+  final _menuRevision = ValueNotifier(0);
+
+  @override
+  void dispose() {
+    _menuRevision.value++;
+    _menuRevision.dispose();
+    FocusManager.instance.removeEarlyKeyEventHandler(_regionKey);
+    super.dispose();
+  }
+
   @override
   void initState() {
     super.initState();
+    if (isIPad) FocusManager.instance.addEarlyKeyEventHandler(_regionKey);
     Future.microtask(() {
       if (mounted) unawaited(_load());
     });
+  }
+
+  KeyEventResult _regionKey(KeyEvent event) {
+    final keys = HardwareKeyboard.instance;
+    if (!mounted ||
+        event is KeyUpEvent ||
+        keys.isMetaPressed ||
+        keys.isAltPressed ||
+        ModalRoute.of(context)?.isCurrent != true ||
+        busyBooksTextInputComposing() ||
+        ref.read(bookSearchSessionProvider).active ||
+        ref.read(readerControllerProvider).bookId != widget.id) {
+      return KeyEventResult.ignored;
+    }
+    return ref
+            .read(readerControllerProvider.notifier)
+            .handleRegionKey(
+              event,
+              shift: keys.isShiftPressed,
+              control: keys.isControlPressed,
+            )
+        ? KeyEventResult.handled
+        : KeyEventResult.ignored;
   }
 
   @override
   void didUpdateWidget(covariant BookWorkspaceScreen old) {
     super.didUpdateWidget(old);
     if (old.id != widget.id) {
+      _publication = _content();
+      _menuRevision.value++;
       unawaited(
         ref.read(readerControllerProvider.notifier).setWorkspaceVisible(false),
       );
@@ -116,15 +166,55 @@ class _BookWorkspaceScreenState extends ConsumerState<BookWorkspaceScreen> {
   );
 
   Widget _ipadWorkspace(BuildContext context) {
-    final workspace = ref.watch(workspaceControllerProvider);
-    final book = workspace.bookById(widget.id);
+    final (title, loading) = ref.watch(
+      workspaceControllerProvider.select(
+        (s) => (s.bookById(widget.id)?.title, s.loading),
+      ),
+    );
     final l = context.l10n;
-    final state = ref.watch(readerControllerProvider);
+    ref.watch(
+      readerControllerProvider.select(
+        (s) => (
+          s.bookId,
+          s.ready,
+          s.error,
+          s.location,
+          s.pages,
+          s.labels,
+          s.navigation,
+          s.fixed,
+          s.selection != null,
+          s.selection?['programmatic'],
+          s.canBookmark,
+          s.regionAvailable,
+          s.surfaceVisible,
+        ),
+      ),
+    );
+    final state = ref.read(readerControllerProvider);
     final reader = ref.read(readerControllerProvider.notifier);
     final sidebar = ref.watch(
       bookSidebarProvider(widget.id).select((s) => (s.open, s.temporaryOpen)),
     );
-    final search = ref.watch(bookSearchSessionProvider);
+    final anchor = state.location['anchor'];
+    if (anchor is Map) {
+      final location = anchor.cast<String, dynamic>();
+      ref.watch(
+        workspaceControllerProvider.select(
+          (workspace) => workspace.annotations.any(
+            (a) =>
+                a.kind == AnnotationKind.bookmark &&
+                a.bookId == widget.id &&
+                sameBookmarkLocation(a.anchor, location),
+          ),
+        ),
+      );
+    }
+    final search = ref.watch(
+      bookSearchSessionProvider.select(
+        (s) => (active: s.active, category: s.category),
+      ),
+    );
     final commands = BusyBooksCommandRegistryScope.maybeOf(context)!;
     final colors = BusyBooksSurfaceColors.of(context);
     final compact =
@@ -132,7 +222,6 @@ class _BookWorkspaceScreenState extends ConsumerState<BookWorkspaceScreen> {
         BusyBooksSizes.workspaceSidebarBreakpoint;
     final open = search.active || (compact ? sidebar.$2 : sidebar.$1);
     final covered = compact && open;
-    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
 
     void dismiss() {
       if (search.active) {
@@ -192,7 +281,7 @@ class _BookWorkspaceScreenState extends ConsumerState<BookWorkspaceScreen> {
             child: Semantics(
               header: true,
               child: Text(
-                book?.title ?? l.reader,
+                title ?? l.reader,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 textAlign: TextAlign.center,
@@ -304,20 +393,22 @@ class _BookWorkspaceScreenState extends ConsumerState<BookWorkspaceScreen> {
                     onAction: () => setState(() => unawaited(_load())),
                   ),
                 )
-              : ReadingContent(
-                  key: ValueKey('reading-${widget.id}'),
-                  id: widget.id,
-                  active: true,
-                  visible: true,
-                  focusOnOpen: false,
-                ),
+              : _publication,
         ),
         const Divider(height: 1),
         SizedBox(
-          height: 48,
+          height: math.max(
+            48.0,
+            MediaQuery.textScalerOf(context).scale(
+                      Theme.of(context).textTheme.bodyMedium?.fontSize ?? 14,
+                    ) *
+                    1.55 +
+                6,
+          ),
           child:
+              // A wide search pane can stay open during a native selection.
+              // Only the renderer knows whether a match owns this range.
               active &&
-                  !search.active &&
                   state.selection != null &&
                   state.selection?['programmatic'] != true
               ? Row(
@@ -357,7 +448,7 @@ class _BookWorkspaceScreenState extends ConsumerState<BookWorkspaceScreen> {
               child: header,
             ),
             const Divider(height: 1),
-            if (workspace.loading)
+            if (loading)
               BusyBooksBanner(
                 title: l.loadingBook,
                 actionLabel: l.cancel,
@@ -407,10 +498,8 @@ class _BookWorkspaceScreenState extends ConsumerState<BookWorkspaceScreen> {
                                   ),
                                 ),
                               ),
-                              child: Padding(
-                                padding: EdgeInsets.only(
-                                  bottom: search.active ? keyboard : 0,
-                                ),
+                              child: _SearchInset(
+                                active: search.active,
                                 child: BookSearchSidebarHost(
                                   child: Column(
                                     children: [
@@ -452,7 +541,19 @@ class _BookWorkspaceScreenState extends ConsumerState<BookWorkspaceScreen> {
 
   @override
   Widget build(BuildContext context) {
-    if (isIPad) return _ipadWorkspace(context);
+    if (isIPad) {
+      final reader = ref.read(readerControllerProvider.notifier);
+      ref.listen(
+        readerControllerProvider.select(
+          (s) => (s.bookId, s.ready, s.error, reader.sessionId),
+        ),
+        (_, _) => _menuRevision.value++,
+      );
+      return IPadMenuOwner(
+        revision: _menuRevision,
+        child: _ipadWorkspace(context),
+      );
+    }
     final sidebar = ref.watch(bookSidebarProvider(widget.id)),
         search = ref.watch(bookSearchSessionProvider),
         l = context.l10n;
@@ -537,6 +638,21 @@ class _BookWorkspaceScreenState extends ConsumerState<BookWorkspaceScreen> {
   }
 }
 
+// Only search results have to move with the software keyboard. In particular
+// note editing must not relayout the reader on every keyboard animation frame.
+class _SearchInset extends StatelessWidget {
+  const _SearchInset({required this.active, required this.child});
+  final bool active;
+  final Widget child;
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: EdgeInsets.only(
+      bottom: active ? MediaQuery.viewInsetsOf(context).bottom : 0,
+    ),
+    child: child,
+  );
+}
+
 /// WebKit owns the text handles and its edit menu. The fixed-height strip
 /// leaves the DOM range and viewport intact while the user adjusts either end.
 class _SelectionBar extends StatelessWidget {
@@ -547,31 +663,30 @@ class _SelectionBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final l = context.l10n;
     final highlight = commands[BusyBooksCommandIds.highlight]!;
-    return Center(
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
-          spacing: 6,
+    final search = commands[BusyBooksCommandIds.searchSelection]!;
+    final lookup = commands[BusyBooksCommandIds.dictionary]!;
+    // WebKit owns Copy and Look Up. Keep our online dictionary distinct.
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final expanded =
+            constraints.maxWidth >= 560 &&
+            MediaQuery.textScalerOf(context).scale(14) <= 18;
+        return Row(
+          mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            for (final id in [
-              BusyBooksCommandIds.highlight,
-              BusyBooksCommandIds.copySelection,
-              BusyBooksCommandIds.searchSelection,
-              BusyBooksCommandIds.dictionary,
-            ])
-              if (commands[id]!.visible())
-                BusyBooksPushButton.standard(
-                  onPressed: commands[id]!.canExecute
-                      ? () => commands.execute(id)
-                      : null,
-                  child: Text(commands[id]!.label(context)),
-                ),
-            for (final color in AnnotationColor.values)
-              BusyBooksHeaderIconButton(
-                tooltip: '${l.highlight} · ${annotationColorLabel(l, color)}',
-                icon: BusyBooksGlyphs.checkedBox,
-                foregroundColor: annotationHighlightColor(color),
+            if (expanded)
+              BusyBooksPushButton.standard(
                 onPressed: highlight.canExecute
+                    ? () => commands.execute(BusyBooksCommandIds.highlight)
+                    : null,
+                child: Text(highlight.label(context)),
+              ),
+            for (final color in AnnotationColor.values)
+              AnnotationSwatch(
+                color: color,
+                label: '${l.highlight} · ${annotationColorLabel(l, color)}',
+                selected: color.name == reader.highlightColor,
+                onTap: highlight.canExecute
                     ? () => runAppAction(context, () async {
                         if (highlight.canExecute) {
                           await reader.highlight(color: color.name);
@@ -579,9 +694,26 @@ class _SelectionBar extends StatelessWidget {
                       })
                     : null,
               ),
+            if (search.visible())
+              BusyBooksHeaderIconButton(
+                tooltip: search.label(context),
+                icon: BusyBooksGlyphs.search,
+                onPressed: search.canExecute
+                    ? () =>
+                          commands.execute(BusyBooksCommandIds.searchSelection)
+                    : null,
+              ),
+            if (lookup.visible())
+              BusyBooksHeaderIconButton(
+                tooltip: l.lookupSource,
+                icon: BusyBooksGlyphs.bookActions,
+                onPressed: lookup.canExecute
+                    ? () => commands.execute(BusyBooksCommandIds.dictionary)
+                    : null,
+              ),
           ],
-        ),
-      ),
+        );
+      },
     );
   }
 }

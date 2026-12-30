@@ -7,7 +7,7 @@ import { isTextInput, publicationKey, isNavigationKey, extendSelection, publicat
 import { noTypography, reflowableTypography, createLocalFont, prepareLocalFont, installLocalFont, typographyCSS, protectSpecializedFonts, applyFontFamily, validateTypographyUpdate, TypographyWork } from './typography.mjs'
 import * as CFI from './vendor/foliate/epubcfi.js'
 import { makePreparedFB2 } from './prepared_book.mjs'
-import { box,intersection,toAbsolute,toRelative,pdfRegion,renderedPdfRegion,structuralPath,structuralElement,fittedArtwork,regionIndicatorPosition } from './region_geometry.mjs'
+import { box,intersection,toAbsolute,toRelative,pdfRegion,renderedPdfRegion,structuralPath,structuralElement,fittedArtwork,regionIndicatorPosition,touchIndicatorPosition } from './region_geometry.mjs'
 import { makeComicBook, comicAnchor, normalizedRegion, decodeComicImage } from './comic_book.mjs'
 import { makeEpubBook } from './epub_integration.mjs'
 import { FixedLayoutIntegration, readerContents } from './fixed_layout_integration.mjs'
@@ -78,7 +78,7 @@ function configureFixedRenderer(renderer){
 let noteView=null,noteGeneration=0,cacheFailureReported=false
 let typography=noTypography,localFont={family:'serif',faces:[]},fontSignature='',lastEpubRelocation=null,pinnedTypographyLocation=null
 const typographyWork=new TypographyWork()
-let appearanceOperation=Promise.resolve(),programmaticSelections=new WeakMap()
+let appearanceOperation=Promise.resolve(),selectionOwners=new WeakMap(),selectionIntent=null,selectionRevision=0,selectedDocument=null
 let annotationOperation=Promise.resolve(),annotationRevision=-1,annotationTransfer=null
 function receiveAnnotations(command){
     const revision=command.revision??annotationRevision+1
@@ -165,7 +165,13 @@ function followAnnotationGeometry(activation){
     }
     update()
 }
-function userNavigation(){typographyWork.navigate();pinnedTypographyLocation=null;programmaticSelections=new WeakMap()}
+function userNavigation(event){
+    typographyWork.navigate();pinnedTypographyLocation=null
+    selectionIntent=null
+    ++selectionRevision
+    clearTimeout(selectionTimer)
+    if(event?.type==='pointerdown'||event?.type==='touchstart')selectionOwners.delete(event.currentTarget?.ownerDocument??event.currentTarget)
+}
 const focusDocuments=new WeakSet()
 function observePublicationFocus(doc,publication=null){
     if(focusDocuments.has(doc))return
@@ -199,7 +205,7 @@ function textAnchor(cfi,index){
 }
 let generation = 0, history = [], historyIndex = -1
 const colors = { yellow: '#f5d547', green: '#70c77d', blue: '#6ab7ed', pink: '#e997ba' }
-let selectionTimer, suppressSelectionUntil=0, navigatingPage=null, layingOut=false
+let selectionTimer, navigatingPage=null, layingOut=false
 function selectionRect(range, doc=document) {
     const frame=doc.defaultView?.frameElement,parent=frame?.getBoundingClientRect()
     const sx=parent&&frame.clientWidth?parent.width/frame.clientWidth:1,sy=parent&&frame.clientHeight?parent.height/frame.clientHeight:1
@@ -208,14 +214,43 @@ function selectionRect(range, doc=document) {
     const x=Math.max(0,rect.left),y=Math.max(0,rect.top)
     return {x,y,width:Math.max(1,Math.min(content.clientWidth,rect.right)-x),height:Math.max(1,Math.min(content.clientHeight,rect.bottom)-y)}
 }
+// DOM Ranges are live. Keep immutable endpoint values so moving one handle
+// of the same Range object immediately transfers ownership back to the user.
+function ownRange(doc,range,programmatic){
+    const {startContainer,startOffset,endContainer,endOffset}=range
+    selectionOwners.set(doc,{startContainer,startOffset,endContainer,endOffset,programmatic})
+}
+function sameEndpoints(a,b){
+    return a&&b&&a.startContainer===b.startContainer&&a.startOffset===b.startOffset&&
+        a.endContainer===b.endContainer&&a.endOffset===b.endOffset
+}
+function rangeOrigin(doc,range,index){
+    const intent=selectionIntent
+    if(intent&&intent.view===view&&intent.index===index&&intent.revision===selectionRevision){
+        if(sameEndpoints(range,intent.anchor(doc)))return true
+    }
+    const owner=selectionOwners.get(doc)
+    return !!sameEndpoints(owner,range)&&owner.programmatic===true
+}
+function dropSelection(doc){
+    selectionOwners.delete(doc)
+    if(selectedDocument&&selectedDocument!==doc)return
+    selectedDocument=null
+    selection=null
+    clearTimeout(selectionTimer)
+    emit('selection',{text:'',anchor:null})
+}
 function selected(data,range,doc=document,settle=true) {
-    // A restored search range or annotation jump must not replace the
-    // navigation controls. Geometry-only updates retain the original intent.
-    const programmatic=data.programmatic??(performance.now()<suppressSelectionUntil)
-    selection={...data,...(strings.confirmRegion?{programmatic}:{}),rect:selectionRect(range,doc)}
+    const programmatic=data.programmatic??rangeOrigin(doc,range,data.order)
+    ownRange(doc,range,programmatic)
+    selectedDocument=doc
+    const current=selection={...data,programmatic,rect:selectionRect(range,doc)}
     emit('selection',selection)
     clearTimeout(selectionTimer)
-    if(settle)selectionTimer=setTimeout(()=>{if(selection?.text&&performance.now()>suppressSelectionUntil)emit('selection',{...selection,settled:true})},450)
+    const revision=selectionRevision
+    if(settle&&!programmatic)selectionTimer=setTimeout(()=>{
+        if(selection===current&&current.text&&revision===selectionRevision)emit('selection',{...current,settled:true})
+    },450)
 }
 let selectionGeometryRevision=0
 function refreshSelectionGeometry(){
@@ -228,13 +263,18 @@ function refreshSelectionGeometry(){
         }
     }
     const documents=selection.note||pdf?[document]:getContents(view).map(part=>part.doc)
-    const doc=documents.find(doc=>{const value=doc.getSelection?.();return value?.rangeCount&&!value.isCollapsed})
+    const doc=documents.find(doc=>(!selectedDocument||doc===selectedDocument)&&hasRange(doc))
+    function hasRange(doc){const value=doc.getSelection?.();return value?.rangeCount&&!value.isCollapsed}
     const value=doc?.getSelection(),range=value?.rangeCount?value.getRangeAt(0):null
     if(!range?.startContainer.isConnected||value.toString()!==selection.text){
-        selection=null;clearTimeout(selectionTimer);emit('selection',{text:'',anchor:null});return
+        dropSelection(selectedDocument??document);return
     }
     // The durable source anchor stays byte-for-byte identical. Only native
     // presentation geometry changes, and resizing never opens its popover.
+    if(selectionOwners.has(doc)&&!sameEndpoints(selectionOwners.get(doc),range)){
+        if(!pdf&&!selection.note)reportEpubSelection(doc,getContents(view).find(part=>part.doc===doc).index)
+        return
+    }
     selected(selection,range,doc,false)
 }
 function scheduleSelectionGeometry(){
@@ -370,7 +410,8 @@ function safeDocument(data) {
     return new XMLSerializer().serializeToString(doc)
 }
 function reportEpubSelection(doc,index,settle=true){
-    const s=doc.getSelection();if(!s?.rangeCount||s.isCollapsed){selection=null;emit('selection',{text:'',anchor:null});return}
+    if(!getContents(view).some(part=>part.doc===doc&&part.index===index))return
+    const s=doc.getSelection();if(!s?.rangeCount||s.isCollapsed){dropSelection(doc);return}
     const range=s.getRangeAt(0),progress=view.getProgressOf(index,range)
     selected({text:s.toString(),anchor:textAnchor(view.getCFI(index,range),index),reference:progress.pageItem?.label?`${strings.printPage} ${progress.pageItem.label}`:progress.tocItem?.label??location.reference??'',order:index},range,doc,settle)
 }
@@ -378,7 +419,7 @@ function captureEpubSelections(){
     return (getContents(view)??[]).flatMap(({doc,index})=>{
         const s=doc?.getSelection();if(!s?.rangeCount||s.isCollapsed)return []
         const range=s.getRangeAt(0).cloneRange()
-        return [{doc,index,range,cfi:view.getCFI(index,range),backwards:s.anchorNode===range.endContainer&&s.anchorOffset===range.endOffset,anchor:s.anchorNode,anchorOffset:s.anchorOffset,focus:s.focusNode,focusOffset:s.focusOffset}]
+        return [{doc,index,range,programmatic:rangeOrigin(doc,range,index),cfi:view.getCFI(index,range),backwards:s.anchorNode===range.endContainer&&s.anchorOffset===range.endOffset,anchor:s.anchorNode,anchorOffset:s.anchorOffset,focus:s.focusNode,focusOffset:s.focusOffset}]
     })
 }
 function restoreEpubSelections(work){
@@ -393,10 +434,10 @@ function restoreEpubSelections(work){
             anchor=saved.backwards?range.endContainer:range.startContainer;anchorOffset=saved.backwards?range.endOffset:range.startOffset
             focus=saved.backwards?range.startContainer:range.endContainer;focusOffset=saved.backwards?range.startOffset:range.endOffset
         }
-        programmaticSelections.set(doc,range)
+        ownRange(doc,range,saved.programmatic)
         const s=doc.getSelection()
         // Selection mutation does not request native/WebView focus.
-        s.setBaseAndExtent(anchor,anchorOffset,focus,focusOffset)
+        if(!s.rangeCount||!sameEndpoints(s.getRangeAt(0),range))s.setBaseAndExtent(anchor,anchorOffset,focus,focusOffset)
         reportEpubSelection(doc,saved.index,false)
     }
 }
@@ -525,7 +566,7 @@ function setupComicPage(doc,index){
         const bounds=img.getBoundingClientRect(),x=Math.max(0,Math.min(1,(event.clientX-bounds.left)/bounds.width)),y=Math.max(0,Math.min(1,(event.clientY-bounds.top)/bounds.height)),[sx,sy]=state.start
         state.rect=[Math.min(sx,x),Math.min(sy,y),Math.abs(sx-x),Math.abs(sy-y)];paintRegions()
     })
-    img.addEventListener('pointerup',event=>{if(regionSelection?.pointer===event.pointerId){regionSelection.pointer=null;if(completedDrag(regionSelection,img.getBoundingClientRect()))return;try{normalizedRegion(regionSelection.rect);confirmRegion()}catch{}}})
+    img.addEventListener('pointerup',event=>{if(regionSelection?.pointer===event.pointerId){regionSelection.pointer=null;if(reviewEdit(regionSelection,img.getBoundingClientRect()))return;try{normalizedRegion(regionSelection.rect);confirmRegion()}catch{}}})
     img.addEventListener('pointercancel',event=>{if(regionSelection?.pointer===event.pointerId)cancelRegion()})
     doc.addEventListener('dragstart',e=>e.preventDefault())
     paintRegions()
@@ -707,7 +748,9 @@ async function paintAnnotationIndicators(){
             if(local?.height>0)rect=frameBox(part.doc,box(local.left,local.top,Math.max(1,local.width),local.height))
         }
         const bookmark=annotation.annotationKind==='bookmark'
-        const placed=region?regionIndicatorPosition(rect,regionViewport(),occupied):indicationPosition(rect,bookmark)
+        const touch=!!strings.confirmRegion
+        const placed=region?regionIndicatorPosition(rect,regionViewport(),occupied,touch?44:18)
+            :touch?touchIndicatorPosition(rect,regionViewport(),occupied,bookmark):indicationPosition(rect,bookmark)
         if(!placed)continue
         occupied.push(placed)
         owned.add(annotation.id)
@@ -731,10 +774,15 @@ async function paintAnnotationIndicators(){
             document.body.append(marker)
             annotationIndicators.set(annotation.id,marker)
         }
+        marker.classList.toggle('touch-indicator',touch)
         marker.classList.toggle('annotation-bookmark',bookmark)
         marker.disabled=region&&(visualRegionMode!=null||regionSelection!=null)
         marker.classList.toggle('has-annotation-note',annotation.hasNote===true)
-        marker.textContent=bookmark?'◆':annotation.hasNote?'✎':region?'□':'·'
+        const glyph=bookmark?'◆':annotation.hasNote?'✎':region?'□':'·'
+        if(touch){
+            marker.dataset.glyph=glyph
+            marker.textContent=''
+        }else marker.textContent=glyph
         const kind=bookmark?(strings.bookmark??'Bookmark'):region?(strings.region??'Region'):(strings.highlight??'Highlight')
         marker.setAttribute('aria-label',annotation.hasNote?`${kind}. ${strings.note??'Note'}`:kind)
         marker.style.setProperty('--annotation-color',colors[annotation.color]??colors.yellow)
@@ -797,6 +845,13 @@ function paintVisualRegions(){
     }
     for(const mark of current.values())mark.remove()
 }
+// Comic previews live inside the page document, outside reader.css.
+// Keep both edges visible against ink and paper without tinting the selection.
+function styleRegionPreview(mark){
+    if(!strings.confirmRegion)return
+    Object.assign(mark.style,{border:'3px solid white',
+        boxShadow:'0 0 0 2px #111, inset 0 0 0 1px #111, 0 0 0 120vmax #0005'})
+}
 // Only the touch host supplies these labels. A drag is a preview until
 // the same picker explicitly accepts it. Never persist viewport geometry.
 function reviewRegion(state,hint,confirm){
@@ -811,9 +866,17 @@ function reviewRegion(state,hint,confirm){
     cancel.onclick=cancelRegion
     save.onclick=()=>{if(!save.disabled&&(visualRegionMode===state||regionSelection===state))confirm()}
 }
-function completedDrag(state,bounds){
+function validReview(state,bounds){
+    return state.edited&&state.pointer==null&&bounds&&state.rect.every(Number.isFinite)&&
+        state.rect[2]*bounds.width>=8&&state.rect[3]*bounds.height>=8
+}
+function comicBounds(state){
+    return getContents(view).find(part=>part.index===state.index)?.doc.querySelector('img')?.getBoundingClientRect()
+}
+function reviewEdit(state,bounds){
     if(!state.save)return false
-    state.save.disabled=state.rect[2]*bounds.width<8||state.rect[3]*bounds.height<8
+    state.edited=true
+    state.save.disabled=!validReview(state,bounds)
     return true
 }
 function beginVisualRegion(request){
@@ -824,6 +887,7 @@ function beginVisualRegion(request){
     const viewport=toRelative(visible,target.bounds)
     const mark=document.createElement('div'),overlay=document.createElement('div')
     mark.className='visual-region-selection'
+    styleRegionPreview(mark)
     overlay.className='visual-region-picker'
     overlay.tabIndex=0
     overlay.setAttribute('aria-label',strings.regionInstructions??'Select a region')
@@ -865,7 +929,7 @@ function beginVisualRegion(request){
     overlay.addEventListener('pointerup',event=>{
         if(state.pointer!==event.pointerId)return
         state.pointer=null
-        if(!completedDrag(state,state.target.bounds))confirmVisualRegion()
+        if(!reviewEdit(state,state.target.bounds))confirmVisualRegion()
     })
     overlay.addEventListener('keydown',visualRegionKey)
     overlay.focus({preventScroll:true})
@@ -878,10 +942,11 @@ function refreshVisualSelection(){
     state.mark.hidden=!rect
     if(rect)placeRegion(state.mark,rect)
 }
-function cancelVisualRegion(){
+function cancelVisualRegion(confirmed=false){
     const state=visualRegionMode
     if(!state)return
     visualRegionMode=null
+    if(state.save&&confirmed!==true)emit('regionDismissed',{request:state.request})
     state.overlay.remove()
     state.hint.remove()
     scheduleVisualRegions()
@@ -896,12 +961,14 @@ function confirmVisualRegion(){
     if(!state)return
     const rect=intersection(toAbsolute(state.rect,state.target.bounds),state.target.visible)
     if(!rect||rect.width<2||rect.height<2)return
-    if(state.save?.disabled)return
+    if(state.save&&(state.save.disabled||!validReview(state,state.target.bounds)||rect.width<8||rect.height<8))return
     const current=currentVisualSelectionTarget(state)
     if(!current){cancelVisualRegion();return}
     const anchor=anchorForVisualRegion(current,toRelative(rect,current.bounds))
-    cancelVisualRegion()
-    emit('regionSelected',{anchor,request:state.request,text:'',reference:current.kind==='pdf-region'?pdfReference(current.page):`${strings.page} ${current.index+1}`})
+    cancelVisualRegion(true)
+    emit('regionSelected',{anchor,request:state.request,text:'',reference:current.kind==='pdf-region'?pdfReference(current.page):
+        current.kind==='illustration-region'&&location.anchor?.index===current.index&&location.reference
+            ?location.reference:`${strings.page} ${current.index+1}`})
 }
 function visualRegionKey(event){
     const state=visualRegionMode
@@ -910,6 +977,7 @@ function visualRegionKey(event){
     if(!['Escape','Enter','ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(key))return false
     event.preventDefault();event.stopPropagation()
     if(key==='Escape'){cancelVisualRegion();return true}
+    if(state.pointer!=null)return true
     if(key==='Enter'){confirmVisualRegion();return true}
     const axis=['ArrowLeft','ArrowRight'].includes(key)?0:1
     const increment=(event.ctrlKey?.001:.01)*(['ArrowLeft','ArrowUp'].includes(key)?-1:1)
@@ -919,12 +987,17 @@ function visualRegionKey(event){
     const rect=state.rect,min=bounds[axis],max=min+bounds[axis+2]
     if(event.shiftKey)rect[axis+2]=Math.max(.001,Math.min(max-rect[axis],rect[axis+2]+increment))
     else rect[axis]=Math.max(min,Math.min(max-rect[axis+2],rect[axis]+increment))
+    reviewEdit(state,state.target.bounds)
     refreshVisualSelection()
     return true
 }
 
 function beginRegion(request){
-    if(!isComic()){beginVisualRegion(request);return}
+    if(!isComic()){
+        beginVisualRegion(request)
+        if(strings.confirmRegion&&!visualRegionMode)emit('regionDismissed',{request})
+        return
+    }
     cancelRegion()
     const index=location.anchor?.page??0
     regionSelection={index,request,rect:[.25,.25,.5,.5]}
@@ -932,7 +1005,21 @@ function beginRegion(request){
     reviewRegion(regionSelection,hint,confirmRegion)
     document.body.append(hint);paintRegions();if(fixedLayout)fixedLayout.focus();else view.renderer.focusView()
 }
-function cancelRegion(){cancelVisualRegion();if(!regionSelection)return;regionSelection=null;document.querySelector('#region-hint')?.remove();paintRegions()}
+function cancelRegion(confirmed=false){
+    cancelVisualRegion()
+    if(!regionSelection)return
+    if(regionSelection.save&&confirmed!==true)emit('regionDismissed',{request:regionSelection.request})
+    regionSelection=null
+    document.querySelector('#region-hint')?.remove()
+    paintRegions()
+}
+function forwardedRegionKey(command){
+    const state=visualRegionMode??regionSelection
+    if(!state?.save||state.request!==command.request)return
+    const event={key:command.key,shiftKey:command.shiftKey,ctrlKey:command.ctrlKey,preventDefault(){},stopPropagation(){}}
+    if(visualRegionMode)visualRegionKey(event)
+    else regionKey(event)
+}
 function regionPopoverRect(mark,doc){
     const range=doc.createRange();range.selectNode(mark)
     const rect=selectionRect(range,doc)
@@ -942,19 +1029,21 @@ function regionPopoverRect(mark,doc){
 }
 function confirmRegion(){
     const state=regionSelection;if(!state)return
-    if(state.save?.disabled)return
+    if(state.save&&(state.save.disabled||!validReview(state,comicBounds(state))))return
     const region=normalizedRegion(state.rect).slice(),part=getContents(view).find(x=>x.index===state.index),mark=part?.doc.querySelector('[data-region-selection]')
     const rect=regionPopoverRect(mark??part.doc.querySelector('img'),part.doc),anchor=comicAnchor(view.book,state.index,{region})
-    cancelRegion();selection=null;emit('regionSelected',{anchor,request:state.request,text:'',reference:`${strings.page} ${state.index+1}`,rect})
+    cancelRegion(true);selection=null;emit('regionSelected',{anchor,request:state.request,text:'',reference:`${strings.page} ${state.index+1}`,rect})
 }
 function regionKey(event){
     if(!['Escape','Enter','ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key))return false
     event.preventDefault();event.stopPropagation()
     if(event.key==='Escape'){cancelRegion();return true}
+    if(regionSelection.pointer!=null)return true
     if(event.key==='Enter'){confirmRegion();return true}
     const rect=regionSelection.rect,step=event.ctrlKey ? .001 : .01,axis=['ArrowLeft','ArrowRight'].includes(event.key)?0:1,delta=['ArrowLeft','ArrowUp'].includes(event.key)?-step:step
     if(event.shiftKey)rect[axis+2]=Math.max(.001,Math.min(1-rect[axis],rect[axis+2]+delta))
     else rect[axis]=Math.max(0,Math.min(1-rect[axis+2],rect[axis]+delta))
+    if(regionSelection.save)reviewEdit(regionSelection,comicBounds(regionSelection))
     paintRegions();return true
 }
 function paintRegions(){
@@ -975,6 +1064,7 @@ function paintRegions(){
             mark.setAttribute('aria-hidden','true')
             if(annotation.id)mark.dataset.regionId=annotation.id;else mark.dataset.regionSelection='true'
             Object.assign(mark.style,{position:'absolute',boxSizing:'border-box',left:`${img.offsetLeft+x*img.clientWidth}px`,top:`${img.offsetTop+y*img.clientHeight}px`,width:`${w*img.clientWidth}px`,height:`${h*img.clientHeight}px`,border:`3px solid ${colors[annotation.color]??colors.yellow}`,background:'transparent',padding:'0',pointerEvents:'none'})
+            if(!annotation.id)styleRegionPreview(mark)
             doc.body.append(mark)
         }
     }
@@ -1017,10 +1107,7 @@ async function mountFoliate(book,config){
         }
         doc.addEventListener('selectionchange',()=>{
             if(typographyWork.active&&typographyWork.canRestore(typographyWork.active))return
-            const s=doc.getSelection(),expected=programmaticSelections.get(doc),range=s?.rangeCount?s.getRangeAt(0):null
-            const programmatic=expected&&range&&range.startContainer===expected.startContainer&&range.startOffset===expected.startOffset&&range.endContainer===expected.endContainer&&range.endOffset===expected.endOffset
-            programmaticSelections.delete(doc)
-            reportEpubSelection(doc,index,!programmatic)
+            if(view===publication)reportEpubSelection(doc,index)
         })
         doc.addEventListener('click',e=>{
             if(!doc.getSelection()?.isCollapsed)return
@@ -1102,7 +1189,7 @@ async function showFootnote(href,sourceIndex,selectedCFI,sourceLink=null){
     const overlayer=new Overlayer();overlayer.element.style.position='fixed';dialog.append(overlayer.element)
     const state={dialog,doc,index:resolved.index,overlayer,toCopy,drawn:new Set()}
     function changed(){
-        const s=document.getSelection();if(!s?.rangeCount||s.isCollapsed){if(selection?.note){selection=null;emit('selection',{anchor:null,text:''})}return}
+        const s=document.getSelection();if(!s?.rangeCount||s.isCollapsed){if(selection?.note){dropSelection(document)}return}
         const range=s.getRangeAt(0);if(!article.contains(range.commonAncestorContainer))return
         const mapped=doc.createRange(),start=originals.get(range.startContainer),end=originals.get(range.endContainer)
         mapped.setStart(start??root,start?range.startOffset:0);mapped.setEnd(end??root,end?range.endOffset:root.childNodes.length)
@@ -1119,7 +1206,7 @@ async function showFootnote(href,sourceIndex,selectedCFI,sourceLink=null){
         const blob=await view.book.loadBlob(path,view.book.resourceTypes?.get(path))
         if(blob){const url=URL.createObjectURL(blob);urls.push(url);img.src=url}
     }
-    const close=()=>{observer.disconnect();document.removeEventListener('selectionchange',changed);if(noteView===state)noteView=null;if(selection?.note){selection=null;emit('selection',{anchor:null,text:''})}for(const url of urls)URL.revokeObjectURL(url);dialog.remove()}
+    const close=()=>{observer.disconnect();document.removeEventListener('selectionchange',changed);if(noteView===state)noteView=null;if(selection?.note){dropSelection(document)}for(const url of urls)URL.revokeObjectURL(url);dialog.remove()}
     dialog.addEventListener('close',close);dialog.addEventListener('cancel',close)
     dialog.addEventListener('click',async e=>{
         const a=e.target.closest('a[href]')
@@ -1136,7 +1223,7 @@ async function showFootnote(href,sourceIndex,selectedCFI,sourceLink=null){
     })
     if(epoch!==noteGeneration){close();return}
     document.body.append(dialog);dialog.showModal();noteView=state;await paintNote()
-    if(selectedCFI){const resolved=await view.resolveNavigation(selectedCFI),range=toCopy(resolved.anchor(doc));if(range){suppressSelectionUntil=performance.now()+600;const s=document.getSelection();s.removeAllRanges();s.addRange(range)}}
+    if(selectedCFI){const resolved=await view.resolveNavigation(selectedCFI),range=toCopy(resolved.anchor(doc));if(range){ownRange(document,range,true);const s=document.getSelection();s.removeAllRanges();s.addRange(range)}}
 }
 async function followFootnoteLink(href,sourceIndex,sourceLink,publication,epoch,ownerSession){
     const current=()=>publication===view&&ownerSession===session&&epoch===noteGeneration
@@ -1174,13 +1261,52 @@ function epubNavigation(anchor){
     // Such a durable location has no in-document range for CFI.toRange().
     return (parsed.parent??parsed).length>1?resolved:{index:anchor.index??resolved.index}
 }
+// Foliate replaces the current iframe before the next chapter loads. On
+// iPad, retain the outgoing pixels for the replacement, without animating
+// or adding a second document. Navigation remains independent of capture.
+async function turnChapter(navigate){
+    if(!strings.confirmRegion||fixedLayout||!view||!document.startViewTransition||
+        document.visibilityState!=='visible')return navigate()
+    const publication=view,owner=session,revision=selectionRevision
+    let work
+    const update=()=>work??=Promise.resolve().then(()=>{
+        if(view===publication&&session===owner&&revision===selectionRevision)return navigate()
+    })
+    let transition
+    try{transition=document.startViewTransition(update)}
+    catch{return update()}
+    // A resize, hidden view or newer transition can skip capture. WebKit
+    // still runs the update callback. Never repeat a failed navigation.
+    transition.ready.catch(()=>{})
+    transition.finished.catch(()=>{})
+    const release=setTimeout(()=>transition.skipTransition(),450)
+    try{await transition.updateCallbackDone}finally{clearTimeout(release)}
+}
+function epubHistory(direction){
+    const publication=view
+    if(!strings.confirmRegion||!document.startViewTransition)return publication.history[direction]()
+    return turnChapter(async()=>{
+        // History dispatches popstate synchronously. Listen for the resulting
+        // renderer relocation, and release the listener even at a history edge.
+        if(!(direction==='back'?publication.history.canGoBack:publication.history.canGoForward))return
+        let release
+        const relocated=new Promise(resolve=>{release=resolve})
+        publication.addEventListener('relocate',release,{once:true})
+        const fallback=setTimeout(release,450)
+        try{publication.history[direction]();await relocated}
+        finally{clearTimeout(fallback);publication.removeEventListener('relocate',release)}
+    })
+}
 async function gotoEpub(anchor){
     view.book?.takeLoadError?.()
     if(isComic()){if(anchor.pageId&&view.book.sections[anchor.page]?.pageId!==anchor.pageId)throw Error('Comic page identity does not match');await fixedLayout.goTo({index:anchor.page??anchor.index??Number(anchor.href)},{preferences:prefs});await verifyComicPage();restoreComicPosition(anchor);paintRegions();return}
     const target=anchor.cfi??anchor.href??(anchor.fraction!=null?{fraction:anchor.fraction}:anchor.index)
     if(!anchor.cfi){
         if(fixedLayout){await fixedLayout.goTo(await view.resolveNavigation(target),{preferences:prefs});return}
-        const resolved=await view.goTo(target);if(!resolved)throw view.book?.takeLoadError?.()??Error(strings.navigationInterrupted);return
+        return turnChapter(async()=>{
+            const resolved=await view.goTo(target)
+            if(!resolved)throw view.book?.takeLoadError?.()??Error(strings.navigationInterrupted)
+        })
     }
     const resolved=epubNavigation(anchor)
     if(!resolved.anchor){
@@ -1188,7 +1314,9 @@ async function gotoEpub(anchor){
         else if(!await view.goTo(resolved.index))throw view.book?.takeLoadError?.()??Error(strings.navigationInterrupted)
         return
     }
+    const sourceView=view,revision=selectionRevision
     const original=await view.book.sections[resolved.index].createDocument()
+    if(view!==sourceView||revision!==selectionRevision)return
     const doc=new DOMParser().parseFromString(safeDocument(new XMLSerializer().serializeToString(original)),'application/xhtml+xml'),range=resolved.anchor(doc)
     let node=range.startContainer.nodeType===Node.ELEMENT_NODE?range.startContainer:range.startContainer.parentElement
     for(;node;node=node.parentElement){const type=node.getAttributeNS('http://www.idpf.org/2007/ops','type')??node.getAttribute('epub:type')??'',role=node.getAttribute('role')
@@ -1196,16 +1324,19 @@ async function gotoEpub(anchor){
             const note=doc.createRange();note.selectNodeContents(node);await showFootnote(view.getCFI(resolved.index,note),location.anchor?.index??0,target);return
         }
     }
-    suppressSelectionUntil=performance.now()+600
-    if(fixedLayout)await fixedLayout.goTo(resolved,{select:true,preferences:prefs});else{
-        await view.select(target)
-        const failure=view.book?.takeLoadError?.();if(failure)throw failure
-    }
-    // Returning from a note can leave the same range selected in its original
-    // iframe, so the browser emits no new selectionchange. Synchronize native
-    // actions and text assistance without opening a selection popover.
-    const selectedDocument=getContents(view).find(part=>part.index===resolved.index)?.doc
-    if(selectedDocument)reportEpubSelection(selectedDocument,resolved.index,false)
+    // Resolve against the live section, including selectionchange events
+    // delivered before the asynchronous Foliate navigation returns.
+    const intent=selectionIntent={view,index:resolved.index,anchor:resolved.anchor,revision}
+    try{
+        if(fixedLayout)await fixedLayout.goTo(resolved,{select:true,preferences:prefs})
+        else{
+            await view.select(target)
+            const failure=sourceView.book?.takeLoadError?.();if(failure)throw failure
+        }
+        if(intent!==selectionIntent||view!==sourceView||revision!==selectionRevision)return
+        const part=getContents(view).find(part=>part.index===resolved.index)
+        if(part)reportEpubSelection(part.doc,resolved.index,false)
+    }finally{if(selectionIntent===intent)selectionIntent=null}
 }
 async function paintEpub(){
     if(!view)return
@@ -1511,7 +1642,7 @@ function clearPdfSelection(){
     // Superseded ranges can remain connected while navigation waits. They
     // must not become eligible for capture as a new geometry selection.
     document.getSelection()?.removeAllRanges?.()
-    selection=null;emit('selection',{text:'',anchor:null})
+    dropSelection(document)
 }
 function rememberPdfSelection(){
     pdfSelections??=new PdfSelectionMemory({document,content,getOwner:()=>pdfSelectionOwner,getPages:()=>pages,
@@ -1696,7 +1827,6 @@ async function gotoPdf(anchor,epoch=layoutGeneration){
     // document destinations retain their reading inset.
     content.scrollLeft=point?Math.max(0,p.element.offsetLeft+point[0]-(anchor.y==null?content.clientWidth*.25:0)):0
     content.scrollTop=p.element.offsetTop+Math.max(0,top)
-    suppressSelectionUntil=performance.now()+600
     if(anchor.textOffset!=null)selectPdfText(index,anchor.textOffset,anchor.textLength??1)
     else if(anchor.segments?.length)selectPdfText(index,anchor.segments[0].start,anchor.segments[0].length??anchor.segments[0].text?.length??1)
     reportLocation({anchor:pdfAnchor(index,Math.max(0,content.scrollTop-p.element.offsetTop)/p.element.offsetHeight),progress:(index+1)/pdf.numPages,reference:pdfReference(index),text:p.text??'',chapter:'',tocHref:pdfTocHref(index),tocId:pdfTocId(anchor),noText:p.text!=null&&!p.text.trim()});navigatingPage=null;return true
@@ -1714,12 +1844,12 @@ function selectPdfText(index,start,length){
         if(!found&&start<=end){range.setStart(node,Math.max(0,start-offset));found=true}
         if(found&&start+length<=end){range.setEnd(node,Math.max(0,start+length-offset));break}offset=end
     }
-    if(found){const selected=document.getSelection();selected.removeAllRanges();selected.addRange(range);const rect=range.getBoundingClientRect();content.scrollTop+=rect.top-content.getBoundingClientRect().top-content.clientHeight*.35}
+    if(found){ownRange(document,range,true);const selected=document.getSelection();selected.removeAllRanges();selected.addRange(range);const rect=range.getBoundingClientRect();content.scrollTop+=rect.top-content.getBoundingClientRect().top-content.clientHeight*.35}
 }
 function pdfSelection(){
     const s=document.getSelection();if(!s?.rangeCount||s.isCollapsed){
         if(pdfSelections?.hasSelection&&(pdfSelections.ownsPending||pdfGeometryMayCollapse||pdfLayoutPaused))return
-        invalidatePdfSelection();selection=null;emit('selection',{text:'',anchor:null});return
+        invalidatePdfSelection();dropSelection(document);return
     }
     if(pdfSelections?.expectedSelection(s))return
     invalidatePdfSelection()
@@ -1818,6 +1948,7 @@ function keys(event) {
     if (isTextInput(event) || event.isComposing) return
     const doc = event.currentTarget
     if (doc !== document && (!view || !getContents(view).some(part => part.doc === doc))) return
+    if(event.key==='Enter'&&event.target?.closest?.('#region-hint button'))return
     if (visualRegionMode && visualRegionKey(event)) return
     if (regionSelection && regionKey(event)) return
 
@@ -1826,6 +1957,7 @@ function keys(event) {
         dialogOpen: !!document.querySelector('dialog[open]'),
     })
     if (!action) return
+    if(action==='extend')selectionOwners.delete(doc)
     if (action !== 'comicEdge' && isNavigationKey(event.key)) userNavigation()
     if (action === 'native') return
     event.preventDefault()
@@ -1989,8 +2121,9 @@ async function dispatchCommand(c){
     }
     case 'watchAnnotation':followAnnotationGeometry(c.activation);break
     case 'unwatchAnnotation':stopAnnotationGeometry(c.activation);break
-    case 'open':stopAnnotationGeometry();cancelVisualRegion();regionAvailability=null;await annotationOperation;cacheFailureReported=false;activeFormat=c.format;annotations=c.annotations??annotations;typography=noTypography;theme(c.chrome??{});strings=c.labels??{};content.className='loading';content.textContent=strings.loadingBook??'';content.setAttribute('aria-busy','true');content.setAttribute('aria-label',c.title??'');prefs=c.appearance??{};if(c.format==='pdf'){if(await openPdf(c)===false)return}else if(['epub','fb2','cbz','cbr'].includes(c.format))await openFoliate(c);else throw Error('Unsupported publication format');content.removeAttribute('aria-busy');emit('opened',{typography});break
+    case 'open':selectionOwners=new WeakMap();selectedDocument=null;selectionIntent=null;++selectionRevision;selection=null;stopAnnotationGeometry();cancelVisualRegion();regionAvailability=null;await annotationOperation;cacheFailureReported=false;activeFormat=c.format;annotations=c.annotations??annotations;typography=noTypography;theme(c.chrome??{});strings=c.labels??{};content.className='loading';content.textContent=strings.loadingBook??'';content.setAttribute('aria-busy','true');content.setAttribute('aria-label',c.title??'');prefs=c.appearance??{};if(c.format==='pdf'){if(await openPdf(c)===false)return}else if(['epub','fb2','cbz','cbr'].includes(c.format))await openFoliate(c);else throw Error('Unsupported publication format');content.removeAttribute('aria-busy');emit('opened',{typography});break
     case 'beginRegion':beginRegion(c.request);break
+    case 'regionKey':forwardedRegionKey(c);break
     case 'chrome':theme(c.value);break
     case 'cancelAppearance':{
         const operation=cancelAppearance();appearanceOperation=operation.then(()=>true,()=>false)
@@ -2013,8 +2146,8 @@ async function dispatchCommand(c){
             clearTimeout(selectionTimer)
             const documents=selection?.note?[document]:getContents(view).map(part=>part.doc)
             for(const doc of documents)doc.getSelection()?.removeAllRanges()
-            selection=null
-            emit('selection',{text:'',anchor:null})
+            selectionIntent=null;++selectionRevision
+            dropSelection(selectedDocument??document)
         }
         break
     case 'speaking':if(c.anchor==null){for(const cancel of pdfResumeWaiters)cancel(false);pdfResumeWaiters.clear()}spokenAnchor=c.anchor;await paintSpeaking();break
@@ -2059,8 +2192,8 @@ async function dispatchCommand(c){
         if(c.request!=null&&owner===session)emit('navigationResult',{request:c.request})
         return true
     }
-    case 'back':if(fixedLayout){if(historyIndex>0){const target=historyIndex-1;await gotoEpub(history[target]);historyIndex=target;reportNavigation()}}else if(view)view.history.back();else if(historyIndex>0){historyIndex--;await gotoPdf(history[historyIndex])}break
-    case 'forward':if(fixedLayout){if(historyIndex<history.length-1){const target=historyIndex+1;await gotoEpub(history[target]);historyIndex=target;reportNavigation()}}else if(view)view.history.forward();else if(historyIndex<history.length-1){historyIndex++;await gotoPdf(history[historyIndex])}break
+    case 'back':if(fixedLayout){if(historyIndex>0){const target=historyIndex-1;await gotoEpub(history[target]);historyIndex=target;reportNavigation()}}else if(view)await epubHistory('back');else if(historyIndex>0){historyIndex--;await gotoPdf(history[historyIndex])}break
+    case 'forward':if(fixedLayout){if(historyIndex<history.length-1){const target=historyIndex+1;await gotoEpub(history[target]);historyIndex=target;reportNavigation()}}else if(view)await epubHistory('forward');else if(historyIndex<history.length-1){historyIndex++;await gotoPdf(history[historyIndex])}break
     case 'search':await requestSearch(c.query,c.queryId,c.offset,c.limit);break
     case 'cancelSearch':if(acceptSearchCommand(c.queryId,false)){generation++;view?.clearSearch()}break
     case 'annotations':await receiveAnnotations(c);break
@@ -2117,4 +2250,4 @@ window.busybooks={dispatch,contents:()=>getContents(view)};emit('ready')
 
 // Application appearance is resolved in Flutter, including system changes.
 
-window.addEventListener?.('pagehide',()=>{generation++;selectionGeometryRevision++;invalidatePdfSelection();pdfSelectionOwner=null;thumbnailEpoch++;for(const task of thumbnailTasks.values())task.cancel();cancelRegion();view?.close();view?.book?.destroy?.();pdf?.destroy()},{once:true})
+window.addEventListener?.('pagehide',()=>{generation++;selectionIntent=null;selectionRevision++;selectionGeometryRevision++;invalidatePdfSelection();pdfSelectionOwner=null;thumbnailEpoch++;for(const task of thumbnailTasks.values())task.cancel();cancelRegion();view?.close();view?.book?.destroy?.();pdf?.destroy()},{once:true})

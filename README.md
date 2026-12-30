@@ -23,17 +23,22 @@ on iPad. The new reading workspace is still undergoing qualification.
 - Use Appearance or View Options to adjust a book. Look under More Actions
   in narrow windows. Text size and typeface affect the publication. Change
   interface text size in iPad settings. Page controls depend on the format.
-- Press and hold a word, then move the selection handles. Use the controls
-  below the book to highlight, choose a color, copy, search or look up the
-  passage. Scroll the strip sideways to reach more actions. BusyBooks asks
-  before sending a lookup to Wiktionary.
+- Press and hold a word and drag the native selection handles. Tap a colored
+  circle below the book to highlight the selection. Use the magnifier to
+  search the book or the book icon for English Wiktionary. BusyBooks asks
+  before an online lookup. Copy and system Look Up stay in the iPad edit menu.
 - Tap the bookmark beside Search to mark the current location. To mark part
   of a supported page or image, choose **More Actions → Add Region**, drag
-  across the area, check the outline and tap **Save** or **Cancel**.
+  across the area, check the outline and tap **Save** or **Cancel**. With a
+  keyboard, press ⇧⌘R to start, arrows to move, Shift+Arrow to resize, Enter to
+  save and Escape to cancel. Tap **Annotations** in the **Region saved**
+  message to find the new region. In a reflowable book, the region stays
+  within the illustration.
 - Tap an annotation or its sidebar row to read a note. Choose **Add Note**
   or **Edit Note** to write. Edits save as you type. If saving fails, use
-  **Retry** or **Discard** before leaving. **Delete Note** keeps the mark.
-  **Delete Annotation** removes the mark and its note.
+  **Retry** or **Discard** before leaving. Tap a color circle to change the
+  mark. Open **More Actions** in the note for **Delete Note**, which keeps
+  the mark, or **Delete Annotation**, which removes the mark and its note.
 - With a keyboard, use ⌘O to open, ⌘F to search and ⌘C to copy a selection.
   Page Up and Page Down navigate the focused publication. Escape closes
   temporary controls or leaves editing.
@@ -143,9 +148,8 @@ dart run tools/move_volume_probe.dart /path/on/first/filesystem /path/on/second/
 ```
 
 See [development tools](tools/README.md) for native checks, fixture generation
-and optional memory/performance probes. Keep local execution evidence in
-`evidence/`, generated test output in `test-results/`, and automated logs in CI
-artifacts. Selected release qualification records can accompany a release.
+and optional memory/performance probes. Keep local qualification runs outside
+the checkout. CI stores automated results as job artifacts.
 
 Current data lives in `reading-data.sqlite`; backups contain reading data and
 references, excluding original books. Historical `library.sqlite` files and

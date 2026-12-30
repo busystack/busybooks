@@ -462,6 +462,11 @@ class _BusyBooksAppState extends ConsumerState<BusyBooksApp> {
         BusyBooksCommandIds.previous: const BusyBooksKeyBinding(
           LogicalKeyboardKey.pageUp,
         ),
+        BusyBooksCommandIds.addRegion: const BusyBooksKeyBinding(
+          LogicalKeyboardKey.keyR,
+          shift: true,
+          meta: true,
+        ),
         BusyBooksCommandIds.bookmark: const BusyBooksKeyBinding(
           LogicalKeyboardKey.keyB,
           meta: true,

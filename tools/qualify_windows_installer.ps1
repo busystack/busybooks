@@ -2,7 +2,8 @@ param([Parameter(Mandatory=$true)][string]$Installer)
 $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
 $Installer = (Resolve-Path $Installer).Path
-$evidence = Join-Path $PWD 'build/release/windows'
+$evidence = python tools/qualification_output.py windows
+if ($LASTEXITCODE -ne 0) { throw 'Invalid qualification output directory' }
 $staging = Join-Path $PWD 'build/distributions/windows'
 $destination = Join-Path $env:RUNNER_TEMP 'busybooks-installed'
 function Invoke-Installer([string]$File, [string[]]$Arguments) {

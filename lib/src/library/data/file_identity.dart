@@ -13,6 +13,7 @@ String fileInstance(String path) => _instance(path, directory: false);
 String directoryInstance(String path) => _instance(path, directory: true);
 
 String _instance(String path, {required bool directory}) {
+  if (Platform.isMacOS) return _macInstance(path, directory: directory);
   if (Platform.isIOS) return iPadInstance(path, directory: directory);
   if (Platform.isLinux) {
     final libc = DynamicLibrary.open('libc.so.6');
@@ -54,6 +55,47 @@ String _instance(String path, {required bool directory}) {
   }
   throw UnsupportedError('Unsupported file identity platform');
 }
+
+// Darwin getattrlist returns a four-byte length followed by the requested
+// attributes in bitmap order, packed to four-byte boundaries (sys/attr.h).
+// The macOS Flutter test host does not link the iPad Runner's ObjC helpers.
+final _getAttributes = DynamicLibrary.process()
+    .lookupFunction<
+      Int32 Function(
+        Pointer<Utf8>,
+        Pointer<Uint32>,
+        Pointer<Uint8>,
+        Size,
+        Uint32,
+      ),
+      int Function(Pointer<Utf8>, Pointer<Uint32>, Pointer<Uint8>, int, int)
+    >('getattrlist');
+
+String _macInstance(String path, {required bool directory}) => using((arena) {
+  const device = 0x2, objectType = 0x8, fileId = 0x02000000;
+  const noFollow = 1, regularFile = 1, folder = 2;
+  final attributes = arena<Uint32>(6);
+  attributes.cast<Uint16>()[0] = 5; // ATTR_BIT_MAP_COUNT
+  attributes[1] = device | objectType | fileId;
+  final output = arena<Uint8>(20);
+  final result = _getAttributes(
+    path.toNativeUtf8(allocator: arena),
+    attributes,
+    output,
+    20,
+    noFollow,
+  );
+  final data = output.asTypedList(20).buffer.asByteData();
+  if (result != 0 ||
+      data.getUint32(0, Endian.host) != 20 ||
+      data.getUint32(8, Endian.host) != (directory ? folder : regularFile)) {
+    throw FileSystemException(
+      'Cannot identify physical publication path',
+      path,
+    );
+  }
+  return 'macos:${data.getUint32(4, Endian.host)}:${data.getUint64(12, Endian.host)}';
+});
 
 void syncDirectory(String directory) {
   if (!Platform.isLinux) return;

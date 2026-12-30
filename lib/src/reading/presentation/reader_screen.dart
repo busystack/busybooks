@@ -78,6 +78,28 @@ class _ReadingContentState extends ConsumerState<ReadingContent> {
           widget.active &&
           widget.visible &&
           ModalRoute.of(context)?.isCurrent == true) {
+        // The controller forwards this event only after validating the
+        // request, anchor and session and awaiting the annotation write.
+        if (event['type'] == 'regionSelected' &&
+            event['session'] == _reader.sessionId) {
+          final session = _reader.sessionId;
+          final l = context.l10n;
+          BusyBooksToastOverlay.show(
+            context,
+            message: l.regionSaved,
+            actionLabel: l.annotations,
+            onAction: () {
+              if (!mounted ||
+                  _reader.sessionId != session ||
+                  _reader.stateBookId != widget.id ||
+                  ModalRoute.of(context)?.isCurrent != true) {
+                return;
+              }
+              BusyBooksCommandRegistryScope.read(context)
+                  ?.execute(BusyBooksCommandIds.annotations);
+            },
+          );
+        }
         if (event['type'] == 'key' && !busyBooksTextInputComposing()) {
           if (event['key'] == 'Escape' && event['isComposing'] != true) {
             if (ref.read(bookSearchSessionProvider).active) {
@@ -360,19 +382,42 @@ class _ReadingContentState extends ConsumerState<ReadingContent> {
         }
       });
     }
-    ref.listen(annotationDraftsProvider, (_, _) {
-      unawaited(_annotationPopover.refresh());
-    });
-    final state = ref.watch(readerControllerProvider),
-        workspace = ref.watch(workspaceControllerProvider);
-    final book = workspace.bookById(widget.id), l = context.l10n;
+    if (!isIPad) {
+      ref.listen(annotationDraftsProvider, (_, _) {
+        unawaited(_annotationPopover.refresh());
+      });
+    }
+    ref.watch(
+      readerControllerProvider.select(
+        (s) => (
+          s.bookId,
+          s.error,
+          s.errorKind,
+          s.ready,
+          s.phase,
+          s.panel,
+          s.failures,
+        ),
+      ),
+    );
+    final state = ref.read(readerControllerProvider);
+    final (book, loading, progress) = ref.watch(
+      workspaceControllerProvider.select(
+        (s) => (s.bookById(widget.id), s.loading, s.progress.fraction),
+      ),
+    );
+    final l = context.l10n;
     final error = state.bookId == widget.id && state.error != null;
     final openingFailed =
         state.failures[ReaderOperation.open]?.destination == widget.id;
-    final drafts = ref.watch(annotationDraftsProvider);
-    final noteFailure = drafts.drafts.entries.any(
-      (e) =>
-          e.value.error != null && drafts.sources[e.key]?.bookId == widget.id,
+    final noteFailure = ref.watch(
+      annotationDraftsProvider.select(
+        (drafts) => drafts.drafts.entries.any(
+          (e) =>
+              e.value.error != null &&
+              drafts.sources[e.key]?.bookId == widget.id,
+        ),
+      ),
     );
     return LayoutBuilder(
       builder: (context, constraints) => Column(
@@ -487,11 +532,11 @@ class _ReadingContentState extends ConsumerState<ReadingContent> {
                           children: [
                             const YaruCircularProgressIndicator(),
                             const SizedBox(height: BusyBooksSpacing.lg),
-                            if (workspace.loading)
+                            if (loading)
                               SizedBox(
                                 width: 300,
                                 child: YaruLinearProgressIndicator(
-                                  value: workspace.progress.fraction,
+                                  value: progress,
                                 ),
                               ),
                             Text(
@@ -795,7 +840,11 @@ class _NativeReaderSurfaceState extends ConsumerState<NativeReaderSurface>
   Widget build(BuildContext context) {
     final colors = BusyBooksSurfaceColors.of(context),
         theme = Theme.of(context);
-    final readerState = ref.watch(readerControllerProvider);
+    final readerState = ref.watch(
+      readerControllerProvider.select(
+        (s) => (surfaceVisible: s.surfaceVisible, modalFrame: s.modalFrame),
+      ),
+    );
     // Flutter's Wayland subsurface is above the GTK parent buffer. Leave
     // these pixels to the existing native reader and its annotation editor.
     final showNativeContent =

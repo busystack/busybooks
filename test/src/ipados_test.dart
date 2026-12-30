@@ -63,7 +63,25 @@ void main() {
       );
       expect(await File(backup.path).readAsString(), '{broken');
       expect((await JsonFileLocalSettingsStore(path).load())['theme'], 'light');
-      if (Platform.isIOS || Platform.isMacOS) {
+      if (Platform.isMacOS) {
+        final current = await file.readAsBytes();
+        await expectLater(
+          const AtomicFileWriter().writeBytes(path, [0], overwrite: false),
+          throwsA(isA<AtomicFileAlreadyExistsException>()),
+        );
+        expect(await file.readAsBytes(), current);
+        await const AtomicFileWriter().writeBytes(
+          path,
+          [1],
+          overwrite: true,
+          acceptReplaced: (old) async {
+            expect(await File(old).readAsBytes(), current);
+            return true;
+          },
+        );
+        expect(await file.readAsBytes(), [1]);
+      }
+      if (Platform.isIOS) {
         await expectLater(
           const AtomicFileWriter().writeBytes(path, [0], overwrite: false),
           throwsUnsupportedError,
@@ -212,6 +230,11 @@ void main() {
         expect(find.byType(WindowsWindowHost), findsNothing);
         expect(find.byKey(const ValueKey('welcome-open-book')), findsOneWidget);
         expect(registry[BusyBooksCommandIds.open]?.canExecute, isTrue);
+        final region = registry[BusyBooksCommandIds.addRegion]!;
+        expect(region.canExecute, isFalse);
+        final binding = region.shortcut!.activator as SingleActivator;
+        expect(binding.trigger, LogicalKeyboardKey.keyR);
+        expect(binding.meta && binding.shift, isTrue);
         final router = scope.read(appRouterProvider);
         const files = MethodChannel('io.busystack.busybooks/documents');
         final messenger = tester.binding.defaultBinaryMessenger;

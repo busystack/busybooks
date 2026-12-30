@@ -1,7 +1,8 @@
 # Verify hosted prerequisites and obtain the exact official runtime variants.
 $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
-$evidence = Join-Path $PWD 'build/release/windows'
+$evidence = python tools/qualification_output.py windows
+if ($LASTEXITCODE -ne 0) { throw 'Invalid qualification output directory' }
 New-Item -ItemType Directory -Force $evidence | Out-Null
 $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
 if (!(Test-Path $vswhere)) { throw 'Official Visual Studio Installer/vswhere is required' }

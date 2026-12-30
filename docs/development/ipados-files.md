@@ -136,38 +136,6 @@ flutter build ios --release --no-codesign --no-pub
   identical bytes. Check interrupted preparation, a locked profile, an
   unavailable grant and an interrupted staging directory in disposable tests.
 - Confirm the original hashes, SQLite integrity and foreign keys, absence of
-  staging paths in locations and an empty staging directory. Keep evidence
-  under ignored `evidence/ipados/milestone3/`. Record provider availability
+  staging paths in locations and an empty staging directory. Keep results
+  outside the checkout. Record provider availability
   separately. Omit credentials, personal file names and signing details.
-
-## Qualification on 2026-12-29
-
-The normal app opened external fixtures from **On My iPad** on an 11-inch
-iPad Pro running 26.7.3 and on iPad A16 and 13-inch iPad Pro M5 simulators
-running 27.3. A PDF reopened from Recent at the same page reference and
-point after termination. An EPUB reopened through its collection at print
-page 18. Files launched the app and supplied a second publication to the
-running scene. Hardware used a development-signed ARM64 Release build.
-
-On hardware, the signed app advanced the PDF from page 5 to 6 and retained
-page 6 through backgrounding and termination. The SQLite anchors matched
-across the cold launch, including PDF object 24, generation 0 and point
-[0, 800]. A CBZ rename retained page 2 and transferred the active grant.
-Deleting the test copy exposed a readable bookmark in Recently Deleted.
-After the fix, reopening offered Locate Book. The app rejected a different
-CBZ, accepted matching bytes and restored the same page ID after termination.
-Different bytes at the old filename triggered the changed-content dialog
-and left the original reading position intact.
-
-In a second deletion test the reader was open when Files removed a long
-CBZ copy. On resume the reader disabled navigation, offered Retry and
-Locate Book, and returned to page 2 when given the matching original.
-Cancelling an EPUB open returned to the collection and the next PDF stayed
-open. Simulator checks also covered a 950 MiB interrupted read and an
-invalid stored authorization.
-
-Live revocation by a remote provider remains unverified.
-iCloud Drive was disabled, Nextcloud requested an update in its main app,
-and Files did not allow the OneDrive fixture transfer.
-See the local `evidence/ipados/milestone3/report.md` for per-target results,
-diagnostic logs and screenshots.

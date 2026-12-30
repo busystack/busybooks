@@ -272,6 +272,42 @@ class ReaderController extends Notifier<ReaderState>
   );
 
   Future<void> beginRegion() => _marks.beginRegion();
+  // A Flutter toolbar can retain first responder after opening a preview.
+  // Forward only keys delivered to Flutter, scoped to that same preview.
+  bool handleRegionKey(
+    KeyEvent event, {
+    required bool shift,
+    required bool control,
+  }) {
+    final request = _marks.regionRequest;
+    if (!isIPad || request == null || event is KeyUpEvent) return false;
+    final key = switch (event.logicalKey) {
+      LogicalKeyboardKey.arrowDown => 'ArrowDown',
+      LogicalKeyboardKey.arrowRight => 'ArrowRight',
+      LogicalKeyboardKey.arrowLeft => 'ArrowLeft',
+      LogicalKeyboardKey.arrowUp => 'ArrowUp',
+      LogicalKeyboardKey.enter || LogicalKeyboardKey.numpadEnter => 'Enter',
+      LogicalKeyboardKey.escape => 'Escape',
+      _ => null,
+    };
+    if (key == null) return false;
+    if (event is KeyDownEvent || key.startsWith('Arrow')) {
+      unawaited(
+        _send(
+          'regionKey',
+          {
+            'request': request,
+            'key': key,
+            'shiftKey': shift,
+            'ctrlKey': control,
+          },
+          isCurrent: () => _marks.regionRequest == request,
+        ).catchError((Object _) {}),
+      );
+    }
+    return true;
+  }
+
   String get highlightColor => _marks.highlightColor;
   void _bookmarkChanged() => state = state.copy(
     bookmarkPending: _marks.pendingAt(state.bookId, state.location),
@@ -859,6 +895,9 @@ class ReaderController extends Notifier<ReaderState>
         if (event['available'] is bool) {
           state = state.copy(regionAvailable: event['available'] as bool);
         }
+      case 'regionDismissed':
+        _marks.dismissRegion(event['request']);
+        return;
       case 'regionSelected':
         if (!await _marks.acceptRegion(event)) return;
       case 'selection':

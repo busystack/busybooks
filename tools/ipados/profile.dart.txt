@@ -1,0 +1,29 @@
+import 'dart:async';
+import 'dart:developer';
+import 'dart:io';
+import 'dart:ui';
+import 'package:flutter/widgets.dart';
+import 'package:path_provider/path_provider.dart';
+
+final pending = <String>[];
+int get now => DateTime.now().microsecondsSinceEpoch;
+void recordMetric(String name, [int duration = 0]) {
+  Timeline.instantSync('Reader.$name', arguments: {'durationUs': duration});
+  pending.add('$now,$name,$duration');
+}
+Future<void> startMeasurements() async {
+  final file = File('${(await getTemporaryDirectory()).path}/reader-profile.csv');
+  await file.writeAsString('time_us,event,value,vsync_overhead_us,build_us,raster_us,total_us\n');
+  final sink = file.openWrite(mode: FileMode.append);
+  recordMetric('refresh', PlatformDispatcher.instance.views.first.display.refreshRate.round());
+  WidgetsBinding.instance.addTimingsCallback((frames) {
+    for (final frame in frames) {
+      pending.add('${frame.timestampInMicroseconds(FramePhase.rasterFinishWallTime)},frame,${frame.frameNumber},${frame.vsyncOverhead.inMicroseconds},${frame.buildDuration.inMicroseconds},${frame.rasterDuration.inMicroseconds},${frame.totalSpan.inMicroseconds}');
+    }
+  });
+  Timer.periodic(const Duration(milliseconds: 250), (_) {
+    pending.add('$now,rss,${ProcessInfo.currentRss}');
+    sink.writeln(pending.join('\n'));
+    pending.clear();
+  });
+}

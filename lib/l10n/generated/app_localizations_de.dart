@@ -1107,8 +1107,11 @@ class AppLocalizationsDe extends AppLocalizations {
   String get directionRtl => 'Von rechts nach links';
 
   @override
+  String get regionSaved => 'Bereich gespeichert';
+
+  @override
   String get touchRegionInstructions =>
-      'Rechteck zeichnen und auf „Speichern“ tippen.';
+      'Bereich ziehen oder mit Pfeiltasten verschieben. Zum Ändern der Größe Umschalttaste halten.';
 
   @override
   String get regionInstructions =>

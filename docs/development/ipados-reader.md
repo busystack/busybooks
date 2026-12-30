@@ -1,6 +1,6 @@
 # iPadOS reader qualification
 
-## Milestone 4 interaction boundary
+## Reading workspace
 
 Use the [shared workspace](reading-workspace.md) in the normal application
 for touch qualification. The isolated reader target below cannot exercise
@@ -17,7 +17,19 @@ WebKit's interaction delegate, inspect private views or rewrite vendor code.
 The app's own overlay routes coexist with the platform view using Flutter's
 [gesture recognizer contract](https://api.flutter.dev/flutter/widgets/UiKitView/gestureRecognizers.html).
 The region adapter uses [pointer capture and cancellation](https://www.w3.org/TR/pointerevents/).
-Note bodies remain in the Flutter and SQLite layers.
+Note bodies remain in the Flutter and SQLite layers. Reapplying an iPad
+swatch to an identical passage in the current book patches its color. An
+equal quotation at another anchor remains independent.
+
+For outline and history jumps, Foliate can replace an iframe before its
+successor has loaded. The first-party adapter uses a feature-detected
+[view transition](https://developer.mozilla.org/en-US/docs/Web/API/Document/startViewTransition)
+to hold the previous chapter without a crossfade. A session, renderer or
+selection revision change invalidates a pending update. Skipping a capture
+must never repeat the navigation. Check the frame sequence around both the
+chapter change and Return to Previous Passage, including the interval before
+the footer updates. Compare the rendered publication separately from the
+sidebar and location label.
 
 Check both narrow sheets and anchored presentations against Apple's
 [popover](https://developer.apple.com/design/human-interface-guidelines/popovers)
@@ -25,26 +37,12 @@ and [sidebar](https://developer.apple.com/design/human-interface-guidelines/side
 guidance. Follow the [Flutter accessibility checks](https://docs.flutter.dev/ui/accessibility/accessibility-testing)
 with VoiceOver and Accessibility Inspector on the actual publication.
 
-## Earlier engine qualification
-
-On 2026-12-29 BusyBooks 0.1.3+1 rendered the 14 non-CBR fixtures on an
-11-inch iPad Pro (iPadOS 26.7.3, 23H131), iPad A16 and 13-inch iPad Pro
-M5 simulators (27.3, 24C64). The physical build used the Release configuration,
-ARM64 and a development signature. A final pass used the original packaged
-bootstrap without the DOM observation script. The normal app continues to
-open Home. Only a separate test entry point can open the private fixture set.
-
 ## Resource origin and platform boundary
 
-The first experiment ran the same WebKit test on a custom scheme and on an
-ephemeral IPv4 loopback origin. Both worked on all three targets. Both reported
-a secure context, the expected SHA-256 digest, module imports, local fetches,
-MIME types, a laid-out blob iframe, PDF.js worker readiness, streaming WASM
-compilation, WASM execution, canvas pixels, ResizeObserver, a DOM range and
-selection, and native message delivery. This is empirical evidence for the
-tested WebKit versions. Test [secure context behavior](https://developer.mozilla.org/en-US/docs/Web/Security/Secure_Contexts)
-and [digest](https://developer.mozilla.org/en-US/docs/Web/API/SubtleCrypto/digest)
-again on any older runtime.
+When qualifying a runtime, check module imports, local resources, MIME
+types, blob frames, PDF.js workers, streaming WASM, canvas, ResizeObserver,
+selection, message delivery, [secure context behavior](https://developer.mozilla.org/en-US/docs/Web/Security/Secure_Contexts)
+and [digest](https://developer.mozilla.org/en-US/docs/Web/API/SubtleCrypto/digest).
 
 The production runner uses [WKURLSchemeHandler](https://developer.apple.com/documentation/webkit/wkurlschemehandler).
 There is no listening socket, network entitlement or ATS exception. The
@@ -93,8 +91,8 @@ blocks with overflow protection and excludes the regenerable cache from
 backup. The [privacy manifest](https://developer.apple.com/documentation/bundleresources/app-privacy-configuration/nsprivacyaccessedapitypes/nsprivacyaccessedapitype)
 covers local timestamps and disk-space preflight.
 
-The first hardware run rejected absolute paths with ELOOP. A system ancestor
-such as /var can be a symlink. The handler now opens the trusted app container
+A system ancestor
+such as /var can be a symlink. The handler opens the trusted app container
 and uses `openat` with `O_NOFOLLOW_ANY` below it. Native tests cover corrupt
 bytes and seals, unlisted resources, symlinks, PDF replacement and cancelled
 reads. These capabilities cover private files only.
@@ -224,11 +222,7 @@ Reinstall the normal signed build from the original checkout afterwards.
 Run the standard [regressions](ipados.md#regression-checks),
 `python3 tools/verify_vendor.py`, `node tools/reader_logic_probe.mjs` and
 `xcodebuild test` for the Runner scheme on a disposable simulator.
-Keep screenshots, JSONL, profiling data and build identities local under
-`evidence/ipados/milestone2/`. The 24-cycle device run peaked at 91 MiB
-of sampled app footprint. The separate long-PDF WebContent sample reached
-421.52 MiB during interaction. No matching crash or jetsam report appeared.
-This short run does not establish a sustained memory ceiling.
+Keep screenshots, logs, traces and build identities outside the checkout.
 
 ## CBR decision and Files integration
 

@@ -11,8 +11,11 @@ const comicDiskReserveBytes = 64 * 1024 * 1024;
 
 int availableDiskBytes(String directory) {
   if (Platform.isIOS) return iPadAvailableBytes(directory);
-  if (Platform.isLinux && sizeOf<IntPtr>() == 8) {
-    final statvfs = DynamicLibrary.open('libc.so.6')
+  if ((Platform.isLinux || Platform.isMacOS) && sizeOf<IntPtr>() == 8) {
+    final libc = Platform.isMacOS
+        ? DynamicLibrary.process()
+        : DynamicLibrary.open('libc.so.6');
+    final statvfs = libc
         .lookupFunction<
           Int32 Function(Pointer<Utf8>, Pointer<Uint8>),
           int Function(Pointer<Utf8>, Pointer<Uint8>)
@@ -23,7 +26,11 @@ int availableDiskBytes(String directory) {
         throw FileSystemException('Cannot check cache disk space', directory);
       }
       final data = buffer.asTypedList(128).buffer.asByteData();
-      return data.getUint64(8, Endian.host) * data.getUint64(32, Endian.host);
+      // Darwin's statvfs uses 32-bit fsblkcnt_t even on 64-bit hosts.
+      final blocks = Platform.isMacOS
+          ? data.getUint32(24, Endian.host)
+          : data.getUint64(32, Endian.host);
+      return data.getUint64(8, Endian.host) * blocks;
     } finally {
       malloc.free(name);
       calloc.free(buffer);
