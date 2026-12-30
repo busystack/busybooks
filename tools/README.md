@@ -85,6 +85,11 @@ the hardware keyboard. Check the screenshots and the recorded key frames
 in Search, before typing and after settling. UIKit can expose a keyboard
 tree when the screen still shows the Dock. Both tests require a hittable
 letter, the complete note and full OK and Close targets above the keyboard.
+With a note that already contains seven or more line breaks,
+`testCompactPaste` copies that note through the system edit menu, appends
+it with Paste and checks the exact text and button positions. It then
+restores the original note. This exercises the same paste controls a reader
+uses with the software keyboard.
 
 Run `testAccess` on EPUB Two and `testAccessControl` on an unmarked copy
 of the consent fixture. Both open the first chapter, locate the actual
@@ -200,6 +205,37 @@ Verify the Retry screen and previously saved note in the exported images.
 start_guard interrupt_webcontent web || exit 1
 SIMULATOR_ID="$IPAD" tools/ipados/run_ui.sh "$out/web" testWebProcess
 wait "$guard"
+```
+
+On a physical iPad, add a note containing “Été ” to the chapter highlight,
+and leave EPUB Two on print page 17. Close any other apps using WebKit.
+First run the same sequence without signalling to establish ownership.
+The observer requires a single new WebContent process when the reader
+opens, its exit when returning Home, and a different process on reopen.
+The interruption run checks Retry, page 17, chapter text and exact note
+text in the normal signed app.
+
+```sh
+run_device_web_check() {
+  result="$out/$1"
+  method="$2"
+  shift 2
+  python3 tools/ipados/interrupt_device_webcontent.py "$DEVICE" "$result/run.log" "$@" \
+    >"$result-observer.log" 2>&1 &
+  guard=$!
+  until grep -q '^READY$' "$result-observer.log" 2>/dev/null; do
+    kill -0 "$guard" 2>/dev/null || { cat "$result-observer.log"; return 1; }
+    sleep 0.2
+  done
+  DEVICE_ID="$DEVICE" tools/ipados/run_ui.sh "$result" "$method" || {
+    kill "$guard" 2>/dev/null || true
+    wait "$guard" 2>/dev/null || true
+    return 1
+  }
+  wait "$guard"
+}
+run_device_web_check web-observation testPhysicalWebContent &&
+  run_device_web_check web-interruption testPhysicalWebContentInterruption --interrupt
 ```
 
 ## Core and format checks

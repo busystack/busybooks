@@ -1018,11 +1018,19 @@ final class Probe: XCTestCase {
   }
 
   func testCompactEditor() {
-    exerciseCompactEditor(individualKeys: false)
+    exerciseCompactEditor(input: .bulk)
   }
 
   func testCompactKeys() {
-    exerciseCompactEditor(individualKeys: true)
+    exerciseCompactEditor(input: .keys)
+  }
+
+  func testCompactPaste() {
+    exerciseCompactEditor(input: .paste)
+  }
+
+  private enum CompactInput {
+    case bulk, keys, paste
   }
 
   // UIKit can expose the keyboard tree while the Dock is still visible.
@@ -1043,7 +1051,7 @@ final class Probe: XCTestCase {
         .contains(letter.frame))
   }
 
-  private func exerciseCompactEditor(individualKeys: Bool) {
+  private func exerciseCompactEditor(input: CompactInput) {
     let window = compactReader()
     defer { expandWindow(window) }
     hit("Search")
@@ -1058,8 +1066,29 @@ final class Probe: XCTestCase {
     let note = app.textFields["Note"].firstMatch
     XCTAssertTrue(note.waitForExistence(timeout: 4))
     let initial = noteValue(note)
-    let suffix = String(repeating: "\nx", count: 7)
-    if individualKeys {
+    let suffix = input == .paste ? initial : String(repeating: "\nx", count: 7)
+    func pressTextMenu() {
+      note.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.91)).press(forDuration: 1.1)
+    }
+    func tapEditMenu(_ label: String) {
+      let matches = app.descendants(matching: .any).matching(
+        NSPredicate(format: "label == %@", label))
+      XCTAssertTrue(matches.firstMatch.waitForExistence(timeout: 4), "Missing " + label)
+      let buttons = matches.allElementsBoundByIndex.filter { entry in
+        entry.isHittable && !entry.frame.intersects(keyboard.frame)
+          && window.frame.intersects(entry.frame)
+      }
+      guard let button = buttons.first else {
+        XCTFail("Missing edit menu action " + label)
+        return
+      }
+      let frame = button.frame
+      window.coordinate(withNormalizedOffset: .zero).withOffset(
+        CGVector(dx: frame.midX - window.frame.minX, dy: frame.midY - window.frame.minY)
+      ).tap()
+    }
+    switch input {
+    case .keys:
       // Query within the keyboard each time because its layout can change
       // when Return enables automatic capitalization.
       for _ in 0..<7 {
@@ -1071,16 +1100,31 @@ final class Probe: XCTestCase {
           key.tap()
         }
       }
-    } else {
+    case .bulk:
       app.typeText(suffix)
+    case .paste:
+      XCTAssertGreaterThanOrEqual(initial.filter(\.isNewline).count, 7)
+      pressTextMenu()
+      tapEditMenu("Select All")
+      tapEditMenu("Copy")
+      hit("OK")
+      hit("Edit Note")
+      checkSoftwareKeyboard(keyboard, phase: "compact-before-paste")
+      pressTextMenu()
+      capture("before-paste-tap")
+      tapEditMenu("Paste")
     }
     sleep(2)
     checkSoftwareKeyboard(keyboard, phase: "compact-note-settled")
-    print("COMPACT_INPUT", individualKeys, keyboard.exists, note.exists, window.frame)
+    print("COMPACT_INPUT", input, keyboard.exists, note.exists, window.frame)
     XCTAssertTrue(keyboard.exists)
     let result = noteValue(note)
     XCTAssertTrue(result.hasPrefix(initial), "The previous note changed during typing")
-    XCTAssertEqual(result.dropFirst(initial.count).lowercased(), suffix)
+    if input == .paste {
+      XCTAssertEqual(String(result.dropFirst(initial.count)), suffix)
+    } else {
+      XCTAssertEqual(result.dropFirst(initial.count).lowercased(), suffix)
+    }
     // A clipped five-point strip is still hittable through XCTest.
     for label in ["OK", "Close"] {
       let button = app.buttons[label].firstMatch
@@ -1091,6 +1135,13 @@ final class Probe: XCTestCase {
       XCTAssertGreaterThanOrEqual(frame.height, 44)
       XCTAssertTrue(window.frame.contains(frame))
       XCTAssertLessThanOrEqual(frame.maxY, keyboard.frame.minY)
+    }
+    if input == .paste {
+      pressTextMenu()
+      tapEditMenu("Select All")
+      tapEditMenu("Paste")
+      XCTAssertEqual(noteValue(note), initial)
+      capture("compact-paste-restored")
     }
     hit("OK")
     expect("Edit Note")
@@ -1711,3 +1762,71 @@ final class Probe: XCTestCase {
     }
   #endif
 }
+
+#if !targetEnvironment(simulator)
+  extension Probe {
+    func testPhysicalWebContent() {
+      exercisePhysicalWebContent(interrupt: false)
+    }
+
+    func testPhysicalWebContentInterruption() {
+      exercisePhysicalWebContent(interrupt: true)
+    }
+
+    private func exercisePhysicalWebContent(interrupt: Bool) {
+      start()
+      expect("Create Collection")
+      print("WEBPROOF_HOME")
+      sleep(10)
+
+      epub()
+      expect("Print page 17 · ")
+      openNote()
+      let expected = app.staticTexts.matching(
+        NSPredicate(format: "label CONTAINS 'Été '")
+      ).firstMatch
+      XCTAssertTrue(expected.waitForExistence(timeout: 5))
+      let note = expected.label
+      XCTAssertFalse(note.isEmpty)
+      capture("physical-web-before")
+      app.buttons["Close"].firstMatch.tap()
+      print("WEBPROOF_READER")
+      sleep(12)
+
+      hit("Home")
+      expect("Create Collection")
+      print("WEBPROOF_CLOSED")
+      sleep(10)
+
+      epub()
+      expect("Print page")
+      print("WEBPROOF_REOPENED")
+      if !interrupt {
+        sleep(6)
+        hit("Home")
+        return
+      }
+      let retry = app.buttons["Retry"].firstMatch
+      guard retry.waitForExistence(timeout: 24) else {
+        capture("physical-web-no-interruption")
+        XCTFail("No independently delivered WebContent termination")
+        return
+      }
+      capture("physical-web-interrupted")
+      retry.tap()
+      expect("Print page 17 · ")
+      XCTAssertTrue(
+        app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'A library passage'"))
+          .firstMatch.waitForExistence(timeout: 6))
+      showAnnotations()
+      openNote()
+      expect("Edit Note")
+      let recovered = app.staticTexts.matching(NSPredicate(format: "label == %@", note)).firstMatch
+      XCTAssertTrue(
+        recovered.waitForExistence(timeout: 6), "Recovered note must match its exact text")
+      capture("physical-web-recovered-note")
+      app.buttons["Close"].firstMatch.tap()
+      hit("Home")
+    }
+  }
+#endif
