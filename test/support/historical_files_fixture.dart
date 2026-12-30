@@ -79,13 +79,16 @@ class HistoricalFilesFixture {
         .lookupFunction<
           IntPtr Function(Int32, Pointer<Uint8>, UintPtr),
           int Function(int, Pointer<Uint8>, int)
-        >('read');
+        >('read', isLeaf: true);
     final errno = _libc!
         .lookupFunction<Pointer<Int32> Function(), Pointer<Int32> Function()>(
           '__errno_location',
+          isLeaf: true,
         );
     final buffer = calloc<Uint8>(4096);
     try {
+      // This descriptor is nonblocking. Keep the error read adjacent to the
+      // syscall without a Dart FFI transition that can change native errno.
       final count = read(fd, buffer, 4096);
       final code = errno().value;
       expectSync(count, -1, reason: 'Historical files must not be accessed');

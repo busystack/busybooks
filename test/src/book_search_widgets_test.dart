@@ -11,6 +11,54 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets(
+    'iPad search reveals the start of a result taller than its viewport',
+    (tester) async {
+      const result = BookTextSearchResult('book', 'reader', {
+        'excerpt':
+            'First chapter. A library passage stays attached after typography '
+            'changes. Read the next chapter to find another match.',
+        'reference': 'Print page 17',
+        'anchor': {'page': 0},
+      });
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: MediaQuery(
+              data: const MediaQueryData(textScaler: TextScaler.linear(3.2)),
+              child: Align(
+                alignment: Alignment.topLeft,
+                child: SizedBox(
+                  width: 260,
+                  height: 160,
+                  child: BookSearchResultList(
+                    results: const [result],
+                    selected: 0,
+                    generation: 0,
+                    query: 'chapter',
+                    groupActions: false,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final viewport = tester.getRect(
+        find.byKey(const ValueKey('sidebar-search-results')),
+      );
+      final row = tester.getRect(find.byKey(ValueKey(result.identity)));
+      expect(row.height, greaterThan(viewport.height));
+      expect(row.top, closeTo(viewport.top, 1));
+      expect(tester.takeException(), isNull);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
+
   testWidgets('Search and grouped Actions inset the entire row surface', (
     tester,
   ) async {

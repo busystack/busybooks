@@ -388,6 +388,8 @@ class BookSearchSidebar extends ConsumerWidget {
                     value: state.category,
                     label: bookSearchCategoryLabel(context, state.category),
                     tooltip: l.searchCategory,
+                    fullWidth: isIPad,
+                    maxLabelLines: isIPad ? 2 : 1,
                     options: [
                       for (final category in categories)
                         BusyBooksPopupSelectorOption(
@@ -439,6 +441,8 @@ class BookSearchSidebar extends ConsumerWidget {
                           : bookSearchScopeLabel(context, state.scope),
                       tooltip:
                           '${l.searchScope} · ${bookSearchScopeLabel(context, state.scope)}',
+                      fullWidth: isIPad,
+                      maxLabelLines: isIPad ? 2 : 1,
                       options: [
                         for (final scope in scopes)
                           BusyBooksPopupSelectorOption(
@@ -643,10 +647,19 @@ class _BookSearchResultListState extends ConsumerState<BookSearchResultList> {
         identical(rows, widget.results)) {
       final target = _keys[index]?.currentContext;
       if (target != null && target.mounted) {
+        final row = target.findRenderObject();
+        // When enlarged text fills the list, show the start of the result
+        // and let the reader scroll through its remaining lines.
+        final tallerThanViewport =
+            isIPad &&
+            row is RenderBox &&
+            row.size.height > _scroll.position.viewportDimension;
         await Scrollable.ensureVisible(
           target,
-          alignment: .5,
-          duration: const Duration(milliseconds: 80),
+          alignment: tallerThanViewport ? 0 : .5,
+          duration: MediaQuery.disableAnimationsOf(target)
+              ? Duration.zero
+              : const Duration(milliseconds: 80),
         );
         return;
       }

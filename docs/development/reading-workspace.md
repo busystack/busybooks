@@ -162,6 +162,10 @@ Book Text searches the active publication where supported. Annotations and
 Bookmarks search saved annotation text and notes, including effective protected
 drafts. Scope, session and source checks protect direct and deferred navigation.
 The header query and temporary results sidebar retain their existing ownership.
+On iPad the category and scope labels can use the available sidebar width
+and wrap. When enlarged type makes a result taller than the list viewport,
+selection reveals the start of its excerpt so the remaining lines can be
+read by scrolling.
 
 ## Qualification
 
