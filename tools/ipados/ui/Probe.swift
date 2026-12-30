@@ -772,19 +772,28 @@ final class Probe: XCTestCase {
     hit("Home")
   }
 
-  func testCompact() {
+  func compactReader() -> XCUIElement {
     start()
     epub()
+    hit("More Actions")
+    hit("Outline")
+    hit("First chapter")
+    expect("Print page 17 · ")
     showAnnotations()
     let w = app.windows.firstMatch
     let origin = w.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
     w.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1)).withOffset(CGVector(dx: -9, dy: -9))
       .press(forDuration: 0.35, thenDragTo: origin.withOffset(CGVector(dx: 345, dy: 428)))
     sleep(2)
-    capture("compact")
-    defer { if w.frame.width < 500 { expandWindow(w) } }
     XCTAssertEqual(w.frame.width, 375, accuracy: 2)
     XCTAssertEqual(w.frame.height, 486, accuracy: 2)
+    return w
+  }
+
+  func testCompact() {
+    let w = compactReader()
+    defer { expandWindow(w) }
+    capture("compact")
     hit("Search")
     app.textFields.firstMatch.tap()
     app.typeText("chapter")
@@ -802,6 +811,42 @@ final class Probe: XCTestCase {
     expect("Hide Sidebar")
     expect("Filter")
     capture("permanent-restored")
+    hit("Home")
+  }
+
+  func testCompactEditor() {
+    let window = compactReader()
+    defer { expandWindow(window) }
+    hit("Search")
+    app.textFields.firstMatch.tap()
+    let keyboard = app.keyboards.firstMatch
+    XCTAssertTrue(keyboard.waitForExistence(timeout: 4))
+    capture("compact-search-keyboard")
+    hit("Close Search")
+    hit("Show Sidebar")
+    openNote()
+    hit("Edit Note")
+    XCTAssertTrue(keyboard.waitForExistence(timeout: 4))
+    app.typeText("\nOne\nTwo\nThree\nFour\nFive\nSix\nSeven")
+    sleep(2)
+    capture("compact-note-settled")
+    XCTAssertTrue(keyboard.exists)
+    // A clipped five-point strip is still hittable through XCTest.
+    for label in ["OK", "Close"] {
+      let button = app.buttons[label].firstMatch
+      XCTAssertTrue(button.isHittable)
+      let frame = button.frame
+      print("EDITOR", label, frame, keyboard.frame, window.frame)
+      XCTAssertGreaterThanOrEqual(frame.width, 44)
+      XCTAssertGreaterThanOrEqual(frame.height, 44)
+      XCTAssertTrue(window.frame.contains(frame))
+      XCTAssertLessThanOrEqual(frame.maxY, keyboard.frame.minY)
+    }
+    hit("OK")
+    expect("Edit Note")
+    app.buttons["Close"].firstMatch.tap()
+    expandWindow(window)
+    expect("Next Page")
     hit("Home")
   }
 

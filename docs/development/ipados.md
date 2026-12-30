@@ -28,14 +28,20 @@ Run the focused tests alongside the full suite.
 
 ```sh
 flutter test --no-pub test/src/ipados_test.dart test/src/ipados_workspace_test.dart \
+  test/src/ipad_note_layout_test.dart \
   test/src/native_menu_service_test.dart test/src/appearance_menu_test.dart \
   test/src/document_access_test.dart test/src/desktop_presentation_architecture_test.dart
 ```
 
+Run the host tests and iOS builds sequentially in a shared checkout. Flutter's
+iOS signing preparation clears extended attributes recursively. This can
+change a fixture's metadata timestamp during the reader's identity check.
+
 Repeat at full width and 375 × 486. Toggle the sidebar, jump, search while
-typing, select text, confirm and cancel regions, edit a multiline note and
-relaunch. Compare the saved book ID, anchor, note, current location and
-original file digest. Test unavailable files with the existing Locate
+typing, select text, confirm and cancel regions, edit a long note and
+relaunch. Check that the pencil, OK and Close stay fully visible as the
+keyboard rises and the note scrolls. Compare the book ID, anchor, note,
+location and original file digest. Test unavailable files with the existing Locate
 procedure. Test enlarged text, VoiceOver, keyboard composition, pointer and
 Pencil separately. XCTest gestures do not certify those input methods.
 

@@ -62,6 +62,8 @@ annotation and presentation. A Flutter route shows a read-only view or an
 explicitly requested editor. The compact sheet and anchored presentation
 use the same state. The read view uses the selection strip's color swatches.
 Its owned menu keeps note and annotation deletion separate from editing.
+The note title and actions stay pinned while the body scrolls, including
+when the software keyboard reduces the height of a floating window.
 The editing controller keeps its selection and composing
 range during save acknowledgements. Only a matching discard revision can
 replace its text. The draft service starts the first iPad save on the next event

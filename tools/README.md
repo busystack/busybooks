@@ -63,6 +63,11 @@ sentence, drags each endpoint and checks the resulting search query and
 stationary page. Repeat by hand. Custom display tints, wrapped lines and
 alternate fonts can invalidate the locator.
 
+`testCompactEditor` resizes the reader to 375 × 486 points, checks Search
+with the software keyboard, then appends seven lines to the disposable
+chapter note. It checks that the full OK and Close targets stay in the
+window above the keyboard before completing the edit.
+
 `testReturnInPreview` opens Add Region through the menu to isolate movement
 and confirmation from shortcut routing. The keyboard-only cases are
 `testKeyboardIllustration`, `testKeyboardFixed`, `testKeyboardComic` and

@@ -68,29 +68,46 @@ Widget sidebarApplication(
           ),
         ),
       );
-  final theme = buildBusyBooksTheme(
-    brightness: Brightness.light,
-    accentColor: const Color(0xff3584e4),
-  );
+  if (router == null) {
+    return readerTestApplication(
+      f,
+      home: BookWorkspaceScreen(id: f.state.bookId!),
+      builder: builder,
+    );
+  }
   return UncontrolledProviderScope(
     container: f.container,
-    child: router == null
-        ? MaterialApp(
-            theme: theme,
-            localizationsDelegates: AppLocalizations.localizationsDelegates,
-            supportedLocales: AppLocalizations.supportedLocales,
-            builder: builder,
-            home: BookWorkspaceScreen(id: f.state.bookId!),
-          )
-        : MaterialApp.router(
-            theme: theme,
-            localizationsDelegates: AppLocalizations.localizationsDelegates,
-            supportedLocales: AppLocalizations.supportedLocales,
-            builder: builder,
-            routerConfig: router,
-          ),
+    child: MaterialApp.router(
+      theme: buildBusyBooksTheme(
+        brightness: Brightness.light,
+        accentColor: const Color(0xff3584e4),
+      ),
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      builder: builder,
+      routerConfig: router,
+    ),
   );
 }
+
+Widget readerTestApplication(
+  ReaderFixture f, {
+  required Widget home,
+  TransitionBuilder? builder,
+  Brightness brightness = Brightness.light,
+}) => UncontrolledProviderScope(
+  container: f.container,
+  child: MaterialApp(
+    theme: buildBusyBooksTheme(
+      brightness: brightness,
+      accentColor: const Color(0xff3584e4),
+    ),
+    localizationsDelegates: AppLocalizations.localizationsDelegates,
+    supportedLocales: AppLocalizations.supportedLocales,
+    builder: builder,
+    home: home,
+  ),
+);
 
 class HeaderWindow implements NativeWindowController {
   final listeners = <WindowListener>[];

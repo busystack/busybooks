@@ -35,8 +35,9 @@ on iPad. The new reading workspace is still undergoing qualification.
   message to find the new region. In a reflowable book, the region stays
   within the illustration.
 - Tap an annotation or its sidebar row to read a note. Choose **Add Note**
-  or **Edit Note** to write. Edits save as you type. If saving fails, use
-  **Retry** or **Discard** before leaving. Tap a color circle to change the
+  or tap the pencil (**Edit Note**) in the header. Edits save as you type.
+  Tap **OK** to finish editing or **Close** to return to the book. If a save
+  fails, use **Retry** or **Discard**. Tap a color circle to change the
   mark. Open **More Actions** in the note for **Delete Note**, which keeps
   the mark, or **Delete Annotation**, which removes the mark and its note.
 - With a keyboard, use ⌘O to open, ⌘F to search and ⌘C to copy a selection.
