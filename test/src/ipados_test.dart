@@ -27,7 +27,27 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
+import '../support/forwarding_store.dart';
 import '../support/widget_worker.dart';
+
+class _HoldDeletedSnapshot extends ForwardingStore {
+  _HoldDeletedSnapshot(super.inner);
+
+  final release = Completer<void>();
+  bool deleted = false;
+  bool refreshing = false;
+
+  @override
+  Future<T> execute<T>(StoreRequest<T> request) async {
+    if (deleted && request is LoadSnapshot) {
+      refreshing = true;
+      await release.future;
+    }
+    final result = await super.execute(request);
+    if (request is DeleteCollection) deleted = true;
+    return result;
+  }
+}
 
 void main() {
   test(
@@ -145,6 +165,75 @@ void main() {
   );
 
   final iPad = TargetPlatformVariant.only(TargetPlatform.iOS);
+  testWidgets(
+    'deleting a collection returns Home before the Recent refresh completes',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1180, 820);
+      addTearDown(tester.view.reset);
+      late Directory root;
+      late _HoldDeletedSnapshot store;
+      await tester.runAsync(() async {
+        root = await Directory.systemTemp.createTemp('busybooks-delete-');
+        store = _HoldDeletedSnapshot(await ReadingDataStore.open(root.path));
+      });
+      final scope = ProviderContainer(
+        overrides: [
+          busyBooksRouting,
+          readingDataStoreProvider.overrideWithValue(store),
+          startupAppSettingsProvider.overrideWithValue(
+            StartupAppSettings(
+              AppSettings(),
+              JsonFileLocalSettingsStore(p.join(root.path, 'settings.json')),
+            ),
+          ),
+        ],
+      );
+      try {
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: scope,
+            child: const BusyBooksApp(),
+          ),
+        );
+        final controller = scope.read(workspaceControllerProvider.notifier);
+        await runWorkerAction(
+          tester,
+          () => controller.createCollection('Trial'),
+        );
+        final router = scope.read(appRouterProvider);
+        router.go('/workspace');
+        await tester.pumpAndSettle();
+        if (find.text('Delete Collection').evaluate().isEmpty) {
+          await tester.tap(
+            find.byKey(const ValueKey('collection-sidebar-toggle')),
+          );
+          await tester.pumpAndSettle();
+        }
+        await tester.tap(find.text('Delete Collection'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Delete'));
+        await pumpUntilWorker(tester, () => store.refreshing);
+        expect(scope.read(workspaceControllerProvider).workspace, isNull);
+        expect(find.byType(WelcomeScreen), findsOneWidget);
+        router.go('/settings');
+        await tester.pumpAndSettle();
+        store.release.complete();
+        await runWorkerAction(tester, controller.refresh);
+        expect(scope.read(workspaceControllerProvider).collections, isEmpty);
+        expect(router.routeInformationProvider.value.uri.path, '/settings');
+      } finally {
+        if (!store.release.isCompleted) store.release.complete();
+        await tester.pumpWidget(const SizedBox.shrink());
+        scope.dispose();
+        await tester.runAsync(() async {
+          await store.close();
+          await root.delete(recursive: true);
+        });
+      }
+    },
+    variant: iPad,
+  );
   testWidgets(
     'startup never initializes desktop windows and retry is single-flight',
     (tester) async {

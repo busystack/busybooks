@@ -538,20 +538,24 @@ class WorkspaceController extends Notifier<WorkspaceState> {
     state = state.copy(workspace: workspace);
     await _refresh();
   });
-  Future<void> deleteCollection(String id) => _perform(() async {
-    if (_activeCollection(id) == null) return;
-    await service.deleteCollection(id);
-    if (state.workspace?.id == id) {
-      _availabilityRevision++;
-      state = state.copy(
-        clearWorkspace: true,
-        clearBook: true,
-        readingData: {},
-        annotations: [],
-      );
-    }
-    await _refresh();
-  });
+  Future<void> deleteCollection(String id, {void Function()? onDeleted}) =>
+      _perform(() async {
+        if (_activeCollection(id) == null) return;
+        await service.deleteCollection(id);
+        if (state.workspace?.id == id) {
+          _availabilityRevision++;
+          state = state.copy(
+            clearWorkspace: true,
+            clearBook: true,
+            readingData: {},
+            annotations: [],
+          );
+          // The collection page can unmount while Recent refreshes. Complete
+          // the handoff in the same turn that clears its active workspace.
+          onDeleted?.call();
+        }
+        await _refresh();
+      });
   Future<Book> relocate(
     String id,
     String path, {

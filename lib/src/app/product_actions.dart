@@ -369,15 +369,22 @@ Future<void> deleteCollection(BuildContext context, WidgetRef ref) async {
         destructive: true,
       ) &&
       context.mounted) {
-    await runAppAction(context, () async {
-      await ref
+    final router = ref.read(appRouterProvider);
+    await runAppAction(
+      context,
+      () => ref
           .read(workspaceControllerProvider.notifier)
-          .deleteCollection(workspace.id);
-      if (context.mounted &&
-          ref.read(workspaceControllerProvider).workspace == null) {
-        ref.read(appRouterProvider).go('/');
-      }
-    });
+          .deleteCollection(
+            workspace.id,
+            onDeleted: () {
+              if (context.mounted &&
+                  router.routeInformationProvider.value.uri.path ==
+                      '/workspace') {
+                router.go('/');
+              }
+            },
+          ),
+    );
   }
 }
 

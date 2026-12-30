@@ -6,6 +6,11 @@ reopen one. In a narrow window, **Show Sidebar** exposes Recent and collection
 management. Settings includes System, Light and Dark appearance, system or
 English/German language, and the system reduced-motion status.
 
+Deleting the active collection returns to Home when the store confirms
+deletion. The controller clears the collection and hands off navigation
+before refreshing Recent. Waiting for the refresh can leave the route
+without a mounted collection page. A failed deletion keeps the page open.
+
 At large system text sizes, both Home headers use the same scaled title
 height. Action labels and help wrap, and Recent allows two lines each for
 the title and subtitle. Windows below 600 points tall omit the Home logo
