@@ -68,6 +68,13 @@ with the software keyboard, then appends seven lines to the disposable
 chapter note. It checks that the full OK and Close targets stay in the
 window above the keyboard before completing the edit.
 
+`testFullRotation` expands a floating window if necessary and checks the
+publication location, actual screen size and More Actions target in both
+orientations. `testSwitchAfterNote` closes the editor directly after a
+unique edit, switches to the collection PDF and returns to the EPUB.
+Its result establishes where the edit appeared. Use the controlled writer
+in the reader tests to establish ordering while a write is pending.
+
 `testReturnInPreview` opens Add Region through the menu to isolate movement
 and confirmation from shortcut routing. The keyboard-only cases are
 `testKeyboardIllustration`, `testKeyboardFixed`, `testKeyboardComic` and
@@ -93,6 +100,12 @@ failure injection runs in that app.
 Summarize a run with `python3 tools/ipados/profile_summary.py "$out/physical"`.
 The distribution reports p95 and maximum for each phase, sampled RSS and
 round trips. Windows include XCTest overhead and any explicit waits.
+
+To compare input methods, run `testInputComparison` with the English software
+keyboard. It enters “chapter” into the note and Search four times in one
+process. The outer runs use XCTest text entry and the middle runs tap keys
+individually. Compare frame phases and commit counts for each interval.
+The different delivery rates affect coalescing and the number of frames.
 
 Start each simulator helper before its runner creates the result path.
 Use a fresh output directory and wait for the fixture checks to finish.

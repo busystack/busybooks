@@ -390,6 +390,59 @@ final class Probe: XCTestCase {
     sleep(2)
   }
 
+  func testInputComparison() {
+    start()
+    epub()
+    // The same seven characters, the same app process, two delivery methods.
+    func enter(_ value: String, tap: Bool) {
+      guard tap else {
+        app.typeText(value)
+        return
+      }
+      for letter in value {
+        let key = app.keyboards.firstMatch.keys.matching(
+          NSPredicate(
+            format: "label ==[c] %@ OR identifier ==[c] %@", String(letter), String(letter))
+        ).firstMatch
+        XCTAssertTrue(key.waitForExistence(timeout: 3))
+        key.tap()
+      }
+    }
+    for (n, tap) in [false, true, true, false].enumerated() {
+      let id = "\(n)-" + (tap ? "keys" : "bulk")
+      openNote()
+      hit("Edit Note")
+      XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+      sleep(1)
+      mark("typing \(id)")
+      enter("chapter", tap: tap)
+      sleep(1)
+      mark("typed \(id)")
+      capture("note-\(id)")
+      hit("OK")
+      expect("Edit Note")
+      app.buttons["Close"].firstMatch.tap()
+      hit("Search")
+      if item("Clear text").exists { hit("Clear text") }
+      app.textFields.firstMatch.tap()
+      XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+      sleep(1)
+      mark("query \(id)")
+      enter("chap", tap: tap)
+      sleep(1)
+      enter("ter", tap: tap)
+      sleep(1)
+      mark("results \(id)")
+      capture("search-\(id)")
+      XCTAssertEqual((app.textFields.firstMatch.value as? String)?.lowercased(), "chapter")
+      expect("Next Result")
+      hit("Close Search")
+      expect("Filter")
+    }
+    hit("Home")
+    sleep(2)
+  }
+
   func testSwitching() {
     start()
     for n in 1...5 {
@@ -772,6 +825,47 @@ final class Probe: XCTestCase {
     hit("Home")
   }
 
+  func testFullRotation() {
+    start()
+    epub()
+    hit("More Actions")
+    hit("Outline")
+    hit("First chapter")
+    expect("Print page 17 · ")
+    let window = app.windows.firstMatch
+    defer { XCUIDevice.shared.orientation = .landscapeLeft }
+    for portrait in [true, false] {
+      XCUIDevice.shared.orientation = portrait ? .portrait : .landscapeLeft
+      sleep(2)
+      let screen = XCUIScreen.main.screenshot().image.size
+      // A full-screen landscape window can reopen as a floating portrait
+      // window. Expand from its title bar before asserting full-screen layout.
+      if window.frame.width < screen.width - 10 || window.frame.height < screen.height - 10 {
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(
+          CGVector(dx: 0, dy: 16)
+        ).doubleTap()
+        sleep(2)
+      }
+      expect("Print page 17 · ")
+      let frame = window.frame
+      let more = app.buttons["More Actions"].firstMatch
+      print("ROTATION", portrait, frame, more.frame, more.isHittable)
+      capture(portrait ? "portrait-full" : "landscape-full")
+      XCTAssertEqual(frame.height > frame.width, portrait)
+      XCTAssertEqual(max(frame.width, frame.height), max(screen.width, screen.height), accuracy: 2)
+      XCTAssertEqual(min(frame.width, frame.height), min(screen.width, screen.height), accuracy: 2)
+      XCTAssertTrue(frame.contains(more.frame))
+      XCTAssertTrue(more.isHittable)
+    }
+    hit("More Actions")
+    expect("Annotations")
+    capture("rotation-menu")
+    hit("Annotations")
+    expect("Filter")
+    capture("rotation-annotations")
+    hit("Home")
+  }
+
   func compactReader() -> XCUIElement {
     start()
     epub()
@@ -1029,6 +1123,38 @@ final class Probe: XCTestCase {
     XCTAssertTrue(
       app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", edit))
         .firstMatch.exists)
+    app.buttons["Close"].firstMatch.tap()
+    hit("Home")
+  }
+
+  func testSwitchAfterNote() {
+    start()
+    epub()
+    openNote()
+    hit("Edit Note")
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4))
+    let edit = "Alpine " + String(Int(Date().timeIntervalSince1970))
+    mark("typing handoff")
+    app.typeText("\n" + edit)
+    // Use direct dismissal, without OK or an explicit wait for persistence.
+    app.buttons["Close"].firstMatch.tap()
+    hit("More Actions")
+    hit("Books")
+    mark("switch handoff")
+    item("A Quiet PDF Library").tap()
+    expect("View Options")
+    capture("after-handoff")
+    let token = app.descendants(matching: .any)
+      .matching(NSPredicate(format: "label CONTAINS %@", edit)).firstMatch
+    showAnnotations()
+    XCTAssertFalse(token.exists)
+    hit("More Actions")
+    hit("Books")
+    item("EPUB Two").tap()
+    expect("Print page")
+    openNote()
+    XCTAssertTrue(token.waitForExistence(timeout: 5))
+    capture("returned-to-note")
     app.buttons["Close"].firstMatch.tap()
     hit("Home")
   }
