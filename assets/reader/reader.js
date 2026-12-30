@@ -1,7 +1,7 @@
 // BusyBooks content adapter. Application UI, persistence and commands stay in Flutter.
 import './vendor/foliate/view.js'
 import { textWalker } from './vendor/foliate/text-walker.js'
-import { literalRanges, literalTextMatches, excerptParts } from './literal_search.mjs'
+import { literalRanges, publicationMatches, excerptParts } from './literal_search.mjs'
 import { fitScale, validPage, cssColor } from './reading_geometry.mjs'
 import { isTextInput, publicationKey, isNavigationKey, extendSelection, publicationTabTarget } from './publication_keys.mjs'
 import { noTypography, reflowableTypography, createLocalFont, prepareLocalFont, installLocalFont, typographyCSS, protectSpecializedFonts, applyFontFamily, validateTypographyUpdate, TypographyWork } from './typography.mjs'
@@ -2042,8 +2042,7 @@ async function search(query,queryId,token,offset=0,limit=200){
                     const doc=await section.createDocument()
                     if(!current())return
                     let count=0
-                    const matcher=(strings,makeRange)=>literalTextMatches(strings,query,makeRange)
-                    for(const item of textWalker(doc,matcher)){
+                    for(const item of publicationMatches(doc,query,textWalker)){
                         if(!current())return
                         match(()=>({anchor:textAnchor(sourceView.getCFI(index,item.range),index),...excerpt(item.excerptParts),reference:sourceView.getProgressOf(index,item.range).tocItem?.label??''}))
                         // A dense chapter must still yield for request cancellation.

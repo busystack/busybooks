@@ -24,7 +24,10 @@ selection handles. Its eager recognizer is confined to the platform-view
 rectangle. The Flutter toolbar, selection strip, sidebar, menus and notes
 own touches on their own surfaces. An iPad menu owns a single dialog route
 through every submenu depth, and removes that specific route on cancellation.
-Commands recheck policy and book ownership. Appearance uses the same
+Commands recheck policy and book ownership. More Actions stays disabled
+while the reader verifies a new original and loads its capabilities. If
+opening fails, the menu exposes the available recovery commands, including
+Locate when supported. Appearance uses the same
 capability rules, acknowledgements, saved profiles and rollback as desktop.
 
 The selection strip replaces the location bar at the same height. WebKit

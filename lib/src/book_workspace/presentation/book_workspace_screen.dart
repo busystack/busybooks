@@ -178,6 +178,7 @@ class _BookWorkspaceScreenState extends ConsumerState<BookWorkspaceScreen> {
           s.bookId,
           s.ready,
           s.error,
+          s.failures[ReaderOperation.open]?.destination,
           s.location,
           s.pages,
           s.labels,
@@ -254,6 +255,14 @@ class _BookWorkspaceScreenState extends ConsumerState<BookWorkspaceScreen> {
         search.category == BookSearchCategory.bookText && search.active;
     final active =
         state.bookId == widget.id && state.ready && state.error == null;
+    // Reader capabilities arrive after the toolbar. Opening a menu in that
+    // gap would show the old commands and immediately dismiss on readiness.
+    // Keep Open and Locate available when loading actually fails.
+    final awaitingReader =
+        !active &&
+        _error == null &&
+        state.failures[ReaderOperation.open]?.destination != widget.id &&
+        (state.bookId != widget.id || state.error == null);
     final backToCollection = commands[BusyBooksCommandIds.backToCollection]!
         .visible();
     final narrow = MediaQuery.sizeOf(context).width < 560;
@@ -304,41 +313,48 @@ class _BookWorkspaceScreenState extends ConsumerState<BookWorkspaceScreen> {
               BusyBooksCommandIds.appearance,
               state.fixed ? BusyBooksGlyphs.fitWidth : BusyBooksGlyphs.font,
             ),
-          BusyBooksHeaderPopupMenuButton<String>(
-            key: ValueKey((widget.id, reader.sessionId)),
-            tooltip: l.moreActions,
-            icon: BusyBooksGlyphs.menuHorizontal,
-            itemBuilder: (c) => [
-              if (narrow)
+          if (awaitingReader)
+            BusyBooksHeaderIconButton(
+              tooltip: l.moreActions,
+              icon: BusyBooksGlyphs.menuHorizontal,
+              onPressed: null,
+            )
+          else
+            BusyBooksHeaderPopupMenuButton<String>(
+              key: ValueKey((widget.id, reader.sessionId)),
+              tooltip: l.moreActions,
+              icon: BusyBooksGlyphs.menuHorizontal,
+              itemBuilder: (c) => [
+                if (narrow)
+                  commands.menuItem(
+                    c,
+                    BusyBooksCommandIds.appearance,
+                    icon: BusyBooksGlyphs.font,
+                  ),
+                if (commands[BusyBooksCommandIds.addRegion]!.visible())
+                  commands.menuItem(
+                    c,
+                    BusyBooksCommandIds.addRegion,
+                    icon: BusyBooksGlyphs.selectAll,
+                  ),
+                for (final id in sidebarCommands.keys)
+                  if (commands[id]!.visible()) commands.menuItem(c, id),
+                const PopupMenuDivider(),
+                if (narrow && backToCollection)
+                  commands.menuItem(
+                    c,
+                    BusyBooksCommandIds.welcome,
+                    icon: BusyBooksGlyphs.home,
+                  ),
                 commands.menuItem(
                   c,
-                  BusyBooksCommandIds.appearance,
-                  icon: BusyBooksGlyphs.font,
+                  BusyBooksCommandIds.open,
+                  icon: BusyBooksGlyphs.documentOpen,
                 ),
-              if (commands[BusyBooksCommandIds.addRegion]!.visible())
-                commands.menuItem(
-                  c,
-                  BusyBooksCommandIds.addRegion,
-                  icon: BusyBooksGlyphs.selectAll,
-                ),
-              for (final id in sidebarCommands.keys)
-                if (commands[id]!.visible()) commands.menuItem(c, id),
-              const PopupMenuDivider(),
-              if (narrow && backToCollection)
-                commands.menuItem(
-                  c,
-                  BusyBooksCommandIds.welcome,
-                  icon: BusyBooksGlyphs.home,
-                ),
-              commands.menuItem(
-                c,
-                BusyBooksCommandIds.open,
-                icon: BusyBooksGlyphs.documentOpen,
-              ),
-              commands.menuItem(c, BusyBooksCommandIds.locateBook),
-            ],
-            onSelected: commands.execute,
-          ),
+                commands.menuItem(c, BusyBooksCommandIds.locateBook),
+              ],
+              onSelected: commands.execute,
+            ),
         ] else ...[
           const Expanded(child: BookSearchHeaderField()),
           if (canStep) ...[

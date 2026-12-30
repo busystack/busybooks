@@ -25,6 +25,55 @@ assert.deepEqual(formatted[0].range,[1,0,3,3])
 assert.equal(formatted[0].excerptParts.match,'hello 😀')
 assert.deepEqual([...literal.literalTextMatches(['abc', '', 'def'], 'cde', (...bounds)=>bounds)][0].range,[0,2,2,2])
 
+// Exercise Foliate's actual walk/Range adapter against a small detached tree.
+// No whitespace nodes separate the heading and paragraph in EPUB Two.
+{
+    const NodeFilter = {SHOW_ELEMENT:1,SHOW_TEXT:4,SHOW_CDATA_SECTION:8,
+        FILTER_ACCEPT:1,FILTER_REJECT:2,FILTER_SKIP:3}
+    const heading={}, paragraph={}
+    const text=(nodeValue,block)=>({nodeType:3,nodeValue,length:nodeValue.length,
+        parentElement:{closest:()=>block}})
+    const nodes=[text('First ',heading),text('chap',heading),text('ter',heading),
+        text('A ',paragraph),text('li',paragraph),text('brary',paragraph),
+        {nodeType:1,localName:'br'},text('📚',paragraph),text(' next',heading)]
+    const document={
+        createTreeWalker(root,mask,{acceptNode}){
+            let index=0
+            return {nextNode(){
+                while(index<root.length){
+                    const node=root[index++]
+                    if(acceptNode(node)===NodeFilter.FILTER_ACCEPT)return node
+                }
+                return null
+            }}
+        },
+        createRange(){return {
+            setStart(node,offset){this.start=[nodes.indexOf(node),offset]},
+            setEnd(node,offset){this.end=[nodes.indexOf(node),offset]},
+        }}
+    }
+    const globals={document:globalThis.document,NodeFilter:globalThis.NodeFilter}
+    let hit, chapter
+    try {
+        Object.assign(globalThis,{document,NodeFilter})
+        const {textWalker}=await import('../assets/reader/vendor/foliate/text-walker.js')
+        hit=literal.publicationMatches(nodes,'library',textWalker).next().value
+        chapter=literal.publicationMatches(nodes,'chapter',textWalker).next().value
+    } finally {
+        for(const [key,value] of Object.entries(globals)){
+            if(value===undefined)delete globalThis[key]
+            else globalThis[key]=value
+        }
+    }
+    assert.deepEqual(hit.range.start,[4,0])
+    assert.deepEqual(hit.range.end,[5,5])
+    assert.equal(hit.excerptParts.pre,'First chapter A ')
+    assert.equal(hit.excerptParts.match,'library')
+    assert.equal(hit.excerptParts.post,' 📚 next')
+    assert.equal(chapter.excerptParts.post,' A library 📚 next')
+    assert.equal(chapter.excerptParts.match,'chapter')
+}
+
 const source=(await fs.readFile(new URL('../assets/reader/reader.js',import.meta.url),'utf8'))
     .replace(/^import .*\r?\n/gm,'').replaceAll('import.meta.url',"'https://busybooks.local/reader.js'")
 function adapter() {

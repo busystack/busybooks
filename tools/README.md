@@ -42,6 +42,7 @@ tests in each build. Some actions require resetting the initial page or panel.
 out="${BUSYBOOKS_QUALIFICATION_DIR:-$HOME/busystack-qualification/busybooks}/ipados/$(date +%Y%m%d-%H%M%S)"
 mkdir -p "$out"
 DEVICE_ID="$DEVICE" tools/ipados/run_ui.sh "$out/physical" testThumbnails testDistantThumbnails testLayout
+DEVICE_ID="$DEVICE" tools/ipados/run_ui.sh "$out/files" testFormats testResumeOriginal
 SIMULATOR_ID="$IPAD" tools/ipados/run_ui.sh "$out/simulator" testSearch testAppearance
 python3 tools/ipados/profile_stage.py "$out/profile-source"
 ```
@@ -50,6 +51,14 @@ For `testExternalConsent`, run `python3 tools/ipados/consent_fixture.py "$out/fi
 and put the resulting BB3-consent.epub in the disposable BB3-Tests folder.
 This variant adds a single example.org link to EPUB Two. The test checks the
 URL in the confirmation and cancels without opening an external site.
+
+For `testFormats`, check the reported reading location and the enabled
+More Actions button for each original. The navigation arrows alone can be
+visible while Files is still opening it. `testResumeOriginal` uses the long
+PDF, starting within its first ten physical pages. It backgrounds on page 2,
+returns to page 1 and checks the saved location after a cold launch.
+`testSearch` verifies the spacing between headings and paragraphs in both
+chapter excerpts after cancelling a superseded query.
 
 The UI runner keeps the build directory, log, result bundle and exported
 attachments together. The PDF check reads the physical page footer, selected
@@ -107,8 +116,11 @@ new sources before copying. Resolve the locked dependencies and regenerate
 localizations in the copy. Use the original checkout's local signing override
 with the Profile configuration. Run `testInput` or `testSwitching` and retrieve
 `Library/Caches/reader-profile.csv` with `devicectl device copy from` before
-another launch. Each launch replaces the CSV. A commit sample includes the
-worker round trip. A transport sample measures dispatch completion. Neither
+another launch. Each launch replaces the CSV. `testSwitching` prepares any
+missing Recent rows before starting five PDF and comic pairs. Check the
+ten timed opens and the return to the initial page after each page turn.
+Exclude picker preparation from the timed windows. A commit sample includes
+the worker round trip. A transport sample measures dispatch completion. Neither
 measures user-perceived input latency. Correlate these with the phase
 timestamps, the test log's MEASURE markers and Instruments traces. Reinstall
 the normal signed Release before manual checks. No measurement code or

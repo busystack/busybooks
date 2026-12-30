@@ -49,6 +49,14 @@ final class Probe: XCTestCase {
     XCTAssertTrue(
       element.exists || element.waitForExistence(timeout: 5), "Missing " + label, file: file,
       line: line)
+    // A control can be on screen before the next reader session is ready.
+    // Never count a tap on a disabled command as an activation.
+    if !element.isEnabled {
+      guard element.wait(for: \.isEnabled, toEqual: true, timeout: 15) else {
+        XCTFail("Disabled " + label, file: file, line: line)
+        return
+      }
+    }
     // Route changes can briefly expose an offscreen item in the AX tree.
     if !element.isHittable {
       XCTAssertTrue(
@@ -445,20 +453,37 @@ final class Probe: XCTestCase {
 
   func testSwitching() {
     start()
+    // Running the Files matrix can push either book out of Recent. Keep any
+    // picker work out of the timed opens and identify it in the trace.
+    if item("Show Sidebar").exists { hit("Show Sidebar") }
+    for (title, name, ext) in [(pdf, "long", "pdf"), (comic, "comic-long", "cbz")] {
+      if !item(title).exists || !item(title).isHittable {
+        mark("prepare " + ext)
+        openFile(name, ext, first: true)
+        expect("Page ")
+        hit("Home")
+        expect("Open Book")
+      }
+    }
     for n in 1...5 {
       for (title, kind) in [(pdf, "pdf"), (comic, "comic")] {
+        XCTAssertTrue(item(title).isHittable)
         mark("open \(kind) \(n)")
-        recent(title)
+        item(title).tap()
         expect("Next Page")
-        expect("Page ")
+        let page = physicalPage()
+        XCTAssertTrue(page.waitForExistence(timeout: 12))
+        let initial = page.label
         mark("ready \(kind) \(n)")
         if item("Hide Sidebar").exists { hit("Hide Sidebar") }
         hit("Show Sidebar")
         hit("Hide Sidebar")
         hit("Next Page")
         sleep(1)
+        XCTAssertNotEqual(page.label, initial)
         hit("Previous Page")
         sleep(1)
+        XCTAssertEqual(page.label, initial)
         mark("close \(kind) \(n)")
         hit("Home")
         sleep(2)
@@ -514,10 +539,14 @@ final class Probe: XCTestCase {
     XCTAssertNotNil(text.range(of: "page +\(number)\\b", options: .regularExpression))
   }
 
-  func firstPhysicalPage() throws {
-    let footer = app.staticTexts.matching(
+  func physicalPage() -> XCUIElement {
+    app.staticTexts.matching(
       NSPredicate(format: "label MATCHES %@", "Page [0-9]+ · [0-9]+%")
     ).firstMatch
+  }
+
+  func firstPhysicalPage() throws {
+    let footer = physicalPage()
     XCTAssertTrue(footer.waitForExistence(timeout: 8))
     let label = footer.label
     let initial = try XCTUnwrap(Int(label.split(separator: " ")[1]))
@@ -761,6 +790,7 @@ final class Probe: XCTestCase {
     expect("Page color")
     app.typeKey(.downArrow, modifierFlags: [])
     app.typeKey(.rightArrow, modifierFlags: [])
+    expect("Monospace")
     capture("key-submenu")
     pressCancel()
     expect("Page color")
@@ -784,7 +814,13 @@ final class Probe: XCTestCase {
       }
       expect("Next Page")
       if item("Hide Sidebar").exists { hit("Hide Sidebar") }
-      sleep(1)
+      // The toolbar is present during verification. The first tap must open
+      // a menu for the new publication, even after switching from PDF to CBZ.
+      let more = app.buttons["More Actions"].firstMatch
+      XCTAssertTrue(more.waitForExistence(timeout: 8))
+      XCTAssertTrue(more.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+      XCTAssertTrue(item("View Options").isEnabled)
+      expect("Page ")
       for confirm in [false, true] {
         hit("More Actions")
         addRegion()
@@ -1139,7 +1175,8 @@ final class Probe: XCTestCase {
     app.textFields.firstMatch.tap()
     app.typeText("chapxyz")
     app.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 3) + "ter")
-    sleep(1)
+    expect("First chapter A library passage")
+    expect("Second chapter A second library passage")
     capture("matches")
     hit("Next Result")
     sleep(1)
@@ -1536,11 +1573,49 @@ final class Probe: XCTestCase {
     ]
     for (name, ext) in formats {
       openFile(name, ext, first: name == "epub2")
-      expect("Next Page")
+      // The navigation buttons are mounted while the original is still
+      // being verified. The footer is populated only for a usable reader.
+      let location = app.staticTexts.matching(
+        NSPredicate(format: "label ENDSWITH %@", "%")
+      ).firstMatch
+      XCTAssertTrue(location.waitForExistence(timeout: 20), "No position for " + name)
+      XCTAssertTrue(app.buttons["More Actions"].firstMatch.isEnabled)
+      print("FORMAT_LOCATION", name, location.label)
       capture(name + "-" + ext)
       hit("Home")
       expect("Open Book")
     }
+  }
+
+  func testResumeOriginal() throws {
+    start()
+    recent(pdf)
+    try firstPhysicalPage()
+    hit("Next Page")
+    expect("Page 2 · ")
+    let frame = app.windows.firstMatch.frame
+    capture("before-background")
+    XCUIDevice.shared.press(.home)
+    XCTAssertTrue(
+      app.wait(for: .runningBackground, timeout: 8)
+        || app.state == .runningBackgroundSuspended)
+    app.activate()
+    // The app is foregrounded while the system is still animating its window.
+    // Wait for the original geometry before sending a single navigation tap.
+    XCTAssertTrue(app.wait(for: .runningForeground, timeout: 8))
+    XCTAssertTrue(app.windows.firstMatch.wait(for: \.frame, toEqual: frame, timeout: 8))
+    expect("Page 2 · ")
+    capture("resumed")
+    hit("Previous Page")
+    expect("Page 1 · ")
+    capture("after-resume")
+    hit("Home")
+    expect("Open Book")
+    start()
+    recent(pdf)
+    expect("Page 1 · ")
+    hit("Home")
+    expect("Open Book")
   }
 
   #if targetEnvironment(simulator)

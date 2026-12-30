@@ -273,9 +273,12 @@ full expansions such as sharp S to `ss` are not introduced.
 EPUB/FB2 scan sanitized publication text nodes through Foliate's text walker,
 `sections.createDocument`, `getCFI` and `getProgressOf` interfaces. Inline markup
 does not split phrases, and original DOM ranges produce existing EPUB and FB2
-locators. PDF uses the same matcher on logical text assembled from PDF.js text
-items; an offset map removes synthetic end-of-line separators when selecting
-text-layer ranges. Structured excerpts retain the exact original matched text.
+locators. Excerpts separate adjacent headings, paragraphs and explicit line
+breaks in the surrounding context. These display spaces never change matched
+text, source offsets or CFIs. PDF uses the same matcher on logical text
+assembled from PDF.js text items. An offset map removes synthetic end-of-line
+separators when selecting text-layer ranges. Structured excerpts retain the
+exact original matched text.
 Search never searches raw XML or moves the reading position.
 
 A scan counts every occurrence while transferring only a bounded window of at
