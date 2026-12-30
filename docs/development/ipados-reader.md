@@ -60,6 +60,16 @@ and [sidebar](https://developer.apple.com/design/human-interface-guidelines/side
 guidance. Follow the [Flutter accessibility checks](https://docs.flutter.dev/ui/accessibility/accessibility-testing)
 with VoiceOver and Accessibility Inspector on the actual publication.
 
+### Links inside highlights
+
+The publication and footnote link handlers own taps on anchors, including
+their child elements. The iPad annotation handler checks the target before
+opening a note. A highlighted link still has an annotation marker and a
+sidebar entry. Painted SVG rectangles are decorative. Keep the underlying
+text, links and marker buttons available to assistive technologies. Use the
+[standalone UI tests](../../tools/README.md#ipad-reader-qualification) to
+compare annotated and unmarked chapters.
+
 ## Resource origin and platform boundary
 
 When qualifying a runtime, check module imports, local resources, MIME

@@ -63,10 +63,21 @@ sentence, drags each endpoint and checks the resulting search query and
 stationary page. Repeat by hand. Custom display tints, wrapped lines and
 alternate fonts can invalidate the locator.
 
-`testCompactEditor` resizes the reader to 375 × 486 points, checks Search
-with the software keyboard, then appends seven lines to the disposable
-chapter note. It checks that the full OK and Close targets stay in the
-window above the keyboard before completing the edit.
+`testCompactEditor` and `testCompactKeys` use the same 375 × 486 window,
+Search field and seven extra lines in the disposable chapter note. The
+first types in bulk. The second taps Return and X individually. Disconnect
+the hardware keyboard. Check the screenshots and the recorded key frames
+in Search, before typing and after settling. UIKit can expose a keyboard
+tree when the screen still shows the Dock. Both tests require a hittable
+letter, the complete note and full OK and Close targets above the keyboard.
+
+Run `testAccess` on EPUB Two and `testAccessControl` on an unmarked copy
+of the consent fixture. Both open the first chapter, locate the actual
+backlink and record the adjacent period separately. They report all audit
+issues. Repeat with VoiceOver. For `testInlineLink`, extend a highlight
+through “backlink” in EPUB Two and leave it on print page 17. Relaunching
+clears navigation history. Tapping the link must create a return entry
+without opening the highlight editor. Returning must consume that entry.
 
 `testFullRotation` expands a floating window if necessary and checks the
 publication location, actual screen size and More Actions target in both
@@ -100,6 +111,12 @@ failure injection runs in that app.
 Summarize a run with `python3 tools/ipados/profile_summary.py "$out/physical"`.
 The distribution reports p95 and maximum for each phase, sampled RSS and
 round trips. Windows include XCTest overhead and any explicit waits.
+For an optional VM timeline comparison, place a same-process
+`getVMTimeline` result or its JSON-RPC envelope in `local-vm.json` beside
+the CSV. The summary matches frame numbers to the engine's vsync timestamps
+on the same thread. It reports query and edit offsets and the union of
+completed platform message intervals before building. A rolling capture
+can omit long frames. Gaps in the recorded intervals have no attribution.
 
 To compare input methods, run `testInputComparison` with the English software
 keyboard. It enters “chapter” into the note and Search four times in one

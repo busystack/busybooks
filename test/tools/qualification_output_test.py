@@ -60,6 +60,26 @@ class QualificationTest(unittest.TestCase):
             dict(frame=4, total_us=200000, vsync_overhead_us=198000,
                  overlaps={'edit': 1, 'commit': 1})])
 
+    def test_vm_capture_matches_frame_and_thread_and_merges_nested_dispatch(self):
+        def event(name, stamp, phase='B', thread=2, **args):
+            return dict(name=name, ts=stamp, ph=phase, pid=4, tid=thread, args=args)
+
+        message = 'RuntimeController::DispatchPlatformMessage'
+        stream = [
+            event(message, 900), event(message, 1100), event(message, 1150, 'E'),
+            event(message, 1300, 'E'), event('Reader.edit', 1150, 'i'),
+            event('Reader.query', 1200, 'i', thread=3),
+            event('VsyncProcessCallback', 201000, StartTime='1000000'),
+            event('Animator::BeginFrame', 201002, frame_number='12'),
+        ]
+        frames = [dict(frame=12, vsync_overhead_us=200000)]
+        self.assertEqual(profile_summary.input_timeline(frames, reversed(stream)), [
+            dict(frame=12, pre_build_us=200002, dispatch_us=300,
+                 inputs=[dict(event='Reader.edit', offset_us=150)])])
+        self.assertFalse(profile_summary.input_timeline(frames, stream[:-2] + stream[-1:]))
+        self.assertFalse(profile_summary.input_timeline(
+            [dict(frame=12, vsync_overhead_us=90000)], stream))
+
     def test_consent_variant_changes_only_the_title_identity_and_link(self):
         data = consent_fixture.publication()
         self.assertEqual(data, consent_fixture.publication())

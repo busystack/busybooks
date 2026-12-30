@@ -136,8 +136,14 @@ function activateAnnotation(id,measure,report=true){
     if(report)emit('annotation',result)
     return result
 }
+function annotationTap(event){
+    // A highlight can span a link. Let the publication or footnote handler
+    // own that tap, including taps on descendants of the anchor. The margin
+    // marker and sidebar still expose the entire highlight.
+    return event.isTrusted&&!(strings.confirmRegion&&event.target?.closest?.('a[href]'))
+}
 function activateTextAnnotation(cfi,range,doc,event){
-    if(!event.isTrusted)return
+    if(!annotationTap(event))return
     const annotation=annotations.find(a=>a.annotationKind==='highlight'&&a.anchor?.cfi===cfi)
     if(!annotation||!range)return
     const boxes=[...range.getClientRects()]
@@ -1299,6 +1305,7 @@ async function showFootnote(href,sourceIndex,selectedCFI,sourceLink=null){
     await styleFootnote(dialog)
     function toCopy(range){const result=document.createRange(),start=copies.get(range.startContainer),end=copies.get(range.endContainer);if(!start||!end)return null;result.setStart(start,range.startOffset);result.setEnd(end,range.endOffset);return result}
     const overlayer=new Overlayer();overlayer.element.style.position='fixed';dialog.append(overlayer.element)
+    if(strings.confirmRegion)overlayer.element.setAttribute('aria-hidden','true')
     const state={dialog,doc,index:resolved.index,overlayer,toCopy,drawn:new Set()}
     function changed(){
         const s=document.getSelection();if(!s?.rangeCount||s.isCollapsed){if(selection?.note){dropSelection(document)}return}
@@ -1470,6 +1477,9 @@ async function paintEpub(){
 async function paintSpeaking(){
     if(view){
         for(const part of getContents(view)){
+            // Only the painted SVG rectangles are decorative. Keep the
+            // underlying publication and the separate marker buttons exposed.
+            if(strings.confirmRegion)part.overlayer?.element?.setAttribute('aria-hidden','true')
             part.overlayer?.remove('busybooks-speaking')
             if(!spokenAnchor?.cfi)continue
             const resolved=await view.resolveNavigation(spokenAnchor.cfi)
@@ -1617,7 +1627,7 @@ async function openPdf(config){
     },{passive:true})
     document.addEventListener('selectionchange',pdfSelection)
     document.addEventListener('click',e=>{
-        if(!e.isTrusted||!document.getSelection()?.isCollapsed)return
+        if(!annotationTap(e)||!document.getSelection()?.isCollapsed)return
         for(const [index,p] of pages.entries())for(const mark of p.element.querySelectorAll('.annotation-mark[data-id]')){
             const r=mark.getBoundingClientRect()
             if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)continue

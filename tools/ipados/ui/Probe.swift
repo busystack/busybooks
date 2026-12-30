@@ -909,22 +909,67 @@ final class Probe: XCTestCase {
   }
 
   func testCompactEditor() {
+    exerciseCompactEditor(individualKeys: false)
+  }
+
+  func testCompactKeys() {
+    exerciseCompactEditor(individualKeys: true)
+  }
+
+  // UIKit can expose the keyboard tree while the Dock is still visible.
+  // Wait for a real typing target in the current screen coordinates.
+  private func checkSoftwareKeyboard(_ keyboard: XCUIElement, phase: String) {
+    let letter = keyboard.keys.matching(
+      NSPredicate(format: "label ==[c] 'x' OR identifier ==[c] 'x'")
+    ).firstMatch
+    let ready = letter.waitForExistence(timeout: 4)
+      && letter.wait(for: \.isHittable, toEqual: true, timeout: 4)
+    capture(phase)
+    XCTAssertTrue(ready, "Software keyboard not ready at " + phase)
+    print("KEYBOARD", phase, keyboard.frame, letter.frame)
+    XCTAssertTrue(keyboard.frame.contains(letter.frame))
+    XCTAssertTrue(CGRect(origin: .zero, size: XCUIScreen.main.screenshot().image.size)
+      .contains(letter.frame))
+  }
+
+  private func exerciseCompactEditor(individualKeys: Bool) {
     let window = compactReader()
     defer { expandWindow(window) }
     hit("Search")
     app.textFields.firstMatch.tap()
     let keyboard = app.keyboards.firstMatch
-    XCTAssertTrue(keyboard.waitForExistence(timeout: 4))
-    capture("compact-search-keyboard")
+    checkSoftwareKeyboard(keyboard, phase: "compact-search-keyboard")
     hit("Close Search")
     hit("Show Sidebar")
     openNote()
     hit("Edit Note")
-    XCTAssertTrue(keyboard.waitForExistence(timeout: 4))
-    app.typeText("\nOne\nTwo\nThree\nFour\nFive\nSix\nSeven")
+    checkSoftwareKeyboard(keyboard, phase: "compact-before-input")
+    let note = app.textFields["Note"].firstMatch
+    XCTAssertTrue(note.waitForExistence(timeout: 4))
+    let initial = noteValue(note)
+    let suffix = String(repeating: "\nx", count: 7)
+    if individualKeys {
+      // Query within the keyboard each time because its layout can change
+      // when Return enables automatic capitalization.
+      for _ in 0..<7 {
+        for name in ["return", "x"] {
+          let key = keyboard.descendants(matching: .any).matching(
+            NSPredicate(format: "label ==[c] %@ OR identifier ==[c] %@", name, name)
+          ).firstMatch
+          XCTAssertTrue(key.waitForExistence(timeout: 3), "Missing software key " + name)
+          key.tap()
+        }
+      }
+    } else {
+      app.typeText(suffix)
+    }
     sleep(2)
-    capture("compact-note-settled")
+    checkSoftwareKeyboard(keyboard, phase: "compact-note-settled")
+    print("COMPACT_INPUT", individualKeys, keyboard.exists, note.exists, window.frame)
     XCTAssertTrue(keyboard.exists)
+    let result = noteValue(note)
+    XCTAssertTrue(result.hasPrefix(initial), "The previous note changed during typing")
+    XCTAssertEqual(result.dropFirst(initial.count).lowercased(), suffix)
     // A clipped five-point strip is still hittable through XCTest.
     for label in ["OK", "Close"] {
       let button = app.buttons[label].firstMatch
@@ -942,6 +987,14 @@ final class Probe: XCTestCase {
     expandWindow(window)
     expect("Next Page")
     hit("Home")
+  }
+
+  private func noteValue(_ note: XCUIElement) -> String {
+    guard let value = note.value as? String else {
+      XCTFail("Note did not expose a text value")
+      return ""
+    }
+    return value
   }
 
   func testAppearance() {
@@ -1183,16 +1236,79 @@ final class Probe: XCTestCase {
   func testAccess() throws {
     start()
     epub()
+    try auditChapter()
+  }
+
+  func testAccessControl() throws {
+    // Identical note and backlink markup, in a separate publication without
+    // the annotations accumulated by the selection and region tests.
+    start()
+    openFile("consent", "epub", first: true)
+    expect("Next Page")
+    try auditChapter()
+  }
+
+  func testInlineLink() {
+    start()
+    epub()
+    // A chapter jump would itself create a history entry, making a missed
+    // tap indistinguishable from successful navigation on a one-screen page.
+    expect("Print page 17 · ")
+    XCTAssertFalse(item("Return to Previous Passage").exists)
+    let link = app.links["backlink"].firstMatch
+    XCTAssertTrue(link.waitForExistence(timeout: 6))
+    let frame = link.frame
+    let window = app.windows.firstMatch
+    XCTAssertTrue(window.frame.contains(frame))
+    print("LINK_TAP", frame, link.isHittable)
+    capture("before-link")
+    window.coordinate(withNormalizedOffset: .zero).withOffset(
+      CGVector(dx: frame.midX - window.frame.minX, dy: frame.midY - window.frame.minY)
+    ).tap()
+    sleep(1)
+    capture("after-link")
+    XCTAssertFalse(item("Highlight Color").exists)
+    XCTAssertFalse(item("Edit Note").exists)
+    expect("Return to Previous Passage")
+    hit("Return to Previous Passage")
+    expect("Print page 17 · ")
+    XCTAssertTrue(item("Return to Previous Passage").waitForNonExistence(timeout: 5))
+    hit("Home")
+  }
+
+  private func showFirstChapter() {
+    hit("More Actions")
+    hit("Outline")
+    hit("First chapter")
+    expect("Print page 17 · ")
     if item("Show Sidebar").exists { hit("Show Sidebar") }
+  }
+
+  private func auditChapter() throws {
+    showFirstChapter()
+    // Prove that the actual publication is present in the accessibility
+    // tree. Auditing only the toolbar during WebKit startup can pass.
+    let backlink = app.links["backlink"].firstMatch
+    XCTAssertTrue(backlink.waitForExistence(timeout: 6))
+    let reachable = backlink.wait(for: \.isHittable, toEqual: true, timeout: 4)
+    print("PUBLICATION_LINK", backlink.frame, "hittable", reachable)
+    let period = app.staticTexts["."].firstMatch
+    if period.exists {
+      print("PUBLICATION_TEXT", period.frame, "LINK", backlink.frame)
+      XCTAssertFalse(period.frame.intersects(backlink.frame.insetBy(dx: 2, dy: 2)))
+    }
     capture("reader-audit")
     if #available(iOS 17.0, *) {
       try app.performAccessibilityAudit { issue in
         if let target = issue.element {
-          print("AUDIT", target.label.prefix(64), target.frame, issue.compactDescription)
+          print(
+            "AUDIT", target.elementType.rawValue, target.label.prefix(64), target.frame,
+            "static", target.elementType == .staticText, issue.compactDescription)
         }
         return false
       }
     }
+    XCTAssertTrue(reachable, "EPUB backlink was inaccessible")
     hit("Home")
   }
 

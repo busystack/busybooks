@@ -32,6 +32,30 @@ function adapter(){
     run(`pdf={numPages:5};pages=Array.from({length:5},()=>({element:{offsetTop:0,offsetLeft:0,offsetHeight:1000,hidden:false},viewport:{convertToPdfPoint:(x,y)=>[x,y],convertToViewportPoint:(x,y)=>[x,y]}}));queuePage=async()=>true`)
     return {events,content,context,document,run}
 }
+await check('a highlighted link owns its tap without opening an annotation as well',async()=>{
+    const {run,context,events,content}=adapter()
+    Object.assign(content,{clientWidth:320,clientHeight:480})
+    const rect={left:20,top:20,width:90,height:30,right:110,bottom:50}
+    context.range={startContainer:{isConnected:true},getClientRects:()=>[rect]}
+    context.tap={isTrusted:true,clientX:35,clientY:26,target:{
+        closest(selector){assert.equal(selector,'a[href]');return {href:'#passage'}}
+    }}
+    run(`strings={confirmRegion:'Save'}
+        annotations=[{id:'h',annotationKind:'highlight',anchor:{cfi:'cross-link'}}]`)
+    events.length=0
+    const activate=()=>run("activateTextAnnotation('cross-link',range,document,tap)")
+    activate()
+    assert.equal(events.length,0)
+    context.tap.target={closest:()=>null}
+    context.tap.isTrusted=false
+    activate()
+    assert.equal(events.length,0)
+    context.tap.isTrusted=true
+    activate()
+    assert.equal(events.length,1)
+    assert.equal(events[0].type,'annotation')
+    assert.equal(events[0].id,'h')
+})
 await check('native selection drag cannot move or snap the EPUB paginator',async()=>{
     const {run,context}=adapter()
     const handlers=new Map()

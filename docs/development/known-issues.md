@@ -21,9 +21,13 @@ Keep these failure paths distinct.
   Match the disposal object's mutex address to the saved raster object
   and the lock and unlock instructions around its return address. Verify
   offsets against the exact library build. The race also occurs without
-  the primary view retirement binding. Retaining GTK objects through
-  finalization cannot prevent earlier `dispose` calls. Never force engine
-  teardown or suppress the abort.
+  the primary view retirement binding. A minimal animated Flutter app
+  using `window_manager` 0.5.2, a close listener and no BusyBooks code
+  reproduced the same locked mutex during disposal. Registration alone
+  also reproduced an abort at a different mutex offset. Compare each
+  against the unmodified Flutter template before assigning ownership.
+  Retaining GTK objects through finalization cannot prevent earlier
+  `dispose` calls. Never force engine teardown or suppress the abort.
 - A raster thread can fault during process exit even in a stock Flutter
   application under Mesa. Distinguish this signal from the GLib abort.
 - NVIDIA EGL has also faulted during process exit. Check driver and kernel
@@ -58,8 +62,11 @@ oldest reader runtime exercised is 26.7.3. Keep capability checks and the
 accessibility, offline provider access, WebKit process recovery and physical
 input on a signed build. Simulator and controller coverage cannot close
 these gates. Accessibility audits can flag short publication text fragments
-near links as small hit areas. Check the identified WebKit node and adjacent
-link with VoiceOver before classifying that finding.
+near links as small hit areas. In EPUB Two the trailing period is exposed
+as static text. The adjacent backlink can report itself as unreachable
+to XCTest while a tap at its center navigates correctly. Check the
+identified WebKit node and adjacent link with VoiceOver before classifying
+that finding. Retain the full audit and the unmarked comparison.
 
 In a scrolling PDF, rotating a zoomed page and choosing Fit page can leave
 the top of that page outside the viewport. Fit changes the page dimensions
@@ -73,9 +80,11 @@ to distinguish shortcut delivery from confirmation.
 
 Long total frame spans during automated typing remain under investigation.
 Compare XCTest bulk entry with individual software key taps and real typing.
-Report the time before build separately from build and raster. Check keyboard
-visibility after multiline input as well as at focus time. Capture keyboard
-and accessibility work on the main thread with and without UI automation.
+Report the time before build separately from build and raster. At 375 × 486,
+the software keyboard can disappear after XCTest enters several lines at
+once while the note still shows a caret. Verify a visible, tappable letter
+before and after entry. Capture keyboard and accessibility work on the
+main thread with and without UI automation.
 A skipped lifecycle callback or forced kill can interrupt an outstanding
 write. See [draft persistence](reading-workspace.md#adaptive-ipad-workspace).
 

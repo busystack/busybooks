@@ -40,6 +40,8 @@ on iPad. The new reading workspace is still undergoing qualification.
   fails, use **Retry** or **Discard**. Tap a color circle to change the
   mark. Open **More Actions** in the note for **Delete Note**, which keeps
   the mark, or **Delete Annotation**, which removes the mark and its note.
+- Tapping a highlighted link follows the link. Use its margin marker or
+  the Annotations sidebar to open the highlight.
 - With a keyboard, use ⌘O to open, ⌘F to search and ⌘C to copy a selection.
   Page Up and Page Down navigate the focused publication. Escape closes
   temporary controls or leaves editing.
