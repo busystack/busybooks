@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../library/domain/book.dart';
+import '../../platform/app_platform.dart';
 import '../../library/domain/book_edit.dart';
 import '../../reading/domain/reading_navigation.dart';
 import '../../workspace/workspace_controller.dart';
@@ -199,7 +200,7 @@ class AnnotationDraftController extends Notifier<AnnotationDraftState> {
     _timers.remove(id)?.cancel();
     if (_resolving.containsKey(id) || !state.drafts.containsKey(id)) return;
     _timers[id] = Timer(
-      const Duration(milliseconds: 600),
+      isIPad ? Duration.zero : const Duration(milliseconds: 600),
       () => unawaited(save(id).catchError((Object _) {})),
     );
   }

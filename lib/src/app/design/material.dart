@@ -20,6 +20,7 @@ export 'package:flutter/material.dart'
         InputDecorationThemeData,
         ListTileTitleAlignment,
         Material,
+        MaterialLocalizations,
         MaterialTapTargetSize,
         PopupMenuDivider,
         PopupMenuEntry,

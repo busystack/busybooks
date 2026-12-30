@@ -4,6 +4,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:path/path.dart' as p;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../app/app_navigation.dart';
@@ -235,7 +236,7 @@ Future<void> _activate(
           if (narrow && current()) {
             await container
                 .read(bookSidebarProvider(result.book.id).notifier)
-                .setOpen(false);
+                .setOpen(false, temporary: isIPad);
           }
         case RecentBookSearchResult():
           if (narrow) search.dismissForActivation();
@@ -251,7 +252,7 @@ Future<void> _activate(
             if (id != null) {
               await container
                   .read(bookSidebarProvider(id).notifier)
-                  .setOpen(false);
+                  .setOpen(false, temporary: isIPad);
             } else {
               container
                   .read(
@@ -380,7 +381,7 @@ class BookSearchSidebar extends ConsumerWidget {
             padding: BusyBooksInsets.sidebarHeader,
             child: Row(
               children: [
-                Text(l.searchContext),
+                if (!isIPad) Text(l.searchContext),
                 const SizedBox(width: BusyBooksSpacing.sm),
                 Expanded(
                   child: BusyBooksPopupSelector<BookSearchCategory>(
@@ -404,51 +405,59 @@ class BookSearchSidebar extends ConsumerWidget {
                         controller.open(category: category),
                   ),
                 ),
-                BusyBooksHeaderIconButton(
-                  tooltip: l.closeSearch,
-                  tooltipPositionDelegate: (info) =>
-                      BusyBooksTooltipStyle.positionWithin(context, info),
-                  icon: BusyBooksGlyphs.close,
-                  onPressed: controller.close,
-                ),
+                if (!isIPad || state.bookId == null)
+                  BusyBooksHeaderIconButton(
+                    tooltip: l.closeSearch,
+                    tooltipPositionDelegate: (info) =>
+                        BusyBooksTooltipStyle.positionWithin(context, info),
+                    icon: BusyBooksGlyphs.close,
+                    onPressed: controller.close,
+                  ),
               ],
             ),
           ),
-          Padding(
-            padding: BusyBooksInsets.sectionLabel,
-            child:
-                const [
-                      BookSearchCategory.annotations,
-                      BookSearchCategory.bookmarks,
-                      BookSearchCategory.books,
-                    ].contains(state.category) &&
-                    scopes.length > 1
-                ? BusyBooksPopupSelector<BookSearchScope>(
-                    value: state.scope,
-                    label: state.scope.name.isNotEmpty
-                        ? state.scope.name
-                        : bookSearchScopeLabel(context, state.scope),
-                    tooltip:
-                        '${l.searchScope} · ${bookSearchScopeLabel(context, state.scope)}',
-                    options: [
-                      for (final scope in scopes)
-                        BusyBooksPopupSelectorOption(
-                          value: scope,
-                          label: bookSearchScopeLabel(context, scope),
-                        ),
-                    ],
-                    onSelected: controller.setScope,
-                  )
-                : Text(
-                    state.category == BookSearchCategory.bookText ||
-                            state.category == BookSearchCategory.chapters
-                        ? state.scope.name
-                        : state.category == BookSearchCategory.actions ||
-                              state.category == BookSearchCategory.recent
-                        ? l.appTitle
-                        : bookSearchScopeLabel(context, state.scope),
-                  ),
-          ),
+          if (!isIPad ||
+              MediaQuery.viewInsetsOf(context).bottom == 0 ||
+              const [
+                BookSearchCategory.annotations,
+                BookSearchCategory.bookmarks,
+                BookSearchCategory.books,
+              ].contains(state.category))
+            Padding(
+              padding: BusyBooksInsets.sectionLabel,
+              child:
+                  const [
+                        BookSearchCategory.annotations,
+                        BookSearchCategory.bookmarks,
+                        BookSearchCategory.books,
+                      ].contains(state.category) &&
+                      scopes.length > 1
+                  ? BusyBooksPopupSelector<BookSearchScope>(
+                      value: state.scope,
+                      label: state.scope.name.isNotEmpty
+                          ? state.scope.name
+                          : bookSearchScopeLabel(context, state.scope),
+                      tooltip:
+                          '${l.searchScope} · ${bookSearchScopeLabel(context, state.scope)}',
+                      options: [
+                        for (final scope in scopes)
+                          BusyBooksPopupSelectorOption(
+                            value: scope,
+                            label: bookSearchScopeLabel(context, scope),
+                          ),
+                      ],
+                      onSelected: controller.setScope,
+                    )
+                  : Text(
+                      state.category == BookSearchCategory.bookText ||
+                              state.category == BookSearchCategory.chapters
+                          ? state.scope.name
+                          : state.category == BookSearchCategory.actions ||
+                                state.category == BookSearchCategory.recent
+                          ? l.appTitle
+                          : bookSearchScopeLabel(context, state.scope),
+                    ),
+            ),
           if (state.loading) YaruLinearProgressIndicator(value: state.progress),
           if (state.error != null)
             BusyBooksBanner(
@@ -508,7 +517,8 @@ class BookSearchSidebar extends ConsumerWidget {
                         state.query.trim().isEmpty,
                   ),
           ),
-          if (state.results.isNotEmpty &&
+          if ((!isIPad || MediaQuery.viewInsetsOf(context).bottom == 0) &&
+              state.results.isNotEmpty &&
               state.category != BookSearchCategory.actions)
             Padding(
               padding: BusyBooksInsets.sectionLabel,
@@ -521,7 +531,8 @@ class BookSearchSidebar extends ConsumerWidget {
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ),
-          if (state.hasMore)
+          if (state.hasMore &&
+              (!isIPad || MediaQuery.viewInsetsOf(context).bottom == 0))
             Padding(
               padding: BusyBooksInsets.sectionLabel,
               child: BusyBooksPushButton.standard(
@@ -535,6 +546,11 @@ class BookSearchSidebar extends ConsumerWidget {
   }
 }
 
+// Files providers expose long container paths that can change on relaunch.
+// Keep only the user-visible filename in the touch UI.
+String _displayPath(String path) =>
+    isIPad && path.isNotEmpty ? p.basename(path) : path;
+
 /// A bounded metadata projection may omit the matching historical path or the
 /// tail of a long field. Retain the repository's actual matched excerpt too.
 String bookMetadataSearchContext(
@@ -544,7 +560,7 @@ String bookMetadataSearchContext(
   final fields = [
     result.book.author,
     result.book.series,
-    result.book.referencePath,
+    _displayPath(result.book.referencePath),
   ].where((s) => s.isNotEmpty).toList();
   final visible = [result.book.title, ...fields].join('\n');
   final excerpt = result.excerpt;
@@ -555,7 +571,9 @@ String bookMetadataSearchContext(
         caseSensitive: false,
         unicode: true,
       ).hasMatch(visible)) {
-    fields.add(excerpt);
+    fields.add(
+      isIPad && excerpt.contains('/') ? _displayPath(excerpt) : excerpt,
+    );
   }
   return fields.join(' · ');
 }
@@ -679,7 +697,7 @@ class _BookSearchResultListState extends ConsumerState<BookSearchResultList> {
           [
             result.book?.title ?? '',
             result.book?.author ?? '',
-            result.book?.referencePath ?? '',
+            _displayPath(result.book?.referencePath ?? ''),
             result.annotation.reference,
           ].where((s) => s.isNotEmpty).join(' · '),
           result.annotation.kind == AnnotationKind.bookmark
@@ -705,7 +723,9 @@ class _BookSearchResultListState extends ConsumerState<BookSearchResultList> {
         ),
         RecentBookSearchResult() => (
           result.title,
-          result.resource.isBook ? result.resource.path : l.collection,
+          result.resource.isBook
+              ? _displayPath(result.resource.path)
+              : l.collection,
           result.resource.isBook
               ? BusyBooksGlyphs.document
               : BusyBooksGlyphs.folder,
@@ -881,7 +901,7 @@ class BookSearchSidebarHost extends ConsumerWidget {
   final Widget child;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    if (!hasDesktopHost) return child;
+    if (isIPad && !ref.exists(bookSearchSessionProvider)) return child;
     final active = ref.watch(bookSearchSessionProvider.select((s) => s.active));
     ref.listen(
       bookSearchSessionProvider.select((s) => s.active),

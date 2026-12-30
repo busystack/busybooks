@@ -167,6 +167,8 @@ final class WorkspaceNavigation {
   Future<void> leaveReader(Uri target) => workspace.navigate(() async {
     if (!guard.current) return;
     if (isIPad && container.exists(readerControllerProvider)) {
+      await container.read(annotationDraftsProvider.notifier).flush();
+      if (!guard.current) return;
       await reader.close();
       if (!guard.current) return;
     }

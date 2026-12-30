@@ -20,6 +20,7 @@ class BookSidebarState {
   const BookSidebarState({
     this.panel = BookSidebarPanel.outline,
     this.open = false,
+    this.temporaryOpen = false,
     this.expanded = const {},
     this.knownBranches = const {},
     this.scroll = const {},
@@ -37,7 +38,8 @@ class BookSidebarState {
     this.labels = const [],
   });
   final BookSidebarPanel panel;
-  final bool open, withNotes;
+  final bool open, temporaryOpen, withNotes;
+  bool visible(bool compact) => compact ? temporaryOpen : open;
   final Set<String> expanded, knownBranches;
   final Map<String, double> scroll;
   final String? focusedOutline, selectedAnnotation;
@@ -53,6 +55,7 @@ class BookSidebarState {
   BookSidebarState copy({
     BookSidebarPanel? panel,
     bool? open,
+    bool? temporaryOpen,
     Set<String>? expanded,
     Set<String>? knownBranches,
     Map<String, double>? scroll,
@@ -73,6 +76,7 @@ class BookSidebarState {
   }) => BookSidebarState(
     panel: panel ?? this.panel,
     open: open ?? this.open,
+    temporaryOpen: temporaryOpen ?? this.temporaryOpen,
     expanded: expanded ?? this.expanded,
     knownBranches: knownBranches ?? this.knownBranches,
     scroll: scroll ?? this.scroll,
@@ -168,7 +172,10 @@ class BookSidebarController extends Notifier<BookSidebarState> {
     );
   }
 
-  Future<void> selectPanel(BookSidebarPanel panel) async {
+  Future<void> selectPanel(
+    BookSidebarPanel panel, {
+    bool temporary = false,
+  }) async {
     if (!available(panel)) return;
     final reader = _reader(ref);
     if (reader.stateBookId == bookId &&
@@ -177,7 +184,11 @@ class BookSidebarController extends Notifier<BookSidebarState> {
       return;
     }
     if (!ref.mounted) return;
-    state = state.copy(panel: panel, open: true);
+    state = state.copy(
+      panel: panel,
+      open: temporary ? null : true,
+      temporaryOpen: temporary,
+    );
     if (panel != BookSidebarPanel.thumbnails) {
       reader.requestThumbnailWindow(const []);
     }
@@ -186,15 +197,21 @@ class BookSidebarController extends Notifier<BookSidebarState> {
 
   Future<void> toggleOpen() => setOpen(!state.open);
 
-  Future<void> setOpen(bool open, {bool Function()? isCurrent}) async {
+  Future<void> setOpen(
+    bool open, {
+    bool Function()? isCurrent,
+    bool temporary = false,
+  }) async {
     final reader = _reader(ref);
     if (reader.stateBookId == bookId && !await reader.prepareChromeChange()) {
       return;
     }
     if (!ref.mounted || isCurrent?.call() == false) return;
-    state = state.copy(open: open);
+    state = temporary
+        ? state.copy(temporaryOpen: open)
+        : state.copy(open: open, temporaryOpen: false);
     if (!open) reader.requestThumbnailWindow(const []);
-    await _persist();
+    if (!temporary) await _persist();
   }
 
   Future<void> _persist() async {
@@ -283,7 +300,10 @@ class BookSidebarController extends Notifier<BookSidebarState> {
 
   void recoverAnnotation(AnnotationOpenRequest request) {
     final annotation = request.annotation;
-    if (!state.open || state.panel != BookSidebarPanel.annotations) return;
+    if ((!state.open && !state.temporaryOpen) ||
+        state.panel != BookSidebarPanel.annotations) {
+      return;
+    }
     final notes = ref.read(annotationDraftsProvider);
     state = state.copy(
       selectedAnnotation: annotation.id,

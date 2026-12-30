@@ -295,6 +295,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get editNote => 'Edit Note';
 
   @override
+  String get deleteNoteHelp => 'Remove the note and keep this annotation?';
+
+  @override
   String get deleteNote => 'Delete Note';
 
   @override
@@ -1086,6 +1089,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get directionRtl => 'Right to left';
+
+  @override
+  String get touchRegionInstructions => 'Draw a rectangle, then tap Save.';
 
   @override
   String get regionInstructions =>

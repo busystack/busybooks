@@ -654,6 +654,12 @@ abstract class AppLocalizations {
   /// **'Edit Note'**
   String get editNote;
 
+  /// No description provided for @deleteNoteHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove the note and keep this annotation?'**
+  String get deleteNoteHelp;
+
   /// No description provided for @deleteNote.
   ///
   /// In en, this message translates to:
@@ -2105,6 +2111,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Right to left'**
   String get directionRtl;
+
+  /// No description provided for @touchRegionInstructions.
+  ///
+  /// In en, this message translates to:
+  /// **'Draw a rectangle, then tap Save.'**
+  String get touchRegionInstructions;
 
   /// No description provided for @regionInstructions.
   ///

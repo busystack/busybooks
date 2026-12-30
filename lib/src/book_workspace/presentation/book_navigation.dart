@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../annotations/application/annotation_drafts.dart';
 import '../../app/app_navigation.dart';
+import '../../platform/app_platform.dart';
 import '../../app/busybooks_design.dart';
 import '../../library/domain/book.dart';
 import '../../reading/application/reader_controller.dart';
@@ -23,7 +24,9 @@ Future<void> _dismissBookOverlay(
 ) async {
   if (!narrow) return;
   container.read(bookSearchSessionProvider.notifier).dismissForActivation();
-  await container.read(bookSidebarProvider(id).notifier).setOpen(false);
+  await container
+      .read(bookSidebarProvider(id).notifier)
+      .setOpen(false, temporary: isIPad);
 }
 
 /// Returns whether the route accepted this operation. A deferred passage
@@ -221,6 +224,10 @@ Future<void> showAnnotations(
 }) async {
   final container = ProviderScope.containerOf(context, listen: false);
   final router = container.read(appRouterProvider);
+  final temporary =
+      isIPad &&
+      MediaQuery.sizeOf(context).width <
+          BusyBooksSizes.workspaceSidebarBreakpoint;
   final notes = container.read(annotationDraftsProvider);
   final annotation =
       capturedAnnotation ??
@@ -260,7 +267,10 @@ Future<void> showAnnotations(
             .read(bookSearchSessionProvider.notifier)
             .dismissForActivation();
         final sidebar = container.read(bookSidebarProvider(bookId).notifier);
-        await sidebar.selectPanel(BookSidebarPanel.annotations);
+        await sidebar.selectPanel(
+          BookSidebarPanel.annotations,
+          temporary: temporary,
+        );
         if (reader.ownsAnnotationRecovery(request)) {
           sidebar.recoverAnnotation(request);
         }
@@ -289,7 +299,7 @@ Future<void> showAnnotations(
     } else if (annotation == null) {
       await container
           .read(bookSidebarProvider(bookId).notifier)
-          .selectPanel(BookSidebarPanel.annotations);
+          .selectPanel(BookSidebarPanel.annotations, temporary: temporary);
     } else {
       container
           .read(bookSidebarProvider(bookId).notifier)

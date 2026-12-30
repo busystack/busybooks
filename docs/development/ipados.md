@@ -10,9 +10,60 @@ English/German language, and the system reduced-motion status.
 Milestone 3 connects the [native reader](ipados-reader.md) to
 [Files and the shared catalog](ipados-files.md). Choose **Open Book** at
 Home or **Add Books** inside a collection. Recent and collection entries
-retain access to the original when the provider permits it. CBR, the full
-annotation workspace, moves, backup/restore, speech, system fonts, iPhone,
-multiwindow, cloud sync and distribution remain outside this build.
+retain access to the original when the provider permits it.
+
+Milestone 4 enables the [adaptive reading workspace](reading-workspace.md),
+annotation notes, scoped search and reading appearance. See the
+[reading guide](../../README.md#reading-on-ipad). This is a development build
+with incomplete device qualification. CBR, moves, backup/restore, speech,
+system font discovery, iPhone, multiple app windows, cloud sync and
+distribution remain outside this build.
+
+### Milestone 4 qualification status
+
+On 29 December 2026 the development-signed Release opened the nine
+disposable format cases on iPadOS 26.7.3. The test window retained its
+passage between 1194 × 834 and 375 × 486. The compact note editor accepted
+input above the software keyboard. The simulator runs used iPadOS 27.3
+on A16, 13-inch Pro and mini. The wide reader passed one automated
+accessibility audit. Manual VoiceOver, enlarged text, selection handles
+and external input still need qualification.
+
+The Linux ARM64 Flutter suite passed 649 cases with three skips. On macOS
+the same 360 tests failed before and after the work, with 283 and 286
+passes respectively and four skips. The Linux shutdown defect is still
+open. No Linux x64 or native Windows host was available. The device
+Profile runs recorded long frame spans during automated keyboard entry.
+Performance, write failures, interrupted sessions and the full regression
+matrix remain open. See the local report for evidence and limits.
+
+### Reader checks
+
+Run the simulator and signed-device procedures below with the normal
+`lib/main.dart` entry point. Use disposable copies from the
+[Files fixture set](ipados-files.md). Keep evidence, device identifiers,
+development overrides and any temporary timing collector out of Git.
+Run the focused tests alongside the full suite.
+
+```sh
+flutter test --no-pub test/src/ipados_test.dart test/src/ipados_workspace_test.dart \
+  test/src/native_menu_service_test.dart test/src/appearance_menu_test.dart \
+  test/src/document_access_test.dart test/src/desktop_presentation_architecture_test.dart
+```
+
+Repeat at full width and 375 × 486. Toggle the sidebar, jump, search while
+typing, select text, confirm and cancel regions, edit a multiline note and
+relaunch. Compare the saved book ID, anchor, note, current location and
+original file digest. Test unavailable files with the existing Locate
+procedure. Test enlarged text, VoiceOver, keyboard composition, pointer and
+Pencil separately. XCTest gestures do not certify those input methods.
+
+For comparisons use Profile on the same physical iPad, same fixture and
+starting anchor. Record Flutter build, raster and total frame spans with
+[DevTools](https://docs.flutter.dev/perf/ui-performance) and sample the app
+and WebKit separately with Instruments. Record the reported refresh rate.
+Keep automation time distinct from app latency. Report the actual samples
+and any missing scenarios in `evidence/ipados/milestone4/report.md`.
 
 ## Toolchain and runner
 
@@ -164,8 +215,8 @@ and [Device Hub instructions](https://developer.apple.com/documentation/xcode/ma
   localization remain shared. The iPad command registry admits supported
   actions only. The implicit engine registers the native reader factory.
   Home creates no web view. The reading route accepts a SHA-256 identity.
-  Native keyboard forwarding, desktop file drops, desktop appearance
-  listeners and speech stay off.
+  The iPad registry handles Command shortcuts and reader events. Desktop
+  window forwarding, file drops, appearance listeners and speech stay off.
   General settings use Flutter's system brightness and accessibility data.
 - Settings writes start on change. A single lifecycle listener flushes
   pending work on inactivity. Resume retains the worker and its profile

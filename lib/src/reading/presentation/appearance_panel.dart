@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/app_settings.dart';
+import '../../platform/app_platform.dart';
 import '../../app/busybooks_design.dart';
 import '../../app/localization.dart';
 import '../../core/reading_preferences.dart';
@@ -71,7 +72,9 @@ class _ReadingAppearanceControlsState extends State<ReadingAppearanceControls> {
     final choice =
         FontChoice.parse(widget.preferences['font']) ?? FontChoice.serif;
     _availability = null;
-    if (widget.rules.typography.fontFamily && choice.family != null) {
+    if (!isIPad &&
+        widget.rules.typography.fontFamily &&
+        choice.family != null) {
       unawaited(
         _fonts.resolve(choice).then((value) {
           if (mounted && request == _resolutionRequest) {
@@ -171,7 +174,15 @@ class _ReadingAppearanceControlsState extends State<ReadingAppearanceControls> {
                 value: p['publisher'] == true,
                 onChanged: (v) => set('publisher', v),
               ),
-              if (widget.rules.typography.fontFamily)
+              if (widget.rules.typography.fontFamily && isIPad)
+                BusyBooksComboRow<FontChoice>(
+                  title: l.fontFamily,
+                  values: FontChoice.generics,
+                  selected: font.family == null ? font : FontChoice.serif,
+                  labelFor: (value) => fontChoiceLabel(context, value),
+                  onSelected: (value) => set('font', value.toJson()),
+                )
+              else if (widget.rules.typography.fontFamily)
                 BusyBooksActionRow(
                   key: const ValueKey('font-family'),
                   focusNode: _fontFocus,
@@ -315,31 +326,33 @@ class _AppearancePanelState extends ConsumerState<AppearancePanel> {
     final l = context.l10n;
     return ReadingAppearanceControls(
       key: ValueKey((profile, defaults, defaults ? null : renderer.bookId)),
-      settingsHeader: BusyBooksGroupedList(
-        key: const ValueKey('reading-settings-scope'),
-        title: l.reading,
-        filled: true,
-        children: [
-          if (widget.scopeControl != null) widget.scopeControl!,
-          if (defaults)
-            BusyBooksComboRow<ReadingProfile>(
+      settingsHeader: isIPad && !defaults
+          ? null
+          : BusyBooksGroupedList(
+              key: const ValueKey('reading-settings-scope'),
               title: l.reading,
-              values: ReadingProfile.values,
-              selected: profile,
-              labelFor: (v) => switch (v) {
-                ReadingProfile.pdf => l.pdfDefaults,
-                ReadingProfile.comic => l.comicDefaults,
-                ReadingProfile.reflowable => l.reflowableDefaults,
-              },
-              onSelected: (v) => setState(() => _profile = v),
+              filled: true,
+              children: [
+                if (widget.scopeControl != null) widget.scopeControl!,
+                if (defaults)
+                  BusyBooksComboRow<ReadingProfile>(
+                    title: l.reading,
+                    values: ReadingProfile.values,
+                    selected: profile,
+                    labelFor: (v) => switch (v) {
+                      ReadingProfile.pdf => l.pdfDefaults,
+                      ReadingProfile.comic => l.comicDefaults,
+                      ReadingProfile.reflowable => l.reflowableDefaults,
+                    },
+                    onSelected: (v) => setState(() => _profile = v),
+                  ),
+              ],
             ),
-        ],
-      ),
       preferences: defaults
           ? settings.appearanceFor(profile)
           : reader.appearance,
       rules: rules,
-      fonts: ref.read(readingFontServiceProvider),
+      fonts: isIPad ? null : ref.read(readingFontServiceProvider),
       defaults: defaults,
       noText: !defaults && reader.currentPageHasNoText,
       onChanged: (changes) => defaults

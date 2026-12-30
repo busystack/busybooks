@@ -209,7 +209,11 @@ function selectionRect(range, doc=document) {
     return {x,y,width:Math.max(1,Math.min(content.clientWidth,rect.right)-x),height:Math.max(1,Math.min(content.clientHeight,rect.bottom)-y)}
 }
 function selected(data,range,doc=document,settle=true) {
-    selection={...data,rect:selectionRect(range,doc)};emit('selection',selection)
+    // A restored search range or annotation jump must not replace the
+    // navigation controls. Geometry-only updates retain the original intent.
+    const programmatic=data.programmatic??(performance.now()<suppressSelectionUntil)
+    selection={...data,...(strings.confirmRegion?{programmatic}:{}),rect:selectionRect(range,doc)}
+    emit('selection',selection)
     clearTimeout(selectionTimer)
     if(settle)selectionTimer=setTimeout(()=>{if(selection?.text&&performance.now()>suppressSelectionUntil)emit('selection',{...selection,settled:true})},450)
 }
@@ -500,6 +504,10 @@ function setupComicPage(doc,index){
     doc.addEventListener('pointerdown',event=>{
         if(event.button!==0)return
         if(regionSelection){
+            if(regionSelection.save){
+                if(!event.isPrimary||regionSelection.pointer!=null){cancelRegion();return}
+                regionSelection.save.disabled=true
+            }
             if(regionSelection.index!==index)return
             event.preventDefault();const bounds=img.getBoundingClientRect(),x=Math.max(0,Math.min(1,(event.clientX-bounds.left)/bounds.width)),y=Math.max(0,Math.min(1,(event.clientY-bounds.top)/bounds.height))
             regionSelection.start=[x,y];regionSelection.rect=[Math.min(x,.999),Math.min(y,.999),.001,.001];regionSelection.pointer=event.pointerId;img.setPointerCapture(event.pointerId);paintRegions();return
@@ -517,7 +525,7 @@ function setupComicPage(doc,index){
         const bounds=img.getBoundingClientRect(),x=Math.max(0,Math.min(1,(event.clientX-bounds.left)/bounds.width)),y=Math.max(0,Math.min(1,(event.clientY-bounds.top)/bounds.height)),[sx,sy]=state.start
         state.rect=[Math.min(sx,x),Math.min(sy,y),Math.abs(sx-x),Math.abs(sy-y)];paintRegions()
     })
-    img.addEventListener('pointerup',event=>{if(regionSelection?.pointer===event.pointerId){regionSelection.pointer=null;try{normalizedRegion(regionSelection.rect);confirmRegion()}catch{}}})
+    img.addEventListener('pointerup',event=>{if(regionSelection?.pointer===event.pointerId){regionSelection.pointer=null;if(completedDrag(regionSelection,img.getBoundingClientRect()))return;try{normalizedRegion(regionSelection.rect);confirmRegion()}catch{}}})
     img.addEventListener('pointercancel',event=>{if(regionSelection?.pointer===event.pointerId)cancelRegion()})
     doc.addEventListener('dragstart',e=>e.preventDefault())
     paintRegions()
@@ -789,6 +797,25 @@ function paintVisualRegions(){
     }
     for(const mark of current.values())mark.remove()
 }
+// Only the touch host supplies these labels. A drag is a preview until
+// the same picker explicitly accepts it. Never persist viewport geometry.
+function reviewRegion(state,hint,confirm){
+    if(!strings.confirmRegion)return
+    hint.className='touch-review'
+    const cancel=document.createElement('button'),save=document.createElement('button')
+    cancel.textContent=strings.cancelRegion
+    save.textContent=strings.confirmRegion
+    save.disabled=true
+    hint.append(cancel,save)
+    state.save=save
+    cancel.onclick=cancelRegion
+    save.onclick=()=>{if(!save.disabled&&(visualRegionMode===state||regionSelection===state))confirm()}
+}
+function completedDrag(state,bounds){
+    if(!state.save)return false
+    state.save.disabled=state.rect[2]*bounds.width<8||state.rect[3]*bounds.height<8
+    return true
+}
 function beginVisualRegion(request){
     cancelVisualRegion()
     const target=visualRegionTargets()[0]
@@ -809,10 +836,15 @@ function beginVisualRegion(request){
     const state=visualRegionMode={target,request,mark,overlay,hint,visible:viewport,
         rect:[viewport[0]+viewport[2]*.25,viewport[1]+viewport[3]*.25,viewport[2]*.5,viewport[3]*.5]}
     scheduleVisualRegions()
+    reviewRegion(state,hint,confirmVisualRegion)
     const point=(event,limit)=>[Math.max(limit.left,Math.min(limit.right,event.clientX)),
         Math.max(limit.top,Math.min(limit.bottom,event.clientY))]
     overlay.addEventListener('pointerdown',event=>{
         if(event.button!==0)return
+        if(state.save){
+            if(!event.isPrimary||state.pointer!=null){cancelRegion();return}
+            state.save.disabled=true
+        }
         const owned=visualRegionTargets().find(t=>event.clientX>=t.visible.left&&event.clientX<=t.visible.right&&
             event.clientY>=t.visible.top&&event.clientY<=t.visible.bottom)
         const limit=owned&&intersection(owned.visible,regionViewport())
@@ -833,7 +865,7 @@ function beginVisualRegion(request){
     overlay.addEventListener('pointerup',event=>{
         if(state.pointer!==event.pointerId)return
         state.pointer=null
-        confirmVisualRegion()
+        if(!completedDrag(state,state.target.bounds))confirmVisualRegion()
     })
     overlay.addEventListener('keydown',visualRegionKey)
     overlay.focus({preventScroll:true})
@@ -864,6 +896,7 @@ function confirmVisualRegion(){
     if(!state)return
     const rect=intersection(toAbsolute(state.rect,state.target.bounds),state.target.visible)
     if(!rect||rect.width<2||rect.height<2)return
+    if(state.save?.disabled)return
     const current=currentVisualSelectionTarget(state)
     if(!current){cancelVisualRegion();return}
     const anchor=anchorForVisualRegion(current,toRelative(rect,current.bounds))
@@ -896,6 +929,7 @@ function beginRegion(request){
     const index=location.anchor?.page??0
     regionSelection={index,request,rect:[.25,.25,.5,.5]}
     const hint=document.createElement('div');hint.id='region-hint';hint.setAttribute('role','status');hint.textContent=strings.regionInstructions??'Select a region. Arrows move; Shift+Arrows resize; Enter confirms; Escape cancels.'
+    reviewRegion(regionSelection,hint,confirmRegion)
     document.body.append(hint);paintRegions();if(fixedLayout)fixedLayout.focus();else view.renderer.focusView()
 }
 function cancelRegion(){cancelVisualRegion();if(!regionSelection)return;regionSelection=null;document.querySelector('#region-hint')?.remove();paintRegions()}
@@ -908,6 +942,7 @@ function regionPopoverRect(mark,doc){
 }
 function confirmRegion(){
     const state=regionSelection;if(!state)return
+    if(state.save?.disabled)return
     const region=normalizedRegion(state.rect).slice(),part=getContents(view).find(x=>x.index===state.index),mark=part?.doc.querySelector('[data-region-selection]')
     const rect=regionPopoverRect(mark??part.doc.querySelector('img'),part.doc),anchor=comicAnchor(view.book,state.index,{region})
     cancelRegion();selection=null;emit('regionSelected',{anchor,request:state.request,text:'',reference:`${strings.page} ${state.index+1}`,rect})
@@ -928,6 +963,10 @@ function paintRegions(){
         if(!doc?.body)continue
         doc.querySelectorAll('[data-region-id],[data-region-selection]').forEach(x=>x.remove())
         const img=doc.querySelector('img');if(!img)continue
+        if(strings.confirmRegion){
+            img.style.touchAction=regionSelection?'none':''
+            img.style.webkitTouchCallout=regionSelection?'none':''
+        }
         img.style.cursor=regionSelection?'crosshair':'grab'
         const items=annotations.filter(a=>a.annotationKind==='region'&&a.anchor?.page===index&&a.anchor.pageId===view.book.sections[index]?.pageId)
         if(regionSelection?.index===index)items.push({id:null,anchor:{region:regionSelection.rect},color:'blue'})
@@ -1769,7 +1808,7 @@ async function search(query,queryId,token,offset=0,limit=200){
     }catch(error){flush();result('searchError',{message:String(error),total,offset,limit,incomplete:true})}
 }
 function keys(event) {
-    if (isTextInput(event)) return
+    if (isTextInput(event) || event.isComposing) return
     const doc = event.currentTarget
     if (doc !== document && (!view || !getContents(view).some(part => part.doc === doc))) return
     if (visualRegionMode && visualRegionKey(event)) return
@@ -1961,6 +2000,16 @@ async function dispatchCommand(c){
         if(c.request!=null)emit('appearanceResult',{request:c.request,...(!applied?{cancelled:true,message:'Appearance change cancelled'}:{})})
         break
     }
+    case 'clearSelection':
+        if(pdf)clearPdfSelection()
+        else {
+            clearTimeout(selectionTimer)
+            const documents=selection?.note?[document]:getContents(view).map(part=>part.doc)
+            for(const doc of documents)doc.getSelection()?.removeAllRanges()
+            selection=null
+            emit('selection',{text:'',anchor:null})
+        }
+        break
     case 'speaking':if(c.anchor==null){for(const cancel of pdfResumeWaiters)cancel(false);pdfResumeWaiters.clear()}spokenAnchor=c.anchor;await paintSpeaking();break
     case 'next':if(fixedLayout){const shown=fixedLayout.visibleContents().map(part=>part.index);await gotoEpub(isComic()?{page:Math.min(view.book.sections.length-1,Math.max(fixedLayout.activeIndex,...shown)+1)}:{index:Math.min(view.book.sections.length-1,Math.max(fixedLayout.activeIndex,...shown)+1)})}else if(view)await view.next();else await gotoPdf({page:Math.min(pdf.numPages-1,(location.anchor?.page??0)+(prefs.spread?2:1))});break
     case 'previous':if(fixedLayout){const shown=fixedLayout.visibleContents().map(part=>part.index),index=Math.max(0,Math.min(fixedLayout.activeIndex,...shown)-1);await gotoEpub(isComic()?{page:index}:{index})}else if(view)await view.prev();else await gotoPdf({page:Math.max(0,(location.anchor?.page??0)-(prefs.spread?2:1))});break

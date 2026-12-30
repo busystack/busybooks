@@ -5,6 +5,7 @@ import '../../annotations/presentation/annotation_presentation.dart';
 import '../../app/busybooks_design.dart';
 import '../../app/busybooks_glyphs.dart';
 import '../../app/localization.dart';
+import '../../platform/app_platform.dart';
 import '../../library/domain/annotation_limits.dart';
 import '../application/reader_controller.dart';
 
@@ -59,11 +60,12 @@ List<PopupMenuEntry<ReadingSelectionChoice>> readingSelectionMenuItems({
     label: l.lookUp,
     enabled: hasText,
   ),
-  BusyBooksPopupMenuItem(
-    value: const ReadingSelectionChoice(ReaderSelectionAction.readAloud),
-    label: l.readAloud,
-    enabled: hasText,
-  ),
+  if (!isIPad)
+    BusyBooksPopupMenuItem(
+      value: const ReadingSelectionChoice(ReaderSelectionAction.readAloud),
+      label: l.readAloud,
+      enabled: hasText,
+    ),
 ];
 
 Future<void> showReadingSelectionMenu(

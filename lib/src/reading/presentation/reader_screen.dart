@@ -28,6 +28,10 @@ import '../../workspace/workspace_controller.dart';
 import '../../workspace/workspace_model.dart';
 import '../application/reader_controller.dart';
 import 'selection_menu.dart';
+import 'appearance_panel.dart';
+import '../../app/command_registry.dart';
+import '../../app/shortcut_binding.dart';
+import '../../app/busybooks_search_field.dart';
 import 'reader_panel.dart';
 import 'speech_menu.dart';
 
@@ -57,29 +61,54 @@ class _ReadingContentState extends ConsumerState<ReadingContent> {
   void initState() {
     super.initState();
     _reader = ref.read(readerControllerProvider.notifier);
-    if (isIPad) {
-      Future.microtask(() async {
-        if (!mounted || !widget.active) return;
-        await _reader.show(true);
-        if (mounted && widget.active) await _reader.open(widget.id);
-      });
-      _events = _reader.events.stream.listen((event) {
-        if (mounted &&
-            event['type'] == 'viewportNeeded' &&
-            event['session'] == _reader.sessionId) {
-          _surface.currentState?.refreshViewport();
-        }
-      });
-      return;
-    }
     _annotationPopover = AnnotationPopoverPresentation(ref, _reader, context)
       ..attach();
     if (widget.active) {
-      Future.microtask(() {
+      Future.microtask(() async {
+        if (isIPad && mounted && widget.active) await _reader.show(true);
         if (mounted && widget.active) unawaited(_reader.open(widget.id));
       });
     }
     _events = _reader.events.stream.listen((event) {
+      if (!mounted ||
+          event['session'] != null && event['session'] != _reader.sessionId) {
+        return;
+      }
+      if (isIPad &&
+          widget.active &&
+          widget.visible &&
+          ModalRoute.of(context)?.isCurrent == true) {
+        if (event['type'] == 'key' && !busyBooksTextInputComposing()) {
+          if (event['key'] == 'Escape' && event['isComposing'] != true) {
+            if (ref.read(bookSearchSessionProvider).active) {
+              ref.read(bookSearchSessionProvider.notifier).close();
+            } else if (_reader.stateBookId == widget.id &&
+                ref.read(bookSidebarProvider(widget.id)).temporaryOpen) {
+              unawaited(
+                ref
+                    .read(bookSidebarProvider(widget.id).notifier)
+                    .setOpen(false, temporary: true),
+              );
+            } else if (ref.read(readerControllerProvider).selection != null) {
+              unawaited(_reader.send('clearSelection'));
+            }
+            return;
+          }
+          final binding = BusyBooksKeyBinding.fromNativeEvent(event);
+          final registry = BusyBooksCommandRegistryScope.read(context);
+          if (binding != null && registry != null) {
+            final command = registry.commandForNativeBinding(
+              binding,
+              repeat: event['repeat'] == true,
+            );
+            if (command != null) unawaited(registry.execute(command.id));
+          }
+        }
+        if (event['type'] == 'readingSettings' &&
+            event['bookId'] == widget.id) {
+          _showSettings();
+        }
+      }
       if (event['session'] == _reader.sessionId) {
         if (event['type'] == 'annotationSurfaceHidden') {
           _annotationPopover.surfaceHidden(modal: event['modal'] == true);
@@ -215,14 +244,82 @@ class _ReadingContentState extends ConsumerState<ReadingContent> {
     });
   }
 
+  RawDialogRoute<void>? _settings;
+  void _closeSettings() {
+    final route = _settings;
+    _settings = null;
+    if (route != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (route.isActive) route.navigator?.removeRoute(route);
+      });
+      WidgetsBinding.instance.scheduleFrame();
+    }
+  }
+
+  void _showSettings() {
+    if (_settings != null) return;
+    final session = _reader.sessionId;
+    final route = _settings = RawDialogRoute<void>(
+      barrierLabel: context.l10n.close,
+      barrierColor: Colors.black26,
+      transitionDuration: Duration.zero,
+      pageBuilder: (c, _, _) => Center(
+        child: Dialog(
+          insetPadding: const EdgeInsets.all(12),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 480, maxHeight: 680),
+            child: Column(
+              children: [
+                Row(
+                  children: [
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: Text(
+                        c.l10n.appearance,
+                        style: Theme.of(c).textTheme.titleMedium,
+                      ),
+                    ),
+                    BusyBooksHeaderIconButton(
+                      tooltip: c.l10n.close,
+                      icon: BusyBooksGlyphs.close,
+                      onPressed: _closeSettings,
+                    ),
+                  ],
+                ),
+                Expanded(
+                  child: Consumer(
+                    builder: (_, ref, _) {
+                      ref.watch(
+                        readerControllerProvider.select((s) => s.bookId),
+                      );
+                      return session == _reader.sessionId
+                          ? const AppearancePanel(defaults: false)
+                          : const SizedBox.shrink();
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    unawaited(
+      Navigator.of(context).push(route).whenComplete(() {
+        if (_settings == route) _settings = null;
+      }),
+    );
+  }
+
   @override
   void didUpdateWidget(covariant ReadingContent oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!isIPad && (!widget.visible || widget.id != oldWidget.id)) {
+    if (!widget.visible || widget.id != oldWidget.id) {
       unawaited(_annotationPopover.dismiss());
     }
     if (widget.active && (!oldWidget.active || oldWidget.id != widget.id)) {
-      Future.microtask(() {
+      Future.microtask(() async {
+        if (isIPad && mounted && widget.active) await _reader.show(true);
         if (mounted && widget.active) unawaited(_reader.open(widget.id));
       });
     }
@@ -244,18 +341,28 @@ class _ReadingContentState extends ConsumerState<ReadingContent> {
 
   @override
   void dispose() {
-    if (!isIPad) _annotationPopover.dispose();
+    _annotationPopover.dispose();
+    _closeSettings();
     unawaited(_events?.cancel());
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    if (hasDesktopHost) {
-      ref.listen(annotationDraftsProvider, (_, _) {
-        unawaited(_annotationPopover.refresh());
+    if (isIPad) {
+      ref.listen(readerControllerProvider.select((s) => (s.bookId, s.error)), (
+        _,
+        value,
+      ) {
+        if (value.$1 != widget.id || value.$2 != null) {
+          _closeSettings();
+          unawaited(_annotationPopover.dismiss());
+        }
       });
     }
+    ref.listen(annotationDraftsProvider, (_, _) {
+      unawaited(_annotationPopover.refresh());
+    });
     final state = ref.watch(readerControllerProvider),
         workspace = ref.watch(workspaceControllerProvider);
     final book = workspace.bookById(widget.id), l = context.l10n;
@@ -263,13 +370,10 @@ class _ReadingContentState extends ConsumerState<ReadingContent> {
     final openingFailed =
         state.failures[ReaderOperation.open]?.destination == widget.id;
     final drafts = ref.watch(annotationDraftsProvider);
-    final noteFailure =
-        hasDesktopHost &&
-        drafts.drafts.entries.any(
-          (e) =>
-              e.value.error != null &&
-              drafts.sources[e.key]?.bookId == widget.id,
-        );
+    final noteFailure = drafts.drafts.entries.any(
+      (e) =>
+          e.value.error != null && drafts.sources[e.key]?.bookId == widget.id,
+    );
     return LayoutBuilder(
       builder: (context, constraints) => Column(
         children: [
@@ -351,12 +455,11 @@ class _ReadingContentState extends ConsumerState<ReadingContent> {
                                     message: l.originalBookUnavailable,
                                     kind: BusyBooksStatusKind.warning,
                                   ),
-                                if (hasDesktopHost)
-                                  BusyBooksPushButton.standard(
-                                    onPressed: () =>
-                                        showAnnotations(context, ref, book.id),
-                                    child: Text(l.annotations),
-                                  ),
+                                BusyBooksPushButton.standard(
+                                  onPressed: () =>
+                                      showAnnotations(context, ref, book.id),
+                                  child: Text(l.annotations),
+                                ),
                                 if ({
                                   FailureKind.missing,
                                   FailureKind.changed,

@@ -1,6 +1,6 @@
 # Opening books from Files on iPad
 
-Use **Open Book** on Home or in a reader. In a collection, **Add Books**
+Use **Open Book** on Home or **More Actions → Open Book** in a reader. In a collection, **Add Books**
 allows multiple selection. Tap a cover to read it. **Back to Collection**
 returns to that collection and **Home** returns to Recent. Use the arrows
 below the book to change pages. The center label shows the current reference
@@ -26,8 +26,11 @@ the original, even if the app still has rendering resources.
   a compound FB2.ZIP as an ordinary ZIP. Select it in BusyBooks, which
   checks the complete suffix before granting access. The app has no
   system-wide ZIP association. CBR remains disabled.
-- The iPad workspace leaves desktop window management, annotation tools,
-  typography, speech, Move Book, export and backup/restore unavailable.
+- Search on Home can find stored notes and bookmarks without the original.
+  Select **Locate Book** to restore access for reading. A move does not
+  transfer annotations to a different publication.
+- Desktop window management, system font discovery, speech, Move Book,
+  export and backup/restore remain unavailable.
 
 ## Selection, storage and recovery
 

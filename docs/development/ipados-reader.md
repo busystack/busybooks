@@ -1,5 +1,32 @@
 # iPadOS reader qualification
 
+## Milestone 4 interaction boundary
+
+Use the [shared workspace](reading-workspace.md) in the normal application
+for touch qualification. The isolated reader target below cannot exercise
+the app's menus, notes, persistence or sidebar. The production Flutter
+view hosts one WKWebView. Viewport and session acknowledgements continue
+to govern when native pixels can be shown. Search and contextual notes
+do not create additional browser instances.
+
+WebKit presents its own selection controls. The app uses a separate,
+fixed-height strip outside the document and observes DOM selection changes.
+The [WKUIDelegate](https://developer.apple.com/documentation/webkit/wkuidelegate)
+edit-menu callbacks are lifecycle notifications. BusyBooks does not replace
+WebKit's interaction delegate, inspect private views or rewrite vendor code.
+The app's own overlay routes coexist with the platform view using Flutter's
+[gesture recognizer contract](https://api.flutter.dev/flutter/widgets/UiKitView/gestureRecognizers.html).
+The region adapter uses [pointer capture and cancellation](https://www.w3.org/TR/pointerevents/).
+Note bodies remain in the Flutter and SQLite layers.
+
+Check both narrow sheets and anchored presentations against Apple's
+[popover](https://developer.apple.com/design/human-interface-guidelines/popovers)
+and [sidebar](https://developer.apple.com/design/human-interface-guidelines/sidebars)
+guidance. Follow the [Flutter accessibility checks](https://docs.flutter.dev/ui/accessibility/accessibility-testing)
+with VoiceOver and Accessibility Inspector on the actual publication.
+
+## Earlier engine qualification
+
 On 2026-12-29 BusyBooks 0.1.3+1 rendered the 14 non-CBR fixtures on an
 11-inch iPad Pro (iPadOS 26.7.3, 23H131), iPad A16 and 13-inch iPad Pro
 M5 simulators (27.3, 24C64). The physical build used the Release configuration,
@@ -222,6 +249,6 @@ before packaging any new native code.
 
 [Files integration](ipados-files.md) supplies the production route, document
 authorization and handoff to the same worker. The private fixture target
-remains isolated. Keep external writes, speech, system fonts and the
-full annotation workspace gated until their own qualification. Recheck older
+remains isolated. Keep external writes, speech and system font discovery
+gated until their own qualification. Recheck older
 WebKit runtimes and memory on longer real-world books before shipping.

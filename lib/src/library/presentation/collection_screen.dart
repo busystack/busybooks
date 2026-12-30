@@ -83,7 +83,7 @@ class _CollectionScreenState extends ConsumerState<_CollectionWorkspace> {
         settings = ref.watch(appSettingsControllerProvider),
         l = context.l10n;
     final searchActive =
-        hasDesktopHost &&
+        (hasDesktopHost || ref.exists(bookSearchSessionProvider)) &&
         ref.watch(bookSearchSessionProvider.select((s) => s.active));
     final presentation = ref.watch(
       collectionViewProvider(
@@ -151,7 +151,9 @@ class _CollectionScreenState extends ConsumerState<_CollectionWorkspace> {
                             sidebarOverlayOpen: narrow ? false : null,
                           ),
                         ),
-                    if (canOpenPublications && workspace?.editable == true)
+                    if ((!isIPad || !searchActive) &&
+                        canOpenPublications &&
+                        workspace?.editable == true)
                       BusyBooksSidebarNavigationTile(
                         title: Text(l.addExistingBooks),
                         leading: const Icon(BusyBooksGlyphs.add),
@@ -190,7 +192,9 @@ class _CollectionScreenState extends ConsumerState<_CollectionWorkspace> {
                       : closeWorkspace(context, ref));
                 },
               ),
-              if (canOpenPublications && workspace?.editable == true)
+              if ((!isIPad || !searchActive) &&
+                  canOpenPublications &&
+                  workspace?.editable == true)
                 BusyBooksHeaderIconButton(
                   tooltip: l.addExistingBooks,
                   icon: BusyBooksGlyphs.add,
@@ -207,18 +211,22 @@ class _CollectionScreenState extends ConsumerState<_CollectionWorkspace> {
               : BusyBooksLinuxHeaderTitle(workspace?.name ?? l.collection),
           trailing: BusyBooksLinuxHeaderControlGroup(
             children: [
-              if (hasDesktopHost)
-                BusyBooksHeaderIconButton(
-                  tooltip: l.search,
-                  shortcut: registry[BusyBooksCommandIds.searchCollection]
-                      ?.shortcut
-                      ?.label,
-                  icon: BusyBooksGlyphs.search,
-                  selected: searchActive,
-                  onPressed: () => ref
-                      .read(bookSearchSessionProvider.notifier)
-                      .toggle(actions: bookSearchActions(context, registry)),
-                ),
+              BusyBooksHeaderIconButton(
+                tooltip: l.search,
+                shortcut: registry[BusyBooksCommandIds.searchCollection]
+                    ?.shortcut
+                    ?.label,
+                icon: BusyBooksGlyphs.search,
+                selected: searchActive,
+                onPressed: isIPad && !searchActive
+                    ? () =>
+                          registry.execute(BusyBooksCommandIds.searchCollection)
+                    : () => ref
+                          .read(bookSearchSessionProvider.notifier)
+                          .toggle(
+                            actions: bookSearchActions(context, registry),
+                          ),
+              ),
               if (hasDesktopHost)
                 BusyBooksHeaderPopupMenuButton<String>(
                   tooltip: l.collectionActions,

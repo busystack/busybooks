@@ -1,6 +1,7 @@
 // Adapted from BusyMark (BusyStack, Apache-2.0); modified for BusyBooks.
 import 'package:flutter/material.dart';
 
+import '../../platform/app_platform.dart';
 import '../busybooks_design.dart';
 import '../localization.dart';
 import 'linux_header_style.dart';
@@ -166,7 +167,7 @@ class _LinuxPageFrameState extends State<LinuxPageFrame>
       ),
       body: KeyedSubtree(key: _bodyKey, child: widget.body),
     );
-    return AnimatedBuilder(
+    Widget frame({bool forceOverlay = false}) => AnimatedBuilder(
       animation: _controller,
       child: main,
       builder: (context, mainChild) {
@@ -223,7 +224,7 @@ class _LinuxPageFrameState extends State<LinuxPageFrame>
             ),
           ),
         );
-        if (widget.sidebarOverlay) {
+        if (widget.sidebarOverlay || forceOverlay) {
           return Stack(
             children: [
               Positioned.fill(
@@ -316,6 +317,16 @@ class _LinuxPageFrameState extends State<LinuxPageFrame>
           ],
         );
       },
+    );
+    if (!isIPad) return frame();
+    // A route can be laid out at its previous constraints for one frame
+    // during window resizing. Never allocate a 300-point sidebar beside
+    // a header that no longer has room for its controls.
+    return LayoutBuilder(
+      builder: (_, bounds) => frame(
+        forceOverlay:
+            bounds.maxWidth < BusyBooksSizes.workspaceSidebarBreakpoint,
+      ),
     );
   }
 }

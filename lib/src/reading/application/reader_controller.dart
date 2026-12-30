@@ -658,7 +658,13 @@ class ReaderController extends Notifier<ReaderState>
         'note': labels.note,
         'bookmark': labels.bookmark,
         'highlight': labels.highlight,
-        'regionInstructions': labels.regionInstructions,
+        'regionInstructions': isIPad
+            ? labels.touchRegionInstructions
+            : labels.regionInstructions,
+        if (isIPad) ...{
+          'confirmRegion': labels.save,
+          'cancelRegion': labels.cancel,
+        },
       },
       'anchor': publication.anchor,
       'appearance': initialAppearance,

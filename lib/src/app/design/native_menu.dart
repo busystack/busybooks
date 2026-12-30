@@ -24,6 +24,7 @@ final class BusyBooksMenuSession {
 
   final NativeMenuSession _nativeSession;
   NativeMenuService _nativeMenuService = const NativeMenuService();
+  VoidCallback? _dismissIPad;
   var _started = false;
   var _dismissed = false;
 
@@ -34,6 +35,10 @@ final class BusyBooksMenuSession {
       return;
     }
     _dismissed = true;
+    if (isIPad) {
+      _dismissIPad?.call();
+      return;
+    }
     await _nativeMenuService.dismiss(_nativeSession);
   }
 
@@ -93,7 +98,18 @@ Future<T?> showBusyBooksMenu<T>({
   final anchor =
       anchorRect ??
       _busyBooksMenuAnchorRect(anchorContext ?? context, anchorPoint);
-  if (isIPad) return showIPadMenu(context, anchor, itemSnapshot);
+  if (isIPad) {
+    try {
+      return await showIPadMenu(
+        context,
+        anchor,
+        itemSnapshot,
+        own: (dismiss) => presentation._dismissIPad = dismiss,
+      );
+    } finally {
+      presentation._dismissIPad = null;
+    }
+  }
   final iconSize =
       (BusyBooksSizes.iconSm * MediaQuery.devicePixelRatioOf(context))
           .round()
@@ -271,31 +287,6 @@ Future<T?> showBusyBooksContextMenu<T>(
     anchorPoint: globalPosition,
     items: items,
   );
-}
-
-/// A real nested menu; its label is never a selectable command.
-class BusyBooksSubmenuItem<T> extends PopupMenuEntry<T> {
-  const BusyBooksSubmenuItem({
-    super.key,
-    required this.label,
-    required this.items,
-    this.enabled = true,
-  });
-  final String label;
-  final List<PopupMenuEntry<T>> items;
-  final bool enabled;
-  @override
-  double get height => kMinInteractiveDimension;
-  @override
-  bool represents(T? value) => false;
-  @override
-  State<BusyBooksSubmenuItem<T>> createState() =>
-      _BusyBooksSubmenuItemState<T>();
-}
-
-class _BusyBooksSubmenuItemState<T> extends State<BusyBooksSubmenuItem<T>> {
-  @override
-  Widget build(BuildContext context) => Text(widget.label);
 }
 
 /// Whether [event] is the standard desktop request for an item context menu.

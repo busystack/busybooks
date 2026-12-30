@@ -30,7 +30,7 @@ class WelcomeScreen extends ConsumerWidget {
     final recent = canOpenPublications
         ? data.recent
         : data.recent.where((resource) => !resource.isBook);
-    final search = hasDesktopHost
+    final search = hasDesktopHost || ref.exists(bookSearchSessionProvider)
         ? ref.watch(bookSearchSessionProvider)
         : const BookSearchState();
     final narrow =
@@ -94,23 +94,21 @@ class WelcomeScreen extends ConsumerWidget {
               : BusyBooksLinuxHeaderTitle(l.appTitle),
           trailing: BusyBooksLinuxHeaderControlGroup(
             children: [
-              if (hasDesktopHost)
-                BusyBooksHeaderIconButton(
-                  tooltip: l.search,
-                  shortcut: registry?[BusyBooksCommandIds.searchHome]
-                      ?.shortcut
-                      ?.label,
-                  icon: BusyBooksGlyphs.search,
-                  selected: search.active,
-                  onPressed: () {
-                    if (ref.read(bookSearchSessionProvider).active) {
-                      ref.read(bookSearchSessionProvider.notifier).close();
-                    } else {
-                      registry?.execute(BusyBooksCommandIds.searchHome);
-                    }
-                  },
-                ),
-              if (isIPad)
+              BusyBooksHeaderIconButton(
+                tooltip: l.search,
+                shortcut:
+                    registry?[BusyBooksCommandIds.searchHome]?.shortcut?.label,
+                icon: BusyBooksGlyphs.search,
+                selected: search.active,
+                onPressed: () {
+                  if (search.active) {
+                    ref.read(bookSearchSessionProvider.notifier).close();
+                  } else {
+                    registry?.execute(BusyBooksCommandIds.searchHome);
+                  }
+                },
+              ),
+              if (isIPad && !search.active)
                 BusyBooksHeaderIconButton(
                   tooltip: l.settings,
                   icon: BusyBooksGlyphs.settings,

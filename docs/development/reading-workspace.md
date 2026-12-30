@@ -1,15 +1,57 @@
 # Book workspace and native lifecycle
 
-The [iPad Files workspace](ipados-files.md) shares the book route, controller,
-renderer protocol and position writer. It presents a touch header, the native
-reader and previous/next controls. Leaving a reader flushes its locator and
-releases the file presenter. The sidebar and keyboard behavior below describe
-the desktop workspace.
+## Adaptive iPad workspace
+
+The [Files workspace](ipados-files.md) shares the router, reader controller,
+renderer protocol and position writer with desktop. At 780 logical points a
+permanent panel can leave at least 480 points for the publication. Below
+that width the panel overlays the book. Below 560 points the appearance
+command and secondary navigation move into the overflow menu. The window,
+safe area and keyboard insets govern layout independently of orientation.
+
+The first child of the document stack stays mounted across these changes.
+A permanent panel changes its allocation. A temporary panel excludes the
+covered document from focus and semantics and intercepts taps only while
+visible. Search is a mode of the existing sidebar. It retains the browsing
+panel, outline expansion, selection, offsets and filters. The book controller
+stores temporary visibility in memory separately from the permanent
+`readerSidebar` setting. Only the selected panel and permanent visibility
+are written to settings. Thumbnail work still goes through the reader's
+bounded page window.
+
+The native view owns document gestures, including WebKit selection and
+selection handles. Its eager recognizer is confined to the platform-view
+rectangle. The Flutter toolbar, selection strip, sidebar, menus and notes
+own touches on their own surfaces. An iPad menu owns a single dialog route
+through every submenu depth, and removes that specific route on cancellation.
+Commands recheck policy and book ownership. Appearance uses the same
+capability rules, acknowledgements, saved profiles and rollback as desktop.
+
+The selection strip replaces the page controls without changing document
+height. WebKit keeps its edit menu. The first-party adapter identifies
+programmatic ranges so a search or annotation jump keeps navigation visible.
+Region mode requires a completed drag with both dimensions at least eight
+CSS pixels and explicit confirmation. Multi-touch or pointer cancellation
+abandons the operation. The existing adapter converts the preview to the
+publication's anchor space before persistence.
+
+`AnnotationPopoverPresentation` owns one editor for a captured book, session,
+annotation and presentation. A Flutter route shows a read-only view or an
+explicitly requested editor. The compact sheet and anchored presentation
+use the same state. The editing controller keeps its selection and composing
+range during save acknowledgements. Only a matching discard revision can
+replace its text. The draft service starts an iPad save on the next event
+turn and serializes revisions. Search and filters use effective draft text.
+Leaving the reader drains drafts before closing the reader, saving the
+position and ending Files presentation. Inactivity requests a further flush.
+A forced termination can still lose a write that has not committed.
+
+## Shared ownership and desktop presentation
 
 `/read/:id` is the book workspace. The router redirects saved `/notebook/:id`
 and `/split/:id` links into it. Legacy Notebook links also request the
-Annotations sidebar. The header, sidebar and native document use the existing
-desktop frame and its fixed sidebar width. The document session remains active
+Annotations sidebar. On desktop the header, sidebar and native document use the existing
+frame and its fixed sidebar width. The document session remains active
 while templates, annotations or search results change in the sidebar.
 
 | Owner | Responsibility |
@@ -17,7 +59,7 @@ while templates, annotations or search results change in the sidebar.
 | `BookWorkspaceScreen` | Active book, shared header, sidebar allocation and measured reader visibility |
 | `bookSidebarProvider(bookId)` | Navigation panel, outline expansion, offsets, selected annotation, sort and filter |
 | `ReaderController` | Native publication, measured bounds, focus, navigation, appearance, selection and narration coordination |
-| `annotationDraftsProvider` | Captured annotation sources, debounced note saves, revision tracking, failures and flush coordination |
+| `annotationDraftsProvider` | Captured annotation sources, serialized note saves, revision tracking, failures and flush coordination |
 | `bookSearchSessionProvider` | Query, scopes, rendered-book results, saved-record results and their activation guards |
 
 A new book invalidates callbacks from the old session. Sidebar changes update

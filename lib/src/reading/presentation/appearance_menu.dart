@@ -4,6 +4,7 @@ import '../../../l10n/generated/app_localizations.dart';
 import '../../app/busybooks_design.dart';
 import '../../app/localization.dart';
 import '../../core/appearance_rules.dart';
+import '../../platform/app_platform.dart';
 import '../application/reader_controller.dart';
 import 'appearance_labels.dart';
 
@@ -76,6 +77,15 @@ List<PopupMenuEntry<ReadingAppearanceChoice>> readingAppearanceMenuItems({
       const PopupMenuDivider(),
     ],
     if (rules.pageColor) choices(AppearanceOption.color),
+    if (isIPad && rules.typography.fontFamily)
+      BusyBooksSubmenuItem(
+        label: l.fontFamily,
+        items: [
+          choice('font', 'serif', l.serifFont),
+          choice('font', 'sans-serif', l.sansFont),
+          choice('font', 'monospace', l.monoFont),
+        ],
+      ),
     if (rules.typography.textMetrics) ...[
       numbers(AppearanceMetric.size),
       numbers(AppearanceMetric.line),

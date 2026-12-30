@@ -16,6 +16,7 @@ import 'package:busybooks/src/library/data/library_store.dart';
 import 'package:busybooks/src/platform/app_platform.dart';
 import 'package:busybooks/src/platform/speech_service.dart';
 import 'package:busybooks/src/reading/application/reader_controller.dart';
+import 'package:busybooks/src/search/book_search_session.dart';
 import 'package:busybooks/src/workspace/presentation/welcome_screen.dart';
 import 'package:busybooks/src/workspace/workspace_controller.dart';
 import 'package:flutter/services.dart';
@@ -301,6 +302,30 @@ void main() {
         expect(scope.exists(linuxAccentCoordinatorProvider), isFalse);
         expect(scope.exists(readerControllerProvider), isFalse);
         expect(scope.exists(speechServiceProvider), isFalse);
+
+        // Enter through the real shortcut registry, with the same SQLite
+        // workspace and a resizable window, after the lifecycle transitions.
+        router.go('/');
+        tester.view.physicalSize = const Size(1000, 760);
+        await tester.pumpAndSettle();
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+        await tester.pumpAndSettle();
+        expect(scope.read(bookSearchSessionProvider).active, isTrue);
+        expect(
+          find.byKey(const ValueKey('book-header-search')),
+          findsOneWidget,
+        );
+        tester.view.physicalSize = const Size(375, 486);
+        tester.view.viewInsets = const FakeViewPadding(bottom: 190);
+        await tester.pumpAndSettle();
+        expect(scope.read(bookSearchSessionProvider).active, isTrue);
+        scope.read(bookSearchSessionProvider.notifier).close();
+        tester.view.resetViewInsets();
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('book-header-search')), findsNothing);
+        expect(scope.read(readingDataStoreProvider), same(store));
         expect(tester.takeException(), isNull);
       } finally {
         await tester.pumpWidget(const SizedBox.shrink());

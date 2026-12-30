@@ -1,6 +1,7 @@
 // Adapted from BusyMark shared foundation behavior.
 import 'package:busybooks/src/platform/native_menu_service.dart';
 import 'package:busybooks/src/app/busybooks_design.dart';
+import 'package:busybooks/src/app/ipad_menu.dart';
 import 'package:busybooks/src/app/busybooks_toast.dart';
 import 'package:busybooks/l10n/generated/app_localizations.dart';
 import 'package:flutter/material.dart';
@@ -9,6 +10,86 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets(
+    'compact nested choices stay above the keyboard at large text sizes',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(375, 486);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 225);
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (c, child) => MediaQuery(
+            data: MediaQuery.of(c).copyWith(textScaler: TextScaler.linear(1.6)),
+            child: child!,
+          ),
+          home: const Text('Book'),
+        ),
+      );
+      final result = showIPadMenu<String>(
+        tester.element(find.text('Book')),
+        const Rect.fromLTWH(100, 400, 44, 44),
+        const [
+          BusyBooksSubmenuItem(
+            label: 'Color',
+            items: [
+              BusyBooksPopupMenuItem(
+                value: 'light',
+                label: 'Light',
+                checked: true,
+              ),
+              BusyBooksPopupMenuItem(
+                value: 'dark',
+                label: 'Dark',
+                enabled: false,
+              ),
+              BusyBooksPopupMenuItem(value: 'sepia', label: 'Sepia'),
+            ],
+          ),
+        ],
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Color'));
+      await tester.pumpAndSettle();
+      expect(
+        tester.getSize(find.byType(InkWell).first).height,
+        greaterThanOrEqualTo(44),
+      );
+      expect(tester.widget<InkWell>(find.byType(InkWell).at(2)).onTap, isNull);
+      await tester.ensureVisible(find.text('Sepia'));
+      await tester.pumpAndSettle();
+      expect(tester.getBottomLeft(find.text('Sepia')).dy, lessThan(261));
+      await tester.tap(find.text('Sepia'));
+      await tester.pumpAndSettle();
+      expect(await result, 'sepia');
+    },
+  );
+
+  testWidgets('late menu dismissal leaves a newer route in place', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const MaterialApp(home: Text('Book')));
+    final context = tester.element(find.text('Book'));
+    late VoidCallback dismiss;
+    final result = showIPadMenu<int>(context, Rect.zero, const [
+      BusyBooksPopupMenuItem(value: 1, label: 'Settings'),
+    ], own: (f) => dismiss = f);
+    await tester.pumpAndSettle();
+    final navigator = Navigator.of(context);
+    final confirmation = navigator.push<void>(
+      MaterialPageRoute(builder: (_) => const Text('Confirm')),
+    );
+    await tester.pumpAndSettle();
+    dismiss();
+    await tester.pumpAndSettle();
+    expect(await result, isNull);
+    expect(find.text('Confirm'), findsOneWidget);
+    navigator.pop();
+    await tester.pumpAndSettle();
+    await confirmation;
+    expect(find.text('Book'), findsOneWidget);
+  });
 
   testWidgets(
     'recoverable native failure reports feedback without a Flutter menu',

@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/material.dart' show TextField;
 import 'package:flutter/widgets.dart';
 
+import '../platform/app_platform.dart';
 import 'command_registry.dart';
 import 'shortcut_binding.dart';
 import 'command_focus.dart';
@@ -92,8 +93,9 @@ class _CommandShortcutManager extends ShortcutManager {
       return KeyEventResult.ignored;
     }
     if (editable &&
-        ((!binding.modified && !binding.isFunctionKey) ||
-            binding.isEditingShortcut)) {
+        (isIPad && binding.meta ||
+            ((!binding.modified && !binding.isFunctionKey) ||
+                binding.isEditingShortcut))) {
       return KeyEventResult.ignored;
     }
     if (!binding.modified &&

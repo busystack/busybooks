@@ -5,8 +5,12 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/localization.dart';
+import '../../app/ipad_menu.dart';
+import '../../app/design/material.dart';
+import '../../app/busybooks_glyphs.dart';
+import '../../platform/app_platform.dart';
 import '../../app/busybooks_design.dart';
-import '../../app/product_actions.dart' show confirm;
+import '../../app/product_actions.dart' show confirm, runAppAction;
 import '../../library/domain/annotation_limits.dart';
 import '../../library/domain/book.dart';
 import '../../reading/application/reader_controller.dart';
@@ -15,6 +19,8 @@ import '../application/annotation_commands.dart';
 import '../application/annotation_drafts.dart';
 import 'annotation_actions.dart';
 import 'annotation_presentation.dart';
+
+part 'ipad_note.dart';
 
 const annotationPopoverChannel = MethodChannel('busybooks/annotation_popover');
 
@@ -42,10 +48,15 @@ final class AnnotationPopoverPresentation {
     unawaited(dismiss());
   }
 
-  void attach() => annotationPopoverChannel.setMethodCallHandler(_event);
+  void attach() {
+    if (!isIPad) annotationPopoverChannel.setMethodCallHandler(_event);
+  }
+
+  RawDialogRoute<void>? _route;
+  GlobalKey<_NoteState>? _editor;
 
   void dispose() {
-    annotationPopoverChannel.setMethodCallHandler(null);
+    if (!isIPad) annotationPopoverChannel.setMethodCallHandler(null);
     unawaited(dismiss());
   }
 
@@ -84,6 +95,12 @@ final class AnnotationPopoverPresentation {
             !reader.ownsAnnotationActivation(session, activation)) {
       return false;
     }
+    if (isIPad && _id != null) {
+      await dismiss();
+      if (!context.mounted || reader.sessionId != session || _id != null) {
+        return false;
+      }
+    }
     final id = ++_nextId;
     _id = id;
     _activation = activation;
@@ -103,36 +120,38 @@ final class AnnotationPopoverPresentation {
         .bookById(annotation.bookId);
     final contextTitle =
         '${annotationTypeLabel(context, annotation.kind)} · ${annotationReference(context, annotation, book: book)}';
-    final shown = await _invoke<bool>('show', {
-      'id': id,
-      'anchor': _rectangle(anchor.intersect(viewport)),
-      'viewport': _rectangle(viewport),
-      'title': _unavailable
-          ? '${labels.annotationLocationUnavailable} · $contextTitle'
-          : contextTitle,
-      'unavailable': _unavailable,
-      'background': surface.popover.toARGB32(),
-      'border': surface.floatingBorder.toARGB32(),
-      'foreground': surface.foreground.toARGB32(),
-      'note': drafts.effectiveNote(annotation),
-      'hasNote': drafts.effectiveNote(annotation).trim().isNotEmpty,
-      'editing': editing,
-      'message': drafts.drafts[annotation.id]?.error == null
-          ? ''
-          : labels.noteSaveFailed,
-      'noteLabel': labels.note,
-      'add': labels.addNote,
-      'edit': labels.editNote,
-      'deleteNote': labels.deleteNote,
-      'deleteAnnotation': labels.deleteAnnotation,
-      'close': labels.close,
-      'retry': labels.retry,
-      'discard': labels.discard,
-      'yellow': labels.yellow,
-      'green': labels.green,
-      'blue': labels.blue,
-      'pink': labels.pink,
-    });
+    final shown = isIPad
+        ? _present(id, anchor, contextTitle)
+        : await _invoke<bool>('show', {
+            'id': id,
+            'anchor': _rectangle(anchor.intersect(viewport)),
+            'viewport': _rectangle(viewport),
+            'title': _unavailable
+                ? '${labels.annotationLocationUnavailable} · $contextTitle'
+                : contextTitle,
+            'unavailable': _unavailable,
+            'background': surface.popover.toARGB32(),
+            'border': surface.floatingBorder.toARGB32(),
+            'foreground': surface.foreground.toARGB32(),
+            'note': drafts.effectiveNote(annotation),
+            'hasNote': drafts.effectiveNote(annotation).trim().isNotEmpty,
+            'editing': editing,
+            'message': drafts.drafts[annotation.id]?.error == null
+                ? ''
+                : labels.noteSaveFailed,
+            'noteLabel': labels.note,
+            'add': labels.addNote,
+            'edit': labels.editNote,
+            'deleteNote': labels.deleteNote,
+            'deleteAnnotation': labels.deleteAnnotation,
+            'close': labels.close,
+            'retry': labels.retry,
+            'discard': labels.discard,
+            'yellow': labels.yellow,
+            'green': labels.green,
+            'blue': labels.blue,
+            'pink': labels.pink,
+          });
     if (_id != id) return false;
     if (shown != true ||
         _annotation == null ||
@@ -159,7 +178,17 @@ final class AnnotationPopoverPresentation {
     _inputRejected = false;
     _unavailable = false;
     _readerAnchor = null;
-    if (id != null) {
+    if (isIPad) {
+      final route = _route;
+      _route = null;
+      _editor = null;
+      if (route != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (route.isActive) route.navigator?.removeRoute(route);
+        });
+        WidgetsBinding.instance.scheduleFrame();
+      }
+    } else if (id != null) {
       await _invoke<void>('dismiss', {'id': id, 'restoreFocus': restoreFocus});
     }
     if (activation != null && session == reader.sessionId) {
@@ -192,6 +221,10 @@ final class AnnotationPopoverPresentation {
       await dismiss(restoreFocus: true);
       return;
     }
+    if (isIPad) {
+      _editor?.currentState?.move(rect.intersect(viewport));
+      return;
+    }
     await _invoke<void>('anchor', {
       'id': id,
       'anchor': _rectangle(rect.intersect(viewport)),
@@ -208,6 +241,7 @@ final class AnnotationPopoverPresentation {
       return;
     }
     final drafts = ref.read(annotationDraftsProvider);
+    if (isIPad) return;
     final draft = drafts.drafts[annotation.id];
     await _invoke<void>('status', {
       'id': id,
@@ -249,6 +283,26 @@ final class AnnotationPopoverPresentation {
         if (!_inputRejected) notes.edit(annotation, value);
         await refresh();
       case 'deleteNote':
+        if (isIPad) {
+          final id = _id;
+          _confirmingDiscard = id;
+          try {
+            final l = context.l10n;
+            if (!await confirm(
+                  context,
+                  l.deleteNote,
+                  l.deleteNoteHelp,
+                  destructive: true,
+                  acceptLabel: l.deleteNote,
+                ) ||
+                _id != id ||
+                _annotation == null) {
+              return;
+            }
+          } finally {
+            if (_confirmingDiscard == id) _confirmingDiscard = null;
+          }
+        }
         _editing = false;
         notes.edit(annotation, '');
       case 'deleteAnnotation':
@@ -283,7 +337,7 @@ final class AnnotationPopoverPresentation {
       final restored = await notes.discard(
         annotation.id,
         confirm: () async {
-          await _invoke<void>('suspend', {'id': id});
+          if (!isIPad) await _invoke<void>('suspend', {'id': id});
           if (!context.mounted || _id != id) return false;
           return confirm(
             context,
@@ -304,13 +358,15 @@ final class AnnotationPopoverPresentation {
       final text = drafts.effectiveNote(current);
       final keepEditing = _editing && drafts.drafts[current.id] != null;
       final revision = _inputRevision;
-      final synchronized = await _invoke<bool>('restoreEditor', {
-        'id': id,
-        'inputRevision': revision,
-        'note': text,
-        'hasNote': text.trim().isNotEmpty,
-        'editing': keepEditing,
-      });
+      final synchronized = isIPad
+          ? _editor?.currentState?.restore(revision, text, keepEditing)
+          : await _invoke<bool>('restoreEditor', {
+              'id': id,
+              'inputRevision': revision,
+              'note': text,
+              'hasNote': text.trim().isNotEmpty,
+              'editing': keepEditing,
+            });
       if (_id != id) return;
       if (synchronized == true && revision == _inputRevision) {
         _editing = keepEditing;
@@ -321,8 +377,26 @@ final class AnnotationPopoverPresentation {
       if (_id == id) await refresh();
     } finally {
       if (_confirmingDiscard == id) _confirmingDiscard = null;
-      if (_id == id) await _invoke<void>('resume', {'id': id});
+      if (!isIPad && _id == id) await _invoke<void>('resume', {'id': id});
     }
+  }
+
+  bool _present(int id, Rect anchor, String title) {
+    final navigator = Navigator.of(context);
+    final key = _editor = GlobalKey<_NoteState>();
+    final route = _route = RawDialogRoute<void>(
+      barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
+      barrierColor: Colors.black12,
+      transitionDuration: Duration.zero,
+      pageBuilder: (_, _, _) =>
+          _Note(key: key, owner: this, id: id, anchor: anchor, title: title),
+    );
+    unawaited(
+      navigator.push(route).then((_) {
+        if (_id == id) unawaited(dismiss());
+      }),
+    );
+    return true;
   }
 
   static List<double> _rectangle(Rect rect) => [

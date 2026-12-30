@@ -297,6 +297,9 @@ class AppLocalizationsDe extends AppLocalizations {
   String get editNote => 'Notiz bearbeiten';
 
   @override
+  String get deleteNoteHelp => 'Notiz entfernen und diese Anmerkung behalten?';
+
+  @override
   String get deleteNote => 'Notiz löschen';
 
   @override
@@ -1102,6 +1105,10 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get directionRtl => 'Von rechts nach links';
+
+  @override
+  String get touchRegionInstructions =>
+      'Rechteck zeichnen und auf „Speichern“ tippen.';
 
   @override
   String get regionInstructions =>

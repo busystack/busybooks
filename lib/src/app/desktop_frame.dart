@@ -91,14 +91,26 @@ class _WindowsWindowHostState extends State<WindowsWindowHost>
 Widget applicationFrame(Widget child) {
   if (isIPad) {
     return Builder(
-      builder: (context) => ColoredBox(
-        color: BusyBooksSurfaceColors.of(context).view,
-        // When a floating window touches the screen's top edge, the window
-        // controls sit below the status bar. Reserve both rows independently.
-        child: SafeArea(
-          child: Padding(padding: const EdgeInsets.only(top: 44), child: child),
-        ),
-      ),
+      builder: (context) {
+        final view = View.of(context);
+        final screen = view.display.size / view.display.devicePixelRatio;
+        final window = MediaQuery.sizeOf(context);
+        // The status bar and traffic lights occupy separate rows when a
+        // floating window touches the upper edge. Full screen needs only
+        // the system safe area. Re-evaluate as the window moves or resizes.
+        final full =
+            (window.shortestSide - screen.shortestSide).abs() < 1 &&
+            (window.longestSide - screen.longestSide).abs() < 1;
+        return ColoredBox(
+          color: BusyBooksSurfaceColors.of(context).view,
+          child: SafeArea(
+            child: Padding(
+              padding: EdgeInsets.only(top: full ? 0 : 44),
+              child: child,
+            ),
+          ),
+        );
+      },
     );
   }
   if (Platform.isLinux) return LinuxWindowHost(child: child);

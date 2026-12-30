@@ -16,6 +16,7 @@ import '../../annotations/presentation/annotation_presentation.dart';
 import '../../app/busybooks_design.dart';
 import '../../app/busybooks_glyphs.dart';
 import '../../app/command_policy.dart';
+import '../../platform/app_platform.dart';
 import '../../app/command_registry.dart';
 import '../../app/localization.dart';
 import '../../app/linux/linux_page_frame.dart';
@@ -98,7 +99,9 @@ class ReadingSidebarHeader extends ConsumerWidget {
                     registry?[view.commandId]?.shortcut?.gtkAccelerator,
               ),
           ],
-          onSelected: navigation.selectPanel,
+          onSelected: (panel) => isIPad && registry != null
+              ? registry.execute(panel.commandId)
+              : navigation.selectPanel(panel),
         ),
       ],
     );
@@ -130,7 +133,7 @@ class ReadingSidebarBody extends ConsumerWidget {
 // BusyMark's selected/hovered rounded tree surface and exact normal row density.
 // Larger accessibility text can increase the row instead of clipping its title.
 double _rowHeight(BuildContext c) => math.max(
-  BusyBooksSizes.sidebarTreeRowHeight,
+  isIPad ? 44.0 : BusyBooksSizes.sidebarTreeRowHeight,
   MediaQuery.textScalerOf(c)
           .scale(Theme.of(c).textTheme.bodyMedium?.fontSize ?? 14) +
       BusyBooksSpacing.sm,
@@ -241,10 +244,11 @@ class _SidebarTreeRow extends StatelessWidget {
               SizedBox(
                 width:
                     BusyBooksSizes.sidebarTreeDepthBase +
-                    node.depth * BusyBooksSizes.sidebarTreeDepthIndent,
+                    (isIPad ? math.min(6, node.depth) : node.depth) *
+                        BusyBooksSizes.sidebarTreeDepthIndent,
               ),
               SizedBox.square(
-                dimension: BusyBooksSizes.sidebarTreeControl,
+                dimension: isIPad ? 44 : BusyBooksSizes.sidebarTreeControl,
                 child: hasChildren
                     ? BusyBooksHeaderTooltip(
                         message:
@@ -680,7 +684,13 @@ class _AnnotationsPanelState extends _RetainedPanelState<_AnnotationsPanel> {
           ref.read(bookSidebarProvider(bookId)).annotationRecovery,
           request,
         ) &&
-        ref.read(bookSidebarProvider(bookId)).open;
+        ref
+            .read(bookSidebarProvider(bookId))
+            .visible(
+              isIPad &&
+                  MediaQuery.sizeOf(context).width <
+                      BusyBooksSizes.workspaceSidebarBreakpoint,
+            );
     try {
       await WidgetsBinding.instance.endOfFrame;
       if (!current() || !scroll.hasClients) return;
@@ -878,6 +888,8 @@ class _AnnotationsPanelState extends _RetainedPanelState<_AnnotationsPanel> {
                   ? l.noteSaveFailed
                   : draft != null
                   ? l.unsavedNote
+                  : isIPad && hasNote
+                  ? annotationPreview(notes.effectiveNote(a))
                   : title == refText
                   ? null
                   : refText;
@@ -888,6 +900,12 @@ class _AnnotationsPanelState extends _RetainedPanelState<_AnnotationsPanel> {
                 height: _rowHeight(c) * (subtitle == null ? 1 : 1.65),
                 onTap: () {
                   view.selectAnnotation(a.id);
+                  if (isIPad) {
+                    unawaited(
+                      showAnnotations(context, ref, bookId, annotationId: a.id),
+                    );
+                    return;
+                  }
                   unawaited(
                     _jump(context, ref, bookId, a.anchor, annotationId: a.id),
                   );
@@ -906,6 +924,9 @@ class _AnnotationsPanelState extends _RetainedPanelState<_AnnotationsPanel> {
                           AnnotationKind.highlight => BusyBooksGlyphs.edit,
                         },
                         size: BusyBooksSizes.iconSm,
+                        semanticLabel: isIPad
+                            ? annotationTypeLabel(c, a.kind)
+                            : null,
                         color: annotationHighlightColor(a.color),
                       ),
                       const SizedBox(width: BusyBooksSpacing.sm),
@@ -956,11 +977,18 @@ class _AnnotationsPanelState extends _RetainedPanelState<_AnnotationsPanel> {
                               BusyBooksPopupMenuItem(
                                 value: color.name,
                                 label: annotationColorLabel(l, color),
+                                icon: isIPad
+                                    ? BusyBooksGlyphs.checkedBox
+                                    : null,
+                                iconColor: isIPad
+                                    ? annotationHighlightColor(color)
+                                    : null,
                                 checked: color == a.color,
                                 trailingCheck: true,
                               ),
                           BusyBooksPopupMenuItem(
                             value: 'delete',
+                            destructive: true,
                             label: l.delete,
                           ),
                         ],
@@ -1029,7 +1057,13 @@ class _ThumbnailPanelState extends _RetainedPanelState<_ThumbnailPanel> {
           state = ref.read(readerControllerProvider);
       if (state.bookId != bookId ||
           !reader.interactive ||
-          !ref.read(bookSidebarProvider(bookId)).open ||
+          !ref
+              .read(bookSidebarProvider(bookId))
+              .visible(
+                isIPad &&
+                    MediaQuery.sizeOf(context).width <
+                        BusyBooksSizes.workspaceSidebarBreakpoint,
+              ) ||
           ref.read(bookSidebarProvider(bookId)).panel !=
               BookSidebarPanel.thumbnails) {
         return;

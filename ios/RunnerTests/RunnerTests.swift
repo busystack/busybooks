@@ -5,6 +5,19 @@ import Testing
 import UIKit
 
 struct RunnerTests {
+  @Test @MainActor func selectionAndAnnotationEventsBelongToTheLiveReader() {
+    for type in ["selection", "regionSelected", "annotation", "annotationGeometry"] {
+      let frame = #"{"session":"first","type":"\#(type)"}"#
+      #expect(ReaderHost.valid(frame, owner: "first", command: false))
+      #expect(!ReaderHost.valid(frame, owner: "second", command: false))
+      #expect(!ReaderHost.valid(frame, owner: "first", command: true))
+    }
+    let command = #"{"session":"second","action":"watchAnnotation"}"#
+    #expect(ReaderHost.valid(command, owner: "second", command: true))
+    #expect(!ReaderHost.valid(command, owner: "first", command: true))
+    #expect(!ReaderHost.valid(command, owner: "second", command: false))
+  }
+
   @Test func iPadConfiguration() throws {
     let info = try #require(Bundle.main.infoDictionary)
     #expect(info["CFBundleDisplayName"] as? String == "BusyBooks")

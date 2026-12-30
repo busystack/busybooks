@@ -5,8 +5,42 @@ A book reader for Linux and Windows.
 The [iPadOS development build](docs/development/ipados.md) opens books from
 [Files](docs/development/ipados-files.md) and reopens them from Recent or
 collections at the saved position. It supports EPUB, FB2, FBZ, FB2.ZIP and
-CBZ. PDF requires iPadOS 26.2 or later. CBR, annotation editing, system
-fonts and read-aloud remain unavailable on iPad.
+CBZ. PDF needs iPadOS 26.2 or later. The oldest reader runtime tested so
+far is 26.7.3. CBR, custom system fonts and read-aloud remain unavailable
+on iPad. The new reading workspace is still undergoing qualification.
+
+## Reading on iPad
+
+- Open the sidebar beside the title to switch between Outline, Annotations,
+  supported page previews and the books in your collection. In smaller
+  windows the panel covers the page. Close it with the same sidebar button.
+  Use the arrows below the book to turn pages. After a jump, the return
+  arrow takes you back to the previous passage.
+- Tap Search. Use the category above the results to switch from book text
+  to chapters, saved items or actions. Choose a scope where available.
+  The arrows next to the search field step through occurrences. Close
+  Search to resume browsing. You can also search saved notes from Home.
+- Use Appearance or View Options to adjust a book. Look under More Actions
+  in narrow windows. Text size and typeface affect the publication. Change
+  interface text size in iPad settings. Page controls depend on the format.
+- Press and hold a word, then move the selection handles. Use the controls
+  below the book to highlight, choose a color, copy, search or look up the
+  passage. Scroll the strip sideways to reach more actions. BusyBooks asks
+  before sending a lookup to Wiktionary.
+- Tap the bookmark beside Search to mark the current location. To mark part
+  of a supported page or image, choose **More Actions → Add Region**, drag
+  across the area, check the outline and tap **Save** or **Cancel**.
+- Tap an annotation or its sidebar row to read a note. Choose **Add Note**
+  or **Edit Note** to write. Edits save as you type. If saving fails, use
+  **Retry** or **Discard** before leaving. **Delete Note** keeps the mark.
+  **Delete Annotation** removes the mark and its note.
+- With a keyboard, use ⌘O to open, ⌘F to search and ⌘C to copy a selection.
+  Page Up and Page Down navigate the focused publication. Escape closes
+  temporary controls or leaves editing.
+
+If an original moves, choose **Locate Book** and select the same file.
+BusyBooks stores notes separately from the original. See the
+[Files guide](docs/development/ipados-files.md) for recovery details.
 
 ## Desktop features
 

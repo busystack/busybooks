@@ -9,6 +9,7 @@ import '../../annotations/application/annotation_drafts.dart';
 import '../../library/data/record_validation.dart'
     show validateAnnotationAnchor;
 import '../../library/domain/book.dart';
+import '../../platform/app_platform.dart';
 import '../../library/domain/immutable_json.dart';
 import '../../workspace/workspace_controller.dart';
 import '../domain/reading_navigation.dart';
@@ -133,7 +134,7 @@ final class ReaderControls {
         await dismissSelectionMenu();
       }
     }
-    if (event['anchor'] is Map && event['settled'] == true) {
+    if (!isIPad && event['anchor'] is Map && event['settled'] == true) {
       requestSelectionMenu();
     }
   }

@@ -329,6 +329,8 @@ abstract final class BusyBooksCommandIds {
   static const readerBooks = 'reader.books';
   static const appearance = 'reader.appearance';
   static const bookmark = 'reader.bookmark';
+  static const searchSelection = 'reader.searchSelection';
+  static const copySelection = 'reader.copySelection';
   static const highlight = 'reader.highlight';
   static const dictionary = 'reader.dictionary';
   static const readAloud = 'reader.readAloud';

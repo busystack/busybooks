@@ -2,6 +2,38 @@
   "referenceCommit": "7008772",
   "contracts": [
     {
+      "source": "lib/src/reading/presentation/reader_screen.dart",
+      "owner": "_ReadingContentState",
+      "constructor": "Dialog",
+      "count": 1,
+      "reference": "lib/src/app/busymark_design.dart:BusyMarkDialogShell",
+      "construction": "A width and height bounded iPad sheet with the shared scrollable appearance controls and explicit close button."
+    },
+    {
+      "source": "lib/src/app/ipad_menu.dart",
+      "owner": "IPadContextSurface",
+      "constructor": "Material",
+      "count": 1,
+      "reference": "lib/src/app/busymark_design.dart:BusyMarkSurface",
+      "construction": "The clipped iPad popover uses the semantic popover fill and owns ink for its menu rows and note controls."
+    },
+    {
+      "source": "lib/src/app/ipad_menu.dart",
+      "owner": "_MenuState",
+      "constructor": "InkWell",
+      "count": 1,
+      "reference": "lib/src/app/busymark_design.dart:_BusyMarkSidebarRecordRowState",
+      "construction": "A focusable menu row with 48-point minimum height, checked state, and the same ink interaction for pointer and touch."
+    },
+    {
+      "source": "lib/src/book_workspace/presentation/book_workspace_screen.dart",
+      "owner": "_BookWorkspaceScreenState",
+      "constructor": "Material",
+      "count": 1,
+      "reference": "lib/src/app/busymark_design.dart:BusyMarkSidebarSurface",
+      "construction": "The integrated and temporary iPad navigation surfaces share the sidebar fill and one clipped document boundary."
+    },
+    {
       "source": "lib/src/app/design/tooltip.dart",
       "owner": "_BusyBooksHeaderTooltipState",
       "constructor": "Tooltip",

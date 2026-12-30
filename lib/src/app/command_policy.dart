@@ -126,6 +126,8 @@ final class AppCommandPolicy {
           return CommandAvailability.hidden;
         }
         return CommandAvailability.enableIf(state.location['noText'] != true);
+      case BusyBooksCommandIds.searchSelection:
+      case BusyBooksCommandIds.copySelection:
       case BusyBooksCommandIds.dictionary:
       case BusyBooksCommandIds.highlight:
         if (!reading || !reader.textInteraction) {

@@ -287,7 +287,7 @@ final class ReaderHost: NSObject, FlutterPlatformViewFactory, WKNavigationDelega
     let action: String?
   }
 
-  private static func valid(_ frame: String, owner: String, command: Bool) -> Bool {
+  static func valid(_ frame: String, owner: String, command: Bool) -> Bool {
     guard frame.utf8.count <= frameLimit,
           let header = try? JSONDecoder().decode(Header.self, from: Data(frame.utf8)),
           header.session == owner,

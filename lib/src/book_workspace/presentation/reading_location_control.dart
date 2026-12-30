@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../app/linux/linux_header_style.dart';
 import '../../app/localization.dart';
+import '../../platform/app_platform.dart';
 import '../../reading/application/reader_controller.dart';
 import '../../reading/domain/publication_outline.dart';
 import '../../reading/presentation/publication_location.dart';
@@ -50,6 +51,19 @@ class ReadingLocationControl extends StatelessWidget {
             state.location['chapter']?.toString() ?? '',
             progress,
           ].where((v) => v.isNotEmpty).join(' · ');
+    if (isIPad) {
+      final value = [
+        if (pdf && page != null)
+          '${l.page} ${page + 1}'
+        else if (state.location['printPage'] != null)
+          '${l.printPage} $title'
+        else if (state.location['chapter'] case final String chapter
+            when chapter.isNotEmpty)
+          chapter,
+        progress,
+      ].join(' · ');
+      return ReadingLocationControl._(title: value, reference: value);
+    }
     return ReadingLocationControl._(title: title, reference: reference);
   }
 
@@ -72,16 +86,19 @@ class ReadingLocationControl extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Semantics(
+    container: isIPad,
     label: reference,
     excludeSemantics: true,
     child: ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: _maxWidth),
+      constraints: BoxConstraints(maxWidth: isIPad ? 480 : _maxWidth),
       child: Text(
         title,
         key: const ValueKey('reader-location'),
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
-        style: _style(context),
+        style: isIPad
+            ? Theme.of(context).textTheme.bodyMedium
+            : _style(context),
       ),
     ),
   );

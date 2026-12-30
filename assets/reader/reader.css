@@ -32,3 +32,7 @@ dialog.footnote article{max-width:100%}
 .annotation-indicator:not(.has-annotation-note):not(.annotation-bookmark):not(:focus-visible):not(:hover){opacity:.45}
 .annotation-bookmark{background:var(--annotation-color);color:#242424}
 .annotation-indicator:focus-visible{outline:2px solid var(--accent,#3584e4);outline-offset:2px}
+
+#region-hint.touch-review{display:flex;align-items:center;gap:8px;flex-wrap:wrap;pointer-events:auto;border:0;border-radius:14px;box-shadow:0 2px 12px #0003;font: -apple-system-body}
+#region-hint.touch-review button{font:inherit;padding:0 14px;min-height:44px;color:inherit;background:transparent;border:1px solid currentColor;border-radius:22px}
+#region-hint.touch-review button:disabled{opacity:.45}

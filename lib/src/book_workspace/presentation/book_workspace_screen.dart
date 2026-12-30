@@ -1,6 +1,13 @@
 import 'package:yaru/yaru.dart';
 
 import 'dart:async';
+import 'dart:math' as math;
+
+import '../../annotations/presentation/annotation_presentation.dart';
+import '../../library/domain/book.dart';
+import '../../app/command_menu.dart';
+import '../../app/command_policy.dart';
+import 'reading_location_control.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -73,7 +80,13 @@ class _BookWorkspaceScreenState extends ConsumerState<BookWorkspaceScreen> {
     if (!mounted || !widget.showAnnotations) return;
     await ref
         .read(bookSidebarProvider(widget.id).notifier)
-        .selectPanel(BookSidebarPanel.annotations);
+        .selectPanel(
+          BookSidebarPanel.annotations,
+          temporary:
+              isIPad &&
+              MediaQuery.sizeOf(context).width <
+                  BusyBooksSizes.workspaceSidebarBreakpoint,
+        );
   }
 
   Future<void> _load() async {
@@ -108,120 +121,319 @@ class _BookWorkspaceScreenState extends ConsumerState<BookWorkspaceScreen> {
     final l = context.l10n;
     final state = ref.watch(readerControllerProvider);
     final reader = ref.read(readerControllerProvider.notifier);
-    final active = state.bookId == widget.id && reader.interactive;
-    final position = state.location;
-    final percent =
-        (((position['progress'] as num?) ?? book?.progress ?? 0) * 100).round();
-    final reference = switch (position['anchor']) {
-      {'page': final int page} when book?.format == 'pdf' =>
-        '${l.page} ${page + 1}',
-      _ => position['reference'] as String? ?? '',
-    };
-    final label = [
-      if (reference.isNotEmpty) reference,
-      if (!reference.endsWith('%')) '$percent%',
-    ].join(' · ');
-    return Scaffold(
-      body: Column(
-        children: [
-          Row(
-            children: [
-              BusyBooksHeaderIconButton(
-                key: const ValueKey('book-home'),
-                tooltip: l.home,
-                icon: BusyBooksGlyphs.home,
-                onPressed: () => closeWorkspace(context, ref),
-              ),
-              if (workspace.collectionId != null)
-                BusyBooksHeaderIconButton(
-                  tooltip: l.backToCollection,
-                  icon: BusyBooksGlyphs.folder,
-                  onPressed: () => returnToWorkspace(context, ref),
-                ),
-              Expanded(
-                child: Text(
-                  book?.title ?? l.reader,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.center,
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-              ),
-              BusyBooksHeaderIconButton(
-                tooltip: l.openBook,
-                icon: BusyBooksGlyphs.documentOpen,
-                onPressed: workspace.loading
-                    ? null
-                    : () => openPaths(context, ref),
-              ),
-              BusyBooksHeaderPopupMenuButton<String>(
-                tooltip: l.moreActions,
-                icon: BusyBooksGlyphs.menuVertical,
-                itemBuilder: (_) => [
-                  BusyBooksPopupMenuItem(value: 'locate', label: l.locateBook),
-                ],
-                onSelected: (_) =>
-                    locateBook(context, ref, widget.id, entry: book),
-              ),
-            ],
-          ),
-          const Divider(height: 1),
-          if (workspace.loading)
-            BusyBooksBanner(
-              title: l.loadingBook,
-              actionLabel: l.cancel,
-              onAction: () =>
-                  ref.read(workspaceControllerProvider.notifier).cancel(),
+    final sidebar = ref.watch(
+      bookSidebarProvider(widget.id).select((s) => (s.open, s.temporaryOpen)),
+    );
+    final search = ref.watch(bookSearchSessionProvider);
+    final commands = BusyBooksCommandRegistryScope.maybeOf(context)!;
+    final colors = BusyBooksSurfaceColors.of(context);
+    final compact =
+        MediaQuery.sizeOf(context).width <
+        BusyBooksSizes.workspaceSidebarBreakpoint;
+    final open = search.active || (compact ? sidebar.$2 : sidebar.$1);
+    final covered = compact && open;
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+
+    void dismiss() {
+      if (search.active) {
+        ref.read(bookSearchSessionProvider.notifier).close();
+      } else {
+        unawaited(commands.execute(BusyBooksCommandIds.sidebar));
+      }
+    }
+
+    Widget action(
+      String id,
+      IconData icon, {
+      Key? key,
+      String? label,
+      bool selected = false,
+    }) {
+      final command = commands[id]!;
+      return BusyBooksHeaderIconButton(
+        key: key,
+        tooltip: label ?? command.label(context),
+        shortcut: command.shortcut?.label,
+        icon: icon,
+        selected: selected,
+        transparent: true,
+        onPressed: command.canExecute ? () => commands.execute(id) : null,
+      );
+    }
+
+    final canStep =
+        search.category == BookSearchCategory.bookText && search.active;
+    final active =
+        state.bookId == widget.id && state.ready && state.error == null;
+    final backToCollection = commands[BusyBooksCommandIds.backToCollection]!
+        .visible();
+    final narrow = MediaQuery.sizeOf(context).width < 560;
+    final header = Row(
+      children: [
+        if (!search.active) ...[
+          if (!narrow || !backToCollection)
+            action(
+              BusyBooksCommandIds.welcome,
+              BusyBooksGlyphs.home,
+              key: const ValueKey('book-home'),
             ),
-          Expanded(
-            child: _loading
-                ? _loadingIndicator
-                : _error != null
-                ? Center(
-                    child: BusyBooksBanner(
-                      title: failureMessage(l, _error!),
-                      actionLabel: l.retry,
-                      onAction: () => setState(() => unawaited(_load())),
-                    ),
-                  )
-                : ReadingContent(
-                    key: ValueKey('reading-${widget.id}'),
-                    id: widget.id,
-                    active: true,
-                    visible: true,
-                    focusOnOpen: false,
-                  ),
+          if (backToCollection)
+            action(
+              BusyBooksCommandIds.backToCollection,
+              BusyBooksGlyphs.folder,
+            ),
+          action(
+            BusyBooksCommandIds.sidebar,
+            BusyBooksGlyphs.sidebar,
+            label: open ? l.hideSidebar : l.showSidebar,
+            selected: open,
           ),
-          const Divider(height: 1),
-          Row(
-            children: [
-              BusyBooksHeaderIconButton(
-                key: const ValueKey('reader-previous'),
-                tooltip: l.previousPage,
-                icon: BusyBooksGlyphs.headerBackFor(Directionality.of(context)),
-                onPressed: active && state.canPrevious
-                    ? () => runAppAction(context, () => reader.send('previous'))
-                    : null,
+          Expanded(
+            child: Semantics(
+              header: true,
+              child: Text(
+                book?.title ?? l.reader,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.titleMedium,
               ),
-              Expanded(
-                child: Text(
-                  active ? label : '',
-                  textAlign: TextAlign.center,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          action(
+            BusyBooksCommandIds.search,
+            BusyBooksGlyphs.search,
+            label: l.search,
+          ),
+          action(
+            BusyBooksCommandIds.bookmark,
+            BusyBooksGlyphs.bookmark,
+            selected: active && reader.bookmarked,
+          ),
+          if (!narrow)
+            action(
+              BusyBooksCommandIds.appearance,
+              state.fixed ? BusyBooksGlyphs.fitWidth : BusyBooksGlyphs.font,
+            ),
+          BusyBooksHeaderPopupMenuButton<String>(
+            key: ValueKey((widget.id, reader.sessionId)),
+            tooltip: l.moreActions,
+            icon: BusyBooksGlyphs.menuHorizontal,
+            itemBuilder: (c) => [
+              if (narrow)
+                commands.menuItem(
+                  c,
+                  BusyBooksCommandIds.appearance,
+                  icon: BusyBooksGlyphs.font,
                 ),
+              if (commands[BusyBooksCommandIds.addRegion]!.visible())
+                commands.menuItem(
+                  c,
+                  BusyBooksCommandIds.addRegion,
+                  icon: BusyBooksGlyphs.selectAll,
+                ),
+              for (final id in sidebarCommands.keys)
+                if (commands[id]!.visible()) commands.menuItem(c, id),
+              const PopupMenuDivider(),
+              if (narrow && backToCollection)
+                commands.menuItem(
+                  c,
+                  BusyBooksCommandIds.welcome,
+                  icon: BusyBooksGlyphs.home,
+                ),
+              commands.menuItem(
+                c,
+                BusyBooksCommandIds.open,
+                icon: BusyBooksGlyphs.documentOpen,
               ),
-              BusyBooksHeaderIconButton(
-                key: const ValueKey('reader-next'),
-                tooltip: l.nextPage,
-                icon: BusyBooksGlyphs.forwardFor(Directionality.of(context)),
-                onPressed: active && state.canNext
-                    ? () => runAppAction(context, () => reader.send('next'))
-                    : null,
-              ),
+              commands.menuItem(c, BusyBooksCommandIds.locateBook),
             ],
+            onSelected: commands.execute,
+          ),
+        ] else ...[
+          const Expanded(child: BookSearchHeaderField()),
+          if (canStep) ...[
+            action(BusyBooksCommandIds.previousResult, BusyBooksGlyphs.upArrow),
+            action(BusyBooksCommandIds.nextResult, BusyBooksGlyphs.downArrow),
+          ],
+          BusyBooksHeaderIconButton(
+            tooltip: l.closeSearch,
+            icon: BusyBooksGlyphs.close,
+            onPressed: dismiss,
           ),
         ],
+      ],
+    );
+    final footer = Row(
+      children: [
+        action(
+          BusyBooksCommandIds.previous,
+          BusyBooksGlyphs.headerBackFor(Directionality.of(context)),
+          key: const ValueKey('reader-previous'),
+        ),
+        if (state.canBack)
+          action(BusyBooksCommandIds.returnToPassage, BusyBooksGlyphs.back),
+        Expanded(
+          child: Center(
+            child: active
+                ? ReadingLocationControl.forReader(context, state, reader)
+                : const SizedBox.shrink(),
+          ),
+        ),
+        if (state.canForward)
+          action(BusyBooksCommandIds.forward, BusyBooksGlyphs.forward),
+        action(
+          BusyBooksCommandIds.next,
+          BusyBooksGlyphs.forwardFor(Directionality.of(context)),
+          key: const ValueKey('reader-next'),
+        ),
+      ],
+    );
+    // Stable first child, even when crossing the breakpoint or typing. UIKit
+    // receives the entire document rectangle unless a visible panel covers it.
+    final document = Column(
+      children: [
+        Expanded(
+          child: _loading
+              ? _loadingIndicator
+              : _error != null
+              ? Center(
+                  child: BusyBooksBanner(
+                    title: failureMessage(l, _error!),
+                    actionLabel: l.retry,
+                    onAction: () => setState(() => unawaited(_load())),
+                  ),
+                )
+              : ReadingContent(
+                  key: ValueKey('reading-${widget.id}'),
+                  id: widget.id,
+                  active: true,
+                  visible: true,
+                  focusOnOpen: false,
+                ),
+        ),
+        const Divider(height: 1),
+        SizedBox(
+          height: 48,
+          child:
+              active &&
+                  !search.active &&
+                  state.selection != null &&
+                  state.selection?['programmatic'] != true
+              ? Row(
+                  children: [
+                    Expanded(
+                      child: _SelectionBar(commands: commands, reader: reader),
+                    ),
+                    BusyBooksHeaderIconButton(
+                      tooltip: l.close,
+                      icon: BusyBooksGlyphs.close,
+                      onPressed: () => reader.send('clearSelection'),
+                    ),
+                  ],
+                )
+              : footer,
+        ),
+      ],
+    );
+    return Scaffold(
+      resizeToAvoidBottomInset: false,
+      backgroundColor: colors.view,
+      body: Focus(
+        onKeyEvent: (_, e) {
+          if (e is KeyDownEvent &&
+              e.logicalKey == LogicalKeyboardKey.escape &&
+              !busyBooksTextInputComposing() &&
+              (covered || search.active)) {
+            dismiss();
+            return KeyEventResult.handled;
+          }
+          return KeyEventResult.ignored;
+        },
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              child: header,
+            ),
+            const Divider(height: 1),
+            if (workspace.loading)
+              BusyBooksBanner(
+                title: l.loadingBook,
+                actionLabel: l.cancel,
+                onAction: () =>
+                    ref.read(workspaceControllerProvider.notifier).cancel(),
+              ),
+            Expanded(
+              child: LayoutBuilder(
+                builder: (context, box) {
+                  final width = compact
+                      ? (box.maxWidth < 430 ? box.maxWidth : 370.0)
+                      : math.min(348.0, box.maxWidth - 480);
+                  return Stack(
+                    children: [
+                      Positioned.fill(
+                        left: open && !compact ? width : 0,
+                        child: ExcludeSemantics(
+                          excluding: covered,
+                          child: ExcludeFocus(
+                            excluding: covered,
+                            child: document,
+                          ),
+                        ),
+                      ),
+                      if (covered)
+                        Positioned.fill(
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            excludeFromSemantics: true,
+                            onTap: dismiss,
+                            child: const ColoredBox(color: Colors.black26),
+                          ),
+                        ),
+                      if (open)
+                        Positioned(
+                          left: 0,
+                          top: 0,
+                          bottom: 0,
+                          width: width,
+                          child: Material(
+                            color: colors.sidebar,
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                border: Border(
+                                  right: BorderSide(
+                                    color: colors.sidebarBorder,
+                                  ),
+                                ),
+                              ),
+                              child: Padding(
+                                padding: EdgeInsets.only(
+                                  bottom: search.active ? keyboard : 0,
+                                ),
+                                child: BookSearchSidebarHost(
+                                  child: Column(
+                                    children: [
+                                      ReadingSidebarHeader(bookId: widget.id),
+                                      Expanded(
+                                        child: ReadingSidebarBody(
+                                          bookId: widget.id,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -319,6 +531,55 @@ class _BookWorkspaceScreenState extends ConsumerState<BookWorkspaceScreen> {
                 : viewColor,
             child: content,
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// WebKit owns the text handles and its edit menu. The fixed-height strip
+/// leaves the DOM range and viewport intact while the user adjusts either end.
+class _SelectionBar extends StatelessWidget {
+  const _SelectionBar({required this.commands, required this.reader});
+  final BusyBooksCommandRegistry commands;
+  final ReaderController reader;
+  @override
+  Widget build(BuildContext context) {
+    final l = context.l10n;
+    final highlight = commands[BusyBooksCommandIds.highlight]!;
+    return Center(
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          spacing: 6,
+          children: [
+            for (final id in [
+              BusyBooksCommandIds.highlight,
+              BusyBooksCommandIds.copySelection,
+              BusyBooksCommandIds.searchSelection,
+              BusyBooksCommandIds.dictionary,
+            ])
+              if (commands[id]!.visible())
+                BusyBooksPushButton.standard(
+                  onPressed: commands[id]!.canExecute
+                      ? () => commands.execute(id)
+                      : null,
+                  child: Text(commands[id]!.label(context)),
+                ),
+            for (final color in AnnotationColor.values)
+              BusyBooksHeaderIconButton(
+                tooltip: '${l.highlight} · ${annotationColorLabel(l, color)}',
+                icon: BusyBooksGlyphs.checkedBox,
+                foregroundColor: annotationHighlightColor(color),
+                onPressed: highlight.canExecute
+                    ? () => runAppAction(context, () async {
+                        if (highlight.canExecute) {
+                          await reader.highlight(color: color.name);
+                        }
+                      })
+                    : null,
+              ),
+          ],
         ),
       ),
     );
