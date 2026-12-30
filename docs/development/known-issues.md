@@ -9,18 +9,23 @@ Use an isolated display and disposable profile. Capture the GTK and raster
 stacks, identify the mutex and owner in the same execution, and check the
 database after a failure. A clean series of exits cannot establish a fix.
 
-Keep three observed failure paths distinct.
+Keep these failure paths distinct.
 
 - A queued redraw used a destroyed child renderer while raster presentation
   still held its parent. The application retains descendants through view
   retirement, drains normal references, finalizes on the GTK thread and
   balances application holds. Embedded views must never own main-window
   quit. The primary engine must answer GTK settings notifications.
-- Compositor teardown can overlap raster presentation. A prior trace found
-  the locked mutex on GLib's failure branch. A stripped abort stack alone
-  cannot identify the precise lock or establish the scope of that cause.
-  Retaining GTK objects through finalization does not prevent earlier
-  `dispose` calls. Never force engine teardown or suppress the abort.
+- GTK can clear a locked Flutter presentation mutex during raster work.
+  To identify it on ARM64, stop on GLib's nonzero branch after the load.
+  Match the disposal object's mutex address to the saved raster object
+  and the lock and unlock instructions around its return address. Verify
+  offsets against the exact library build. The race also occurs without
+  the primary view retirement binding. Retaining GTK objects through
+  finalization cannot prevent earlier `dispose` calls. Never force engine
+  teardown or suppress the abort.
+- A raster thread can fault during process exit even in a stock Flutter
+  application under Mesa. Distinguish this signal from the GLib abort.
 - NVIDIA EGL has also faulted during process exit. Check driver and kernel
   logs on physical hardware separately from software-rendered tests.
 
@@ -67,8 +72,10 @@ Use the [independent preview check](../../tools/README.md#ipad-reader-qualificat
 to distinguish shortcut delivery from confirmation.
 
 Long total frame spans during automated typing remain under investigation.
-Compare scheduling, build and raster phases separately. Check keyboard and
-accessibility work on the main thread with and without UI automation.
+Compare XCTest bulk entry with individual software key taps and real typing.
+Report the time before build separately from build and raster. Check keyboard
+visibility after multiline input as well as at focus time. Capture keyboard
+and accessibility work on the main thread with and without UI automation.
 A skipped lifecycle callback or forced kill can interrupt an outstanding
 write. See [draft persistence](reading-workspace.md#adaptive-ipad-workspace).
 
