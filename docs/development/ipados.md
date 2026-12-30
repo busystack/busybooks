@@ -6,6 +6,12 @@ reopen one. In a narrow window, **Show Sidebar** exposes Recent and collection
 management. Settings includes System, Light and Dark appearance, system or
 English/German language, and the system reduced-motion status.
 
+At large system text sizes, both Home headers use the same scaled title
+height. Action labels and help wrap, and Recent allows two lines each for
+the title and subtitle. Windows below 600 points tall omit the Home logo
+to keep the actions in reach. Check the largest Dynamic Type setting after
+the launch screen has faded, including the PDF requirement under Open Book.
+
 The [native reader](ipados-reader.md) opens documents through
 [Files and the shared catalog](ipados-files.md). Choose **Open Book** at
 Home or **Add Books** inside a collection. Recent and collection entries

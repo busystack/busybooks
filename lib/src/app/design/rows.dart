@@ -6,6 +6,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
 import 'package:yaru/yaru.dart';
 
+import '../../platform/app_platform.dart';
 import '../busybooks_glyphs.dart';
 import 'colors.dart';
 import 'material.dart';
@@ -300,8 +301,8 @@ class _BusyBooksActionRowState extends State<BusyBooksActionRow> {
             ? null
             : Text(
                 widget.subtitle!,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+                maxLines: isIPad ? null : 1,
+                overflow: isIPad ? TextOverflow.clip : TextOverflow.ellipsis,
               ));
     final interactive =
         widget.enabled && (widget.onTap != null || widget.onActivated != null);
@@ -311,8 +312,8 @@ class _BusyBooksActionRowState extends State<BusyBooksActionRow> {
           widget.titleWidget ??
           Text(
             widget.title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
+            maxLines: isIPad ? null : 1,
+            overflow: isIPad ? TextOverflow.clip : TextOverflow.ellipsis,
             style: titleStyle,
           ),
       subtitle: subtitle == null

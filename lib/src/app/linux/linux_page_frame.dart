@@ -122,9 +122,23 @@ class _LinuxPageFrameState extends State<LinuxPageFrame>
     super.dispose();
   }
 
+  // On iPad the system text size can make a single title taller than the
+  // desktop titlebar. Both panes and the temporary panel use this same edge.
+  double _headerHeight(BuildContext context) {
+    const minimum = BusyBooksLinuxWindowMetrics.headerHeight;
+    if (!isIPad) return minimum;
+    final style = busyBooksLinuxHeaderBrandStyle(context);
+    final scaler = MediaQuery.textScalerOf(context);
+    final line = scaler.scale(style.fontSize!) * (style.height ?? 1.2);
+    return (line.ceilToDouble() + 2 * BusyBooksSpacing.sm)
+        .clamp(minimum, double.infinity)
+        .toDouble();
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = BusyBooksSurfaceColors.of(context);
+    final headerHeight = _headerHeight(context);
     final metrics = LinuxWindowMetricsScope.of(context);
     final textDirection = Directionality.of(context);
     final sidebarAtLeft = textDirection == TextDirection.ltr;
@@ -146,7 +160,7 @@ class _LinuxPageFrameState extends State<LinuxPageFrame>
               child: Column(
                 children: [
                   SizedBox(
-                    height: BusyBooksLinuxWindowMetrics.headerHeight,
+                    height: headerHeight,
                     child: Padding(
                       padding: sidebarAtLeft
                           ? EdgeInsets.only(left: sidebarControlInset)
@@ -231,7 +245,7 @@ class _LinuxPageFrameState extends State<LinuxPageFrame>
                 child: Column(
                   children: [
                     SizedBox(
-                      height: BusyBooksLinuxWindowMetrics.headerHeight,
+                      height: headerHeight,
                       child: LinuxPageHeaderInsetsScope(
                         leftObstruction: metrics.leftControlInset,
                         rightObstruction: metrics.rightControlInset,
@@ -255,7 +269,7 @@ class _LinuxPageFrameState extends State<LinuxPageFrame>
                 PositionedDirectional(
                   start: presentedWidth,
                   end: 0,
-                  top: BusyBooksLinuxWindowMetrics.headerHeight,
+                  top: headerHeight,
                   bottom: 0,
                   child: IgnorePointer(
                     ignoring: !_targetVisible,
@@ -281,7 +295,7 @@ class _LinuxPageFrameState extends State<LinuxPageFrame>
               if (sidebar != null)
                 PositionedDirectional(
                   start: 0,
-                  top: BusyBooksLinuxWindowMetrics.headerHeight,
+                  top: headerHeight,
                   bottom: 0,
                   child: sidebarViewport(
                     SizedBox(
@@ -303,7 +317,7 @@ class _LinuxPageFrameState extends State<LinuxPageFrame>
               child: Column(
                 children: [
                   SizedBox(
-                    height: BusyBooksLinuxWindowMetrics.headerHeight,
+                    height: headerHeight,
                     child: LinuxPageHeaderInsetsScope(
                       leftObstruction: leftObstruction,
                       rightObstruction: rightObstruction,

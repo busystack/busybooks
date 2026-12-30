@@ -128,7 +128,7 @@ class WelcomeScreen extends ConsumerWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  if (isIPad) ...[
+                  if (isIPad && MediaQuery.sizeOf(context).height >= 600) ...[
                     const SizedBox(height: BusyBooksSpacing.lg),
                     Image.asset(
                       'assets/branding/busybooks_logo.png',
@@ -251,13 +251,13 @@ class WelcomeScreen extends ConsumerWidget {
           children: [
             Text(
               title,
-              maxLines: 1,
+              maxLines: isIPad ? 2 : 1,
               overflow: TextOverflow.ellipsis,
               style: theme.bodyMedium,
             ),
             Text(
               subtitle,
-              maxLines: 1,
+              maxLines: isIPad ? 2 : 1,
               overflow: TextOverflow.ellipsis,
               style: theme.bodySmall?.copyWith(
                 color: BusyBooksSurfaceColors.of(context).mutedForeground,

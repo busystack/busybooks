@@ -19,6 +19,7 @@ import 'package:busybooks/src/reading/application/reader_controller.dart';
 import 'package:busybooks/src/search/book_search_session.dart';
 import 'package:busybooks/src/workspace/presentation/welcome_screen.dart';
 import 'package:busybooks/src/workspace/workspace_controller.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -211,6 +212,35 @@ void main() {
         await tester.pumpAndSettle();
         final home = find.byType(WelcomeScreen);
         expect(home, findsOneWidget);
+        tester.view.physicalSize = const Size(1180, 820);
+        tester.platformDispatcher.textScaleFactorTestValue = 3.2;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await tester.pumpAndSettle();
+        final titles = find.text('BusyBooks');
+        expect(titles, findsNWidgets(2));
+        for (final title in tester.renderObjectList<RenderParagraph>(titles)) {
+          expect(
+            title.size.height,
+            greaterThanOrEqualTo(title.getMaxIntrinsicHeight(title.size.width)),
+            reason: 'Both iPad headers must fit the complete scaled line.',
+          );
+        }
+        final actionText = find.descendant(
+          of: find.byKey(const ValueKey('welcome-open-book')),
+          matching: find.byType(RichText),
+        );
+        final labels = tester.renderObjectList<RenderParagraph>(actionText);
+        expect(labels.length, greaterThanOrEqualTo(2));
+        for (final label in labels) {
+          expect(
+            label.didExceedMaxLines,
+            isFalse,
+            reason: label.text.toPlainText(),
+          );
+        }
+        tester.platformDispatcher.clearTextScaleFactorTestValue();
+        tester.view.physicalSize = const Size(820, 1180);
+        await tester.pumpAndSettle();
         expect(
           find.text('Recently opened books and collections will appear here.'),
           findsOneWidget,
@@ -269,10 +299,20 @@ void main() {
         router.go('/read/test');
         await tester.pumpAndSettle();
         expect(home, findsOneWidget);
-        for (final size in [const Size(1180, 820), const Size(320, 560)]) {
+        for (final size in [
+          const Size(1180, 820),
+          const Size(375, 486),
+          const Size(320, 560),
+        ]) {
           tester.view.physicalSize = size;
           await tester.pumpAndSettle();
           expect(tester.takeException(), isNull);
+          expect(
+            find
+                .byKey(const ValueKey('welcome-create-collection'))
+                .hitTestable(),
+            findsOneWidget,
+          );
         }
         tester.view.padding = const FakeViewPadding(top: 24);
         await tester.pumpAndSettle();
