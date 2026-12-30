@@ -406,7 +406,9 @@ final class Probe: XCTestCase {
     let end = movingForward ? upper : lower
     let target = thumbnail(number)
     for _ in 0..<14 {
-      if target.exists && target.isHittable { return }
+      // A clipped row can advertise a hittable button when only its outer
+      // padding is visible. Require enough space for this fixture's preview.
+      if target.exists && target.isHittable && target.frame.height >= 180 { return }
       start.press(
         forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.25)
     }
@@ -934,7 +936,11 @@ final class Probe: XCTestCase {
         "BB3-" + name + ", " + ext, "BB3-" + name + "." + ext + ", " + ext)
     ).firstMatch
     for _ in 0..<6 {
-      if query.exists { return query }
+      // Files exposes prefetched cells below the picker. A tap on the
+      // sliver at its lower edge can leave the picker open without a book.
+      if query.exists && query.isHittable && query.frame.midY < folder.frame.maxY - 100 {
+        return query
+      }
       let start = folder.coordinate(withNormalizedOffset: CGVector(dx: 0.63, dy: 0.69))
       let end = folder.coordinate(withNormalizedOffset: CGVector(dx: 0.63, dy: 0.32))
       start.press(forDuration: 0.05, thenDragTo: end)
@@ -968,8 +974,8 @@ final class Probe: XCTestCase {
       local()
     }
     let selected = fixture(name, ext)
-    if !selected.exists {
-      XCTFail("fixture absent: " + name)
+    if !selected.exists || !selected.isHittable {
+      XCTFail("fixture not reachable: " + name)
       return
     }
     selected.tap()
