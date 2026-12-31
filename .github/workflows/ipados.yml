@@ -31,7 +31,7 @@ jobs:
           cache: false
       - name: Select Xcode 27.3 when installed
         run: |
-          for xcode in /Applications/Xcode_27.3*.app; do
+          for xcode in /Applications/Xcode_27.3.app /Applications/Xcode-27.3.app; do
             if [[ -d "$xcode/Contents/Developer" ]]; then
               printf 'DEVELOPER_DIR=%s\n' "$xcode/Contents/Developer" >> "$GITHUB_ENV"
               break
@@ -46,28 +46,24 @@ jobs:
           flutter pub get --enforce-lockfile
           flutter gen-l10n
           git diff --exit-code -- pubspec.lock lib/l10n/generated
-      - name: Analyze and exercise reader and storage contracts
-        run: |
-          python3 tools/check_analysis.py "$FLUTTER_ROOT/bin/cache/dart-sdk/bin/dart"
-          python3 tools/verify_vendor.py
-          plutil -lint ios/Runner/PrivacyInfo.xcprivacy
-          flutter test --no-pub
-          dart run tools/storage_probe.dart
-          node tools/reader_logic_probe.mjs
       - name: Compile for iPad Simulator and run native Swift tests
         run: |
-          runtime=$(xcrun simctl list runtimes available --json | python3 -c '
+          simulator=$(xcrun simctl list devices available --json | python3 -c '
           import json, sys
-          runtimes = [r for r in json.load(sys.stdin)["runtimes"]
-                      if r["isAvailable"] and r["identifier"].startswith("com.apple.CoreSimulator.SimRuntime.iOS-27-")]
-          def version(runtime):
-              return tuple(map(int, runtime["version"].split(".")))
-          pinned = next((r for r in runtimes if r["version"] == "27.3"), None)
-          print((pinned or max(runtimes, key=version))["identifier"])
+          prefix = "com.apple.CoreSimulator.SimRuntime.iOS-27-"
+          candidates = []
+          for runtime, devices in json.load(sys.stdin)["devices"].items():
+              if not runtime.startswith(prefix):
+                  continue
+              version = tuple(map(int, runtime.removeprefix(prefix).split("-")))
+              for device in devices:
+                  if device["isAvailable"] and device["name"].startswith("iPad"):
+                      candidates.append((version == (3,), version, device["name"] == "iPad (A16)", device["udid"]))
+          if not candidates:
+              sys.exit("No compatible iPad simulator is available on the Xcode 27 runner")
+          print(max(candidates)[-1])
           ')
-          simulator=$(xcrun simctl create 'BusyBooks CI' com.apple.CoreSimulator.SimDeviceType.iPad-A16 "$runtime")
-          trap 'xcrun simctl shutdown "$simulator"; xcrun simctl delete "$simulator"' EXIT
-          xcrun simctl boot "$simulator"
+          trap 'xcrun simctl shutdown "$simulator" || true' EXIT
           flutter build ios --simulator --debug --no-pub
           xcrun simctl bootstatus "$simulator" -b
           xcodebuild -workspace ios/Runner.xcworkspace -scheme Runner \
@@ -89,3 +85,11 @@ jobs:
           flutter build ipa --release --no-codesign --no-pub
           codesign --verify --strict "$FLUTTER_ROOT/bin/cache/artifacts/engine/ios-release/Flutter.xcframework"
           python3 tools/ipados/verify_release.py build/ios/archive/*.xcarchive/Products/Applications/BusyBooks.app
+      - name: Analyze and exercise reader and storage contracts
+        run: |
+          python3 tools/check_analysis.py "$FLUTTER_ROOT/bin/cache/dart-sdk/bin/dart"
+          python3 tools/verify_vendor.py
+          plutil -lint ios/Runner/PrivacyInfo.xcprivacy
+          flutter test --no-pub
+          dart run tools/storage_probe.dart
+          node tools/reader_logic_probe.mjs
