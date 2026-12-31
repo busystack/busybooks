@@ -345,7 +345,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get dictionarySource =>
-      'Look Up sends only the selected word or phrase to English Wiktionary over the internet and shows a definition inside the reader. Open Full Entry opens the source in your browser.';
+      'Look Up sends the selected word or phrase to English Wiktionary. Wikimedia also receives connection information such as your IP address. Open Full Entry opens the source in your browser.';
 
   @override
   String get lookup => 'Look Up';
@@ -459,6 +459,12 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get aboutLicenseName => 'Apache License 2.0';
+
+  @override
+  String get aboutPrivacyPolicy => 'Privacy Policy';
+
+  @override
+  String get aboutWikimediaPrivacy => 'Wikimedia Privacy Policy';
 
   @override
   String get aboutWebsite => 'Website';

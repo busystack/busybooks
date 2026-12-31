@@ -21,7 +21,18 @@ final class _StoreDatabase {
     lock = await File(p.join(root, '.reading-data-lock'))
         .open(mode: FileMode.append);
     await lock!.lock(FileLock.exclusive);
-    if (Platform.isIOS) await prepareIPadCache(p.join(root, 'cache'));
+    if (Platform.isIOS) {
+      final cache = p.join(root, 'cache');
+      await prepareIPadCache(cache);
+      // Transfers can contain private notes even when not published in Files.
+      // No transfer is active while the worker opens the profile at launch.
+      final transfers = p.join(cache, 'reading-transfers');
+      if (await FileSystemEntity.isLink(transfers)) {
+        throw const FileSystemException('Reading transfers must not be a link');
+      }
+      final directory = Directory(transfers);
+      if (await directory.exists()) await directory.delete(recursive: true);
+    }
     // The profile lock makes these interrupted staging resources exclusively
     // owned by this worker. Never follow links while cleaning them up.
     for (final kind in [

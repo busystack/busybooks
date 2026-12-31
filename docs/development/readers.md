@@ -139,7 +139,7 @@ The [iPad reader host](ipados-reader.md) embeds WKWebView through a Flutter
 platform view. Its qualification uses the same prepared publications, session
 protocol and engines as desktop. The input table above describes the desktop
 product. On iPad, [Files](ipados-files.md) supplies a coordinated input for
-the same pipeline. CBR remains disabled. PDF needs iPadOS 26.2 or later.
+the same pipeline on iPadOS 26.2 or later. CBR remains disabled.
 
 Linux embeds WebKitGTK 4.1 in the reference GTK overlay. Windows embeds a real
 WebView2 child HWND using Microsoft's SDK 1.0.3537.50 and Evergreen runtime.

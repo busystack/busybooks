@@ -31,6 +31,11 @@ Its complete license and third-party acknowledgements are retained in
 native/vendor/unrar and installed in share/licenses/unrar. BusyBooks' own
 code remains Apache-2.0. No RAR compressor is distributed.
 Flutter/Dart package notices are generated into the Flutter asset bundle.
+The separate artwork notices cover Google Material Icons, Canonical's Yaru
+icons and Canonical's Ubuntu font family under assets/legal.
+https://fonts.google.com/icons
+https://github.com/ubuntu/yaru
+https://canonical.com/legal/font-licence
 Test fixtures include Noto Serif under the accompanying FONT-LICENSE,
 also embedded in each generated EPUB. Fixture text/artwork is CC0.
 WebKitGTK, GTK, libhandy, SQLite and Speech Dispatcher are system runtime

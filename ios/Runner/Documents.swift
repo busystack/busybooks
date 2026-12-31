@@ -106,11 +106,7 @@ final class DocumentRead {
   static func limit(_ name: String) throws -> Int {
     let lower = name.lowercased()
     if lower.hasSuffix(".cbz") { return 1024 << 20 }
-    if lower.hasSuffix(".pdf") {
-      if #unavailable(iOS 26.2) { throw DocumentFailure.unsupported }
-      return 256 << 20
-    }
-    if lower.hasSuffix(".epub") { return 256 << 20 }
+    if lower.hasSuffix(".pdf") || lower.hasSuffix(".epub") { return 256 << 20 }
     if [".fb2", ".fbz", ".fb2.zip"].contains(where: lower.hasSuffix) { return 64 << 20 }
     throw DocumentFailure.unsupported
   }
@@ -292,7 +288,6 @@ final class Documents: NSObject, UIDocumentPickerDelegate, UIAdaptivePresentatio
       let support = try files.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                   appropriateFor: nil, create: true)
       var root = support.appendingPathComponent("cache/reading-transfers", isDirectory: true)
-      if files.fileExists(atPath: root.path) { try files.removeItem(at: root) }
       try files.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
       var options = URLResourceValues()
       options.isExcludedFromBackup = true

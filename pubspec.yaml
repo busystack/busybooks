@@ -40,7 +40,10 @@ flutter:
   generate: true
   uses-material-design: true
   assets:
+    - LICENSE
+    - NOTICE
     - assets/branding/
+    - assets/legal/
     - assets/reader/
     - assets/reader/vendor/foliate/
     - assets/reader/vendor/pdfjs/

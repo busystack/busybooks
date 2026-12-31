@@ -347,7 +347,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get dictionarySource =>
-      'Nachschlagen sendet nur das ausgewählte Wort oder die Wortgruppe über das Internet an das englische Wiktionary und zeigt eine Definition im Lesebereich. „Vollständigen Eintrag öffnen“ öffnet die Quelle im Browser.';
+      'Nachschlagen sendet das ausgewählte Wort oder die Wortgruppe an das englische Wiktionary. Wikimedia erhält auch Verbindungsdaten wie Ihre IP-Adresse. „Vollständigen Eintrag öffnen“ öffnet die Quelle im Browser.';
 
   @override
   String get lookup => 'Nachschlagen';
@@ -463,6 +463,12 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get aboutLicenseName => 'Apache License 2.0';
+
+  @override
+  String get aboutPrivacyPolicy => 'Datenschutzerklärung';
+
+  @override
+  String get aboutWikimediaPrivacy => 'Wikimedia-Datenschutzerklärung';
 
   @override
   String get aboutWebsite => 'Website';

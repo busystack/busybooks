@@ -3,8 +3,8 @@
 `main` contains accepted releases. Development stays on other branches. Open a
 **draft pull request into main** to qualify a release without merging it.
 [desktop.yml](../../.github/workflows/desktop.yml) runs on PR opened, synchronize,
-reopened and ready-for-review events, and pushes of `v*` tags. There are no branch
-push, schedule, dispatch, release-publishing or Snap Store-publishing triggers.
+reopened and ready-for-review events, and pushes of `v*` tags. The desktop
+workflow has no branch push, schedule, dispatch or publishing triggers.
 A broad tag filter only starts validation: the identity gate accepts exactly
 `vMAJOR.MINOR.PATCH`, without leading zeroes, prerelease or build suffixes.
 Use `MAJOR.MINOR.PATCH` in `pubspec.yaml` and `vMAJOR.MINOR.PATCH` in the Dart app
@@ -12,13 +12,19 @@ metadata, Snap, AppStream, and Inno Setup. The About dialog displays the Dart
 metadata value directly.
 
 A workflow in an eligible PR can run before it exists on the default branch.
-Manual workflow dispatch has a separate default-branch requirement and is not
-used here. See GitHub's [event semantics](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows)
+Manual workflow dispatch has a separate default-branch requirement. See GitHub's
+[event semantics](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows)
 and [branch/tag filters](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#onpushbranchestagsbranches-ignoretags-ignore).
 Fork PRs may require a maintainer to approve execution under repository settings;
 no secrets or write token are supplied to builds.
 
 ## Automated gates
+
+[iPadOS verification](../../.github/workflows/ipados.yml) runs on release-branch
+pushes, matching PRs and version tags. The Xcode 27 runner builds and tests a
+disposable iPad simulator and compiles an unsigned ARM64 archive. It uses
+the desktop lockfile and leaves the corporate signing and upload steps to
+the distribution operator. See [the iPad build guide](ipados.md).
 
 | Job | Required work |
 | --- | --- |

@@ -190,11 +190,6 @@ final class ReaderHost: NSObject, FlutterPlatformViewFactory, WKNavigationDelega
               withExtension: nil)
       else { reply(readerError("open", "Invalid publication descriptor")); return }
       close()
-      // The bundled PDF.js render path calls Map.getOrInsertComputed directly.
-      if #unavailable(iOS 26.2), format == "pdf" {
-        reply(readerError("engine", "PDF reading requires iPadOS 26.2 or later"))
-        return
-      }
       session = token
       opening = reply
       let loading = (args["loadingQuery"] as? String)?.removingPercentEncoding ?? ""

@@ -111,10 +111,11 @@ def verify_repository(manifest, root):
 
 
 def bundle_hashes(manifest, platform):
+    assets = 'Frameworks/App.framework/flutter_assets' if platform == 'ios' else 'data/flutter_assets'
     hashes = {}
     for name, expected in manifest['sha256'].items():
         if name.startswith('assets/'):
-            hashes['data/flutter_assets/' + name] = expected
+            hashes[f'{assets}/{name}'] = expected
     for entry in manifest['bundleNotices']:
         if platform in entry['platforms']:
             hashes[relative(entry['bundlePath'])] = entry['sha256']
@@ -122,7 +123,10 @@ def bundle_hashes(manifest, platform):
 
 
 def verify_bundle(manifest, root, platform):
-    roots = ['data/flutter_assets/assets/reader/vendor', 'share/licenses/unrar']
+    if platform == 'ios':
+        roots = ['Frameworks/App.framework/flutter_assets/assets/reader/vendor']
+    else:
+        roots = ['data/flutter_assets/assets/reader/vendor', 'share/licenses/unrar']
     if platform == 'windows':
         roots.append('licenses/webview2-sdk')
     verify_files(root, bundle_hashes(manifest, platform), roots)
@@ -223,12 +227,14 @@ def main(argv=None):
     parser.add_argument('--repository', type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument('--manifest', type=Path)
     parser.add_argument('--bundle', type=Path)
-    parser.add_argument('--platform', choices=['linux', 'windows'])
+    parser.add_argument('--platform', choices=['linux', 'windows', 'ios'])
     parser.add_argument('--build-tree', type=Path)
     parser.add_argument('--upstream', action='append', default=[], metavar='SOURCE=PATH')
     args = parser.parse_args(argv)
     if (args.bundle or args.build_tree) and not args.platform:
         parser.error('--bundle/--build-tree requires --platform')
+    if args.build_tree and args.platform == 'ios':
+        parser.error('--build-tree checks native desktop dependencies')
     try:
         manifest = load_manifest(args.manifest or args.repository / 'tools/vendor-manifest.json')
         verify_repository(manifest, args.repository)

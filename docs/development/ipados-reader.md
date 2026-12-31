@@ -151,14 +151,12 @@ reads. These capabilities cover private files only.
 | CBZ | Both stored and deflated page sets rendered and navigated. |
 | CBR | Rejected before desktop process creation. |
 
-The application deployment target remains **15.0** for Home, settings and
-collections. The **oldest actual reader run was 26.7.3**. The native PDF
-entry point requires at least 26.2. The pinned PDF.js uses
+The application deployment target is **iPadOS 26.2** for all formats. The pinned PDF.js uses
 `Map.prototype.getOrInsertComputed` in the render path. [Browser compatibility data](https://github.com/mdn/browser-compat-data/blob/main/javascript/builtins/Map.json)
 places that API at Safari 26.2. The worker also uses
 [Uint8Array.toHex](https://webkit.org/blog/16301/webkit-features-in-safari-18-2/).
-Treat 26.2 as a necessary PDF API floor. No runtime between 15.0 and 26.7.3
-was available for qualification. Do not advertise the full reader on 15.0.
+The compatibility probe checks these APIs explicitly. Also open an actual
+text PDF and image-only PDF via Files when qualifying a runtime.
 
 The 27.3 simulator supported async iteration on ReadableStream. Physical
 26.7.3 supported `getReader()` but lacked `Symbol.asyncIterator` on the stream.

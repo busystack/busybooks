@@ -59,7 +59,7 @@ final class IPadDocuments implements DocumentAccess {
       try {
         await directory.delete(recursive: true);
       } on FileSystemException {
-        // A leftover private transfer is cleared on the first transfer of the next app launch.
+        // Profile startup clears abandoned private transfers.
       }
     }
   }

@@ -1,0 +1,17 @@
+GEEGEMS TECHNOLOGIES INC. provides BusyBooks for iPad. You can read and organize your publications without a BusyBooks account. BusyBooks contains no advertising, analytics or tracking systems.
+
+Publications and reading data
+
+BusyBooks reads publications you select in Files. It keeps reading positions, collections, bookmarks, highlights, notes, preferences and Files access records in the app’s private storage on your iPad. It also creates private reading caches. The developer does not receive these records or publication files. The Files provider you choose may download, store or synchronize its own files under its terms. Device backups are controlled by your iPad settings. BusyBooks has no reading-data synchronization service.
+
+Online dictionary and external links
+
+If you choose Look Up, BusyBooks sends the selected word or phrase to English Wiktionary over HTTPS. Wikimedia receives the query and connection information such as your IP address and applies its own privacy policy. The developer does not receive the query. Stay offline by leaving Look Up unused. Opening a full entry or following a confirmed external link opens your browser, where the destination’s privacy practices apply.
+
+Read Aloud
+
+Read Aloud passes the text to Apple’s system speech synthesizer using the voice available on your iPad. BusyBooks does not operate a speech service or send narration text to a BusyBooks server. Apple manages voice downloads and system speech settings.
+
+Exports and deletion
+
+You choose where to save portable reading-data backups and Markdown annotation exports. These files can contain private reading information. Portable backups exclude original publications and Files access credentials. You can remove items in BusyBooks and delete the application in iPad Settings to remove its private local data. Original publications, copies you exported and any device or provider backups are managed separately in Files, your device settings or the provider’s service.

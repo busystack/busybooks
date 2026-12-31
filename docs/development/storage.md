@@ -278,8 +278,8 @@ before presenting the [Files copy export picker](https://developer.apple.com/doc
 For restore it opens a scoped Files URL, coordinates a bounded copy to private
 staging and releases the scope. The worker checks the staged archive before
 confirmation and validates it again before committing. The app removes staging
-after completion, cancellation or failure. A new process clears any abandoned
-transfers the next time it opens the transfer workflow. Foreign book locations
+after completion, cancellation or failure. The iPad profile clears abandoned
+transfers at startup under the profile lock. Foreign book locations
 follow the usual **Locate Book** identity check.
 
 Reading appearance's `font` field accepts the existing generic strings and bounded

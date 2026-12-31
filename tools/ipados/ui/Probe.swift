@@ -1719,6 +1719,16 @@ final class Probe: XCTestCase {
     capture("dark-settings")
   }
 
+  func testPrivacyPolicy() {
+    start()
+    hit("Main Menu")
+    hit("About BusyBooks")
+    hit("Privacy Policy")
+    expect("GEEGEMS TECHNOLOGIES INC.")
+    expect("Wikimedia Privacy Policy")
+    capture("privacy-policy")
+  }
+
   func testPDFOptions() {
     start()
     recent(pdf)

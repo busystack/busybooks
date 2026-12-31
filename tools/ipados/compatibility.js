@@ -13,6 +13,8 @@
     }
     const pdf = './vendor/pdfjs/'
     await Promise.all([
+        check('pdfRuntime', () => new Map().getOrInsertComputed('pdf', () => 1) === 1
+            && Uint8Array.of(0xab).toHex() === 'ab'),
         check('module', async () => {
             await import('./vendor/foliate/view.js')
             return customElements.get('foliate-view') && (await import(pdf+'pdf.mjs')).version === '5.5.207'

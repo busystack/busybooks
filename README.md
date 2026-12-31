@@ -2,11 +2,10 @@
 
 A book reader for Linux and Windows.
 
-The [iPadOS development build](docs/development/ipados.md) opens books from
-[Files](docs/development/ipados-files.md) and reopens them from Recent or
-collections at the saved position. It supports EPUB, FB2, FBZ, FB2.ZIP and
-CBZ. PDF needs iPadOS 26.2 or later. The oldest reader runtime tested so
-far is 26.7.3. The iPad reading workspace is still undergoing qualification.
+The [iPadOS release candidate](docs/development/ipados.md) opens EPUB 2 and 3,
+supported fixed-layout EPUB, PDF, FB2, FBZ, FB2.ZIP and CBZ from
+[Files](docs/development/ipados-files.md). Reopen books from Recent or
+collections at the saved position. The app targets iPadOS 26.2 or later.
 
 ## Reading on iPad
 

@@ -75,14 +75,11 @@ an iPad in Devices and Simulators if needed. Finish Xcode first launch and
 verify the selected developer directory. The release metadata tool needs a
 Python with `hashlib.file_digest` (3.11 or later).
 
-The provisional deployment target is **iPadOS 15.0**. Both the pinned Flutter
-runner template and the installed Xcode SDK's supported deployment range
-start at 15.0. Flutter and the built Objective-C native asset target 15.0.
-The Swift plugins support 13.0 and the SQLite device and simulator binaries
-target 12.0 and 14.0 respectively. The deployment target and reader runtime floor are separate.
-The PDF host requires iPadOS 26.2 for a JavaScript API in the pinned PDF.js.
-The oldest actual reader run was on 26.7.3. Execution on 15.0 and 26.2
-remains unverified.
+The app targets **iPadOS 26.2** in all configurations. The bundled PDF.js
+depends on a WebKit API introduced in that release. The deployment target
+applies to the entire application. See the [reader qualification](ipados-reader.md#formats-and-minimum-os)
+for runtime coverage. The SDK used to compile the app is separate from the
+deployment target. See [Apple's current submission requirements](https://developer.apple.com/app-store/submitting/).
 
 The original generation command was run in a disposable directory containing
 copies of the current `.metadata` and `pubspec.yaml`.
@@ -266,8 +263,10 @@ simulators for separate profiles. Desktop absolute overrides still work.
   BusyBooks presents its own open-in-place picker. No desktop window
   plugin is registered. The privacy manifest declares C617.1 for timestamps
   in the app container, 3B52.1 for user-authorized documents and E174.1
-  for checking space before preparing publications. It declares no tracking or collected data.
-  Flutter and the plugins supply their own manifests. No file sharing,
+  for checking space before preparing publications. Flutter and the Swift
+  plugins supply their own manifests. About provides the bundled privacy
+  policy and third-party notices. Review the optional Wiktionary request
+  separately for the App Store privacy questionnaire. No file sharing,
   background modes, extra entitlements, iCloud or transport exceptions
   are needed. Revisit declarations before enabling new features.
 

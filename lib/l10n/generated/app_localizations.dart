@@ -753,7 +753,7 @@ abstract class AppLocalizations {
   /// No description provided for @dictionarySource.
   ///
   /// In en, this message translates to:
-  /// **'Look Up sends only the selected word or phrase to English Wiktionary over the internet and shows a definition inside the reader. Open Full Entry opens the source in your browser.'**
+  /// **'Look Up sends the selected word or phrase to English Wiktionary. Wikimedia also receives connection information such as your IP address. Open Full Entry opens the source in your browser.'**
   String get dictionarySource;
 
   /// No description provided for @lookup.
@@ -953,6 +953,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Apache License 2.0'**
   String get aboutLicenseName;
+
+  /// No description provided for @aboutPrivacyPolicy.
+  ///
+  /// In en, this message translates to:
+  /// **'Privacy Policy'**
+  String get aboutPrivacyPolicy;
+
+  /// No description provided for @aboutWikimediaPrivacy.
+  ///
+  /// In en, this message translates to:
+  /// **'Wikimedia Privacy Policy'**
+  String get aboutWikimediaPrivacy;
 
   /// No description provided for @aboutWebsite.
   ///

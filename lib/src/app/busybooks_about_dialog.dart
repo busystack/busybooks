@@ -1,7 +1,9 @@
 // Adapted from BusyMark's About dialog and informational identity (Apache-2.0).
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../platform/app_platform.dart';
@@ -15,12 +17,92 @@ import 'product_actions.dart';
 const _websiteUrl = 'https://busystack.org';
 const _repositoryUrl = 'https://github.com/busystack/busybooks';
 const _licenseUrl = 'https://www.apache.org/licenses/LICENSE-2.0';
+const _wikimediaPrivacyUrl =
+    'https://foundation.wikimedia.org/wiki/Privacy_policy';
+
+bool _addedReaderLicenses = false;
+
+void _showLicenses(BuildContext context) {
+  if (!_addedReaderLicenses) {
+    LicenseRegistry.addLicense(() async* {
+      for (final path in ['LICENSE', 'NOTICE']) {
+        yield LicenseEntryWithLineBreaks([
+          'BusyBooks',
+        ], await rootBundle.loadString(path));
+      }
+      const fontLicenses = {
+        'Material Icons': 'MaterialIcons-LICENSE.txt',
+        'Yaru icons': 'Yaru-icons-LICENSE.txt',
+        'Ubuntu fonts': 'Ubuntu-fonts-LICENSE.txt',
+      };
+      for (final entry in fontLicenses.entries) {
+        yield LicenseEntryWithLineBreaks([
+          entry.key,
+        ], await rootBundle.loadString('assets/legal/${entry.value}'));
+      }
+      final manifest = await AssetManifest.loadFromAssetBundle(rootBundle);
+      for (final path in manifest.listAssets()) {
+        final parts = path.split('/');
+        if (path.startsWith('assets/reader/vendor/') &&
+            parts.last.startsWith('LICENSE')) {
+          yield LicenseEntryWithLineBreaks([
+            parts[3],
+          ], await rootBundle.loadString(path));
+        }
+      }
+    });
+    _addedReaderLicenses = true;
+  }
+  showLicensePage(
+    context: context,
+    applicationName: context.l10n.appTitle,
+    applicationVersion: busyBooksAppVersion,
+  );
+}
 
 Future<void> showBusyBooksAboutDialog(BuildContext context) =>
     showBusyBooksModalDialog<void>(
       context,
       builder: (_) => const _BusyBooksAboutDialog(),
     );
+
+Future<void> _showPrivacyPolicy(BuildContext context) async {
+  final language = Localizations.localeOf(context).languageCode;
+  final policy = await rootBundle.loadString(
+    'assets/legal/privacy_${language == 'de' ? 'de' : 'en'}.txt',
+  );
+  if (!context.mounted) return;
+  final l = context.l10n;
+  await showBusyBooksModalDialog<void>(
+    context,
+    builder: (context) => BusyBooksDialogShell(
+      title: l.aboutPrivacyPolicy,
+      maxWidth: 560,
+      header: BusyBooksDialogTitleBar(closeSemanticLabel: l.close),
+      actions: [
+        BusyBooksDialogButton(
+          label: l.close,
+          onPressed: () => Navigator.pop(context),
+        ),
+      ],
+      children: [
+        Text(policy.trim()),
+        BusyBooksActionRow(
+          title: l.aboutWikimediaPrivacy,
+          trailing: const Icon(BusyBooksGlyphs.externalLink),
+          onTap: () => unawaited(
+            runAppAction(context, () async {
+              await launchUrl(
+                Uri.parse(_wikimediaPrivacyUrl),
+                mode: LaunchMode.externalApplication,
+              );
+            }),
+          ),
+        ),
+      ],
+    ),
+  );
+}
 
 class _BusyBooksAboutDialog extends StatelessWidget {
   const _BusyBooksAboutDialog();
@@ -82,12 +164,27 @@ class _BusyBooksAboutDialog extends StatelessWidget {
           title: l.aboutAppInformation,
           filled: true,
           children: [
-            link(
-              l.aboutLicenseLabel,
-              l.aboutLicenseName,
-              BusyBooksGlyphs.info,
-              _licenseUrl,
-            ),
+            if (isIPad) ...[
+              BusyBooksActionRow(
+                title: l.aboutLicenseLabel,
+                subtitle: l.aboutLicenseName,
+                leading: const Icon(BusyBooksGlyphs.info),
+                onTap: () => _showLicenses(context),
+              ),
+              BusyBooksActionRow(
+                title: l.aboutPrivacyPolicy,
+                leading: const Icon(BusyBooksGlyphs.info),
+                onTap: () => unawaited(
+                  runAppAction(context, () => _showPrivacyPolicy(context)),
+                ),
+              ),
+            ] else
+              link(
+                l.aboutLicenseLabel,
+                l.aboutLicenseName,
+                BusyBooksGlyphs.info,
+                _licenseUrl,
+              ),
             link(
               l.aboutWebsite,
               _websiteUrl,

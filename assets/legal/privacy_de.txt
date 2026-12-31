@@ -1,0 +1,17 @@
+GEEGEMS TECHNOLOGIES INC. stellt BusyBooks für das iPad bereit. Sie können Ihre Publikationen ohne BusyBooks-Konto lesen und organisieren. BusyBooks enthält keine Werbung, Analyse- oder Tracking-Systeme.
+
+Publikationen und Lesedaten
+
+BusyBooks liest Publikationen, die Sie in der Dateien-App auswählen. Die App speichert Lesepositionen, Sammlungen, Lesezeichen, Markierungen, Notizen, Einstellungen und Dateizugriffsberechtigungen im privaten App-Speicher auf Ihrem iPad. Sie legt dort auch temporäre Lesedaten ab. Der Entwickler erhält weder diese Daten noch Publikationsdateien. Der von Ihnen gewählte Dateianbieter kann eigene Dateien gemäß seinen Bedingungen laden, speichern oder synchronisieren. Gerätesicherungen richten sich nach Ihren iPad-Einstellungen. BusyBooks bietet keinen Dienst zur Synchronisierung von Lesedaten an.
+
+Online-Wörterbuch und externe Links
+
+Wenn Sie „Nachschlagen“ wählen, sendet BusyBooks das ausgewählte Wort oder die Wortgruppe über HTTPS an das englische Wiktionary. Wikimedia erhält den Suchbegriff und Verbindungsdaten wie Ihre IP-Adresse. Dabei gilt die Datenschutzerklärung von Wikimedia. Der Entwickler erhält den Suchbegriff nicht. Wenn Sie offline bleiben möchten, verwenden Sie „Nachschlagen“ nicht. Beim Öffnen des vollständigen Eintrags oder eines bestätigten externen Links öffnet sich Ihr Browser. Dort gelten die Datenschutzpraktiken der jeweiligen Website.
+
+Vorlesen
+
+Die Vorlesefunktion übergibt den Text an die Sprachausgabe von Apple und verwendet die ausgewählte, auf Ihrem iPad verfügbare Stimme. BusyBooks betreibt keinen Sprachdienst und sendet keinen Vorlesetext an einen BusyBooks-Server. Apple verwaltet Stimmendownloads und die Systemeinstellungen für die Sprachausgabe.
+
+Exporte und Löschung
+
+Sie wählen den Speicherort für portable Lesedatensicherungen und Markdown-Exporte Ihrer Anmerkungen. Diese Dateien können private Lesedaten enthalten. Portable Sicherungen enthalten weder Originalpublikationen noch Dateizugriffsberechtigungen. Sie können Einträge in BusyBooks entfernen und die App in den iPad-Einstellungen löschen, um ihre privaten lokalen Daten zu entfernen. Originalpublikationen, exportierte Dateien und Geräte- oder Anbietersicherungen verwalten Sie separat in der Dateien-App, in den Geräteeinstellungen oder beim Anbieter.
