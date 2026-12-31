@@ -2150,7 +2150,11 @@ function emitPassage(request,ignoreSelection=false){
                 const doc=getContents(view).find(part=>part.index===index)?.doc
                 if(doc){range=doc.createRange();range.selectNodeContents(doc.body??doc.documentElement)}
             }
-            if(range)passage={text:range.toString(),anchor:textAnchor(view.getCFI(index,range),index),reference:location.reference}
+            if(range){
+                // A DOM range concatenates adjacent blocks without a separator.
+                const rendered=fixedLayout?range.startContainer.ownerDocument.body?.innerText:null
+                passage={text:rendered??range.toString(),anchor:textAnchor(view.getCFI(index,range),index),reference:location.reference}
+            }
         }
         if(!passage&&pdf){const index=location.anchor?.page??0,p=pages[index],layer=p?.element.querySelector('.textLayer');if(layer){
             const rect=p.element.getBoundingClientRect(),top=Math.max(rect.top,content.getBoundingClientRect().top),spans=[...layer.querySelectorAll('span')].filter(s=>s.getBoundingClientRect().bottom>=top),text=spans.map(s=>s.textContent).join(' '),boxes=spans.map(s=>s.getBoundingClientRect()).map(r=>[...p.viewport.convertToPdfPoint(r.left-rect.left,r.top-rect.top),...p.viewport.convertToPdfPoint(r.right-rect.left,r.bottom-rect.top)])

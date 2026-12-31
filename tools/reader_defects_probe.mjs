@@ -106,17 +106,18 @@ for(const format of ['epub','fb2']){
   const title={data:'Image metadata',parentElement:{closest:()=>true}}
   const page=lines=>{
     const nodes=[title,...lines.map(data=>({data,length:data.length,parentElement:{closest:()=>null}}))]
-    return {
-      body:{},
+    const doc={
+      body:{innerText:lines.join('\n')},
       createTreeWalker(){const entries=nodes.values();return {nextNode:()=>entries.next().value}},
       createRange(){return {
-        setStart(node,offset){assert.equal(offset,0);this.first=node},
+        setStart(node,offset){assert.equal(offset,0);this.first=node;this.startContainer={ownerDocument:doc}},
         setEnd(node,offset){assert.equal(offset,node.length);this.last=node},
         toString(){return nodes.slice(nodes.indexOf(this.first),nodes.indexOf(this.last)+1).map(node=>node.data).join('')}
       }}
     }
+    return doc
   }
-  const textDocument=page(['Fixed-layout heading\n','A readable caption.'])
+  const textDocument=page(['Fixed-layout heading','A readable caption.'])
   const imageDocument=page([])
   Object.assign(context,{caret,NodeFilter:{SHOW_TEXT:4},publication:{
     isFixedLayout:true,
