@@ -27,7 +27,8 @@ far is 26.7.3. The iPad reading workspace is still undergoing qualification.
   search the book or the book icon for English Wiktionary. BusyBooks asks
   before an online lookup. Copy and system Look Up stay in the iPad edit menu.
   If you see the selection handles without the menu, tap the selected word.
-- Choose **Read Aloud** from More Actions or from the selected-text bar.
+- In the reader, choose **Read Aloud** from the three-dot menu at the far
+  right of the top toolbar or from the selected-text bar.
   Pause, resume or stop from the playback controls. **Voice and Speed**
   uses installed system voices. Start Read Aloud again after leaving the
   app or an interruption.

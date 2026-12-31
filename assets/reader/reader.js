@@ -480,6 +480,25 @@ function reportNavigation() {
     }
     emit('navigation', navigation)
 }
+function fixedPageTextRange(index){
+    const doc=getContents(view).find(part=>part.index===index)?.doc
+    const root=doc?.body??doc?.documentElement
+    if(!root)return null
+    const walker=doc.createTreeWalker(root,NodeFilter.SHOW_TEXT)
+    let first,last
+    for(let node=walker.nextNode();node;node=walker.nextNode()){
+        if(!node.data.trim()||node.parentElement?.closest('style, script, title, desc, defs, [hidden]'))continue
+        if(!doc.body&&!node.parentElement?.closest('text'))continue
+        first??=node
+        last=node
+    }
+    if(!first)return null
+    const range=doc.createRange()
+    // Text endpoints survive a CFI round trip, including a whole-page passage.
+    range.setStart(first,0)
+    range.setEnd(last,last.length)
+    return range
+}
 function reportFixedLocation({index,range}){
     currentRange=range
     if(isComic()){
@@ -488,7 +507,7 @@ function reportFixedLocation({index,range}){
         paintRegions();return
     }
     const progress=view.getProgressOf(index,range),cfi=view.getCFI(index,range)
-    const data={anchor:textAnchor(cfi,index),noText:!range?.toString().trim(),progress:view.getSectionFractions()[index]??0,chapter:progress.tocItem?.label??'',reference:progress.pageItem?.label?`${strings.printPage} ${progress.pageItem.label}`:progress.tocItem?.label??'',text:range?.toString()??'',tocHref:progress.tocItem?.href,tocId:progress.tocItem?.id==null?null:`outline:${progress.tocItem.id}`,printPage:progress.pageItem?.label}
+    const data={anchor:textAnchor(cfi,index),noText:!fixedPageTextRange(index),progress:view.getSectionFractions()[index]??0,chapter:progress.tocItem?.label??'',reference:progress.pageItem?.label?`${strings.printPage} ${progress.pageItem.label}`:progress.tocItem?.label??'',text:range?.toString()??'',tocHref:progress.tocItem?.href,tocId:progress.tocItem?.id==null?null:`outline:${progress.tocItem.id}`,printPage:progress.pageItem?.label}
     reportEpubLocation(data)
 }
 function remember() {
@@ -2124,7 +2143,15 @@ new ResizeObserver(()=>{scheduleSelectionGeometry();if(pdf)schedulePdfResize()})
 function emitPassage(request,ignoreSelection=false){
     if(isComic()){emit('passage',{request,text:'',anchor:location.anchor,reference:location.reference,selected:false});return}
         let passage=ignoreSelection?null:selection
-        if(!passage&&view){const index=view.resolveCFI(location.anchor.cfi)?.index??0;let range=currentRange;if(!range){const doc=getContents(view).find(x=>x.index===index)?.doc;if(doc){range=doc.createRange();range.selectNodeContents(doc.body??doc.documentElement)}}if(range)passage={text:range.toString(),anchor:textAnchor(view.getCFI(index,range),index),reference:location.reference}}
+        if(!passage&&view){
+            const index=fixedLayout?location.anchor?.index??0:view.resolveCFI(location.anchor.cfi)?.index??0
+            let range=fixedLayout?fixedPageTextRange(index):currentRange
+            if(!range&&!fixedLayout){
+                const doc=getContents(view).find(part=>part.index===index)?.doc
+                if(doc){range=doc.createRange();range.selectNodeContents(doc.body??doc.documentElement)}
+            }
+            if(range)passage={text:range.toString(),anchor:textAnchor(view.getCFI(index,range),index),reference:location.reference}
+        }
         if(!passage&&pdf){const index=location.anchor?.page??0,p=pages[index],layer=p?.element.querySelector('.textLayer');if(layer){
             const rect=p.element.getBoundingClientRect(),top=Math.max(rect.top,content.getBoundingClientRect().top),spans=[...layer.querySelectorAll('span')].filter(s=>s.getBoundingClientRect().bottom>=top),text=spans.map(s=>s.textContent).join(' '),boxes=spans.map(s=>s.getBoundingClientRect()).map(r=>[...p.viewport.convertToPdfPoint(r.left-rect.left,r.top-rect.top),...p.viewport.convertToPdfPoint(r.right-rect.left,r.bottom-rect.top)])
             passage={text,anchor:{page:index,segments:[{page:index,boxes,start:0,length:text.length}]},reference:location.reference}

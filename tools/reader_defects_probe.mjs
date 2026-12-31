@@ -98,6 +98,47 @@ for(const format of ['epub','fb2']){
   assert.equal(events.some(e=>e.settled),false,'programmatic return does not open a selection popover')
   if(format==='fb2'){assert.equal(passage.anchor.kind,'fb2');assert.equal(passage.anchor.section,'body:0/part:0')}
 }
+// A fixed-layout location may be a caret or have no range. Narration uses
+// the active page in the spread without replacing that location.
+{
+  const {context,events}=adapter()
+  const caret={toString:()=>''}
+  const title={data:'Image metadata',parentElement:{closest:()=>true}}
+  const page=lines=>{
+    const nodes=[title,...lines.map(data=>({data,length:data.length,parentElement:{closest:()=>null}}))]
+    return {
+      body:{},
+      createTreeWalker(){const entries=nodes.values();return {nextNode:()=>entries.next().value}},
+      createRange(){return {
+        setStart(node,offset){assert.equal(offset,0);this.first=node},
+        setEnd(node,offset){assert.equal(offset,node.length);this.last=node},
+        toString(){return nodes.slice(nodes.indexOf(this.first),nodes.indexOf(this.last)+1).map(node=>node.data).join('')}
+      }}
+    }
+  }
+  const textDocument=page(['Fixed-layout heading\n','A readable caption.'])
+  const imageDocument=page([])
+  Object.assign(context,{caret,NodeFilter:{SHOW_TEXT:4},publication:{
+    isFixedLayout:true,
+    renderer:{getContents:()=>[{doc:textDocument},{doc:imageDocument}]},
+    book:{sections:[{},{}]},
+    getProgressOf:()=>({}),
+    getSectionFractions:()=>[0,.5],
+    getCFI:(index,range)=>`section-${index}-${!range||range===caret?'location':'speech'}`
+  },textDocument,imageDocument})
+  vm.runInContext(`view=publication;fixedLayout={visibleContents:()=>getContents()};
+    fixedContents.set(textDocument,{index:0});fixedContents.set(imageDocument,{index:1});
+    reportFixedLocation({index:0,range:caret});emitPassage(101);
+    reportFixedLocation({index:1,range:null});emitPassage(102)`,context)
+  const [textLocation,imageLocation]=events.filter(e=>e.type==='location')
+  const [textPassage,imagePassage]=events.filter(e=>e.type==='passage')
+  assert.equal(textLocation.anchor.cfi,'section-0-location')
+  assert.equal(textLocation.noText,false)
+  assert.equal(textPassage.anchor.cfi,'section-0-speech')
+  assert.equal(textPassage.text,'Fixed-layout heading\nA readable caption.')
+  assert.equal(imageLocation.noText,true)
+  assert.equal(imagePassage.text,'')
+}
 // A hidden native view may stop display frames. Exercise the actual adapter's
 // pause/drain/resume queue with fresh application-owned controlled objects.
 {

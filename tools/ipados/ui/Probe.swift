@@ -488,9 +488,10 @@ final class Probe: XCTestCase {
     }
     for n in 1...5 {
       for (title, kind) in [(pdf, "pdf"), (comic, "comic")] {
-        XCTAssertTrue(item(title).isHittable)
+        let entry = item(title)
+        XCTAssertTrue(entry.wait(for: \.isHittable, toEqual: true, timeout: 8))
         mark("open \(kind) \(n)")
-        item(title).tap()
+        entry.tap()
         expect("Next Page")
         let page = physicalPage()
         XCTAssertTrue(page.waitForExistence(timeout: 12))
@@ -507,6 +508,7 @@ final class Probe: XCTestCase {
         XCTAssertEqual(page.label, initial)
         mark("close \(kind) \(n)")
         hit("Home")
+        expect("Open Book")
         sleep(2)
         mark("rest \(kind) \(n)")
       }
@@ -1254,6 +1256,9 @@ final class Probe: XCTestCase {
       capture("InstalledFontInReader")
     #else
       app.buttons["Close"].firstMatch.tap()
+      if item("Font family").exists {
+        app.buttons["Close"].firstMatch.tap()
+      }
       expect("Print page")
     #endif
   }
