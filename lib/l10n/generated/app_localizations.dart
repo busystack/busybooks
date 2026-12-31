@@ -1953,7 +1953,7 @@ abstract class AppLocalizations {
   /// No description provided for @lookupExcerpt.
   ///
   /// In en, this message translates to:
-  /// **'Excerpt with up to two senses per section. Language labels describe the terms; they may differ from the book. Definitions are in English. Open the full entry for all languages and senses.'**
+  /// **'Plain-text excerpts from English Wiktionary contributors, CC BY-SA 4.0. Open Full Entry for the original, contributor history and all senses.'**
   String get lookupExcerpt;
 
   /// No description provided for @reflowableDefaults.

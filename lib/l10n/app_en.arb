@@ -316,7 +316,7 @@
   "lookupUnavailable": "Wiktionary is unavailable. Try again later.",
   "lookupInvalid": "Wiktionary returned an unsupported or invalid response. Try again or open the full entry when available.",
   "lookupUnsupported": "This selection or entry cannot be shown as a short definition. Select a word or short phrase (up to 256 characters), or open the full entry when available.",
-  "lookupExcerpt": "Excerpt with up to two senses per section. Language labels describe the terms; they may differ from the book. Definitions are in English. Open the full entry for all languages and senses.",
+  "lookupExcerpt": "Plain-text excerpts from English Wiktionary contributors, CC BY-SA 4.0. Open Full Entry for the original, contributor history and all senses.",
   "reflowableDefaults": "Reflowable Reading Defaults",
   "searchFonts": "Search fonts",
   "installedFonts": "Installed families",

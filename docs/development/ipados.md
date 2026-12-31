@@ -24,8 +24,7 @@ retain access to the original when the provider permits it.
 
 The [adaptive reading workspace](reading-workspace.md) includes
 annotation notes, scoped search and reading appearance. See the
-[reading guide](../../README.md#reading-on-ipad). This is a development build
-with incomplete device qualification. The implicit Flutter engine provides
+[reading guide](../../README.md#reading-on-ipad). The implicit Flutter engine provides
 native Read Aloud, installed font resolution and portable Files transfers.
 CBR, Move Book, iPhone, multiple app windows, cloud sync and distribution
 remain outside this build.

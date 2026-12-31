@@ -316,7 +316,7 @@
   "lookupUnavailable": "Wiktionary ist nicht verfügbar. Versuchen Sie es später erneut.",
   "lookupInvalid": "Wiktionary hat eine nicht unterstützte oder ungültige Antwort geliefert. Versuchen Sie es erneut oder öffnen Sie, falls verfügbar, den vollständigen Eintrag.",
   "lookupUnsupported": "Diese Auswahl oder dieser Eintrag kann nicht als kurze Definition angezeigt werden. Wählen Sie ein Wort oder eine kurze Wortgruppe (bis zu 256 Zeichen) oder öffnen Sie, falls verfügbar, den vollständigen Eintrag.",
-  "lookupExcerpt": "Auszug mit bis zu zwei Bedeutungen pro Abschnitt. Sprachangaben beschreiben die Begriffe und können vom Buch abweichen. Definitionen sind auf Englisch. Der vollständige Eintrag enthält alle Sprachen und Bedeutungen.",
+  "lookupExcerpt": "Klartextauszüge von Mitwirkenden am englischen Wiktionary, CC BY-SA 4.0. Der vollständige Eintrag enthält das Original, die Versionsgeschichte und alle Bedeutungen.",
   "reflowableDefaults": "Standard für anpassbaren Lesetext",
   "searchFonts": "Schriften suchen",
   "installedFonts": "Installierte Schriftfamilien",

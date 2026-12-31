@@ -1018,7 +1018,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get lookupExcerpt =>
-      'Auszug mit bis zu zwei Bedeutungen pro Abschnitt. Sprachangaben beschreiben die Begriffe und können vom Buch abweichen. Definitionen sind auf Englisch. Der vollständige Eintrag enthält alle Sprachen und Bedeutungen.';
+      'Klartextauszüge von Mitwirkenden am englischen Wiktionary, CC BY-SA 4.0. Der vollständige Eintrag enthält das Original, die Versionsgeschichte und alle Bedeutungen.';
 
   @override
   String get reflowableDefaults => 'Standard für anpassbaren Lesetext';
