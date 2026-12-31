@@ -292,17 +292,26 @@ class _ProbeState extends ConsumerState<Probe> with WidgetsBindingObserver {
           record('navigated', [start, anchor]);
           if (options['appearance'] == true) {
             final before = anchor;
-            await reader.setAppearance(
-              book.format == 'pdf' ? {'zoom': '1.5'} : {'color': 'sepia'},
-            );
+            final change = switch (book.format) {
+              'pdf' => {'zoom': '1.5'},
+              _ when reader.appearanceRules.pageColor => {'color': 'sepia'},
+              _ => {'direction': 'rtl'},
+            };
+            await reader.setAppearance(change);
             await pause(600);
             await reader.flush();
+            final setting = change.entries.single;
+            final actual = reader.appearance[setting.key];
+            if (actual != setting.value) {
+              throw StateError('Appearance did not retain ${setting.key}');
+            }
             record('appearance', [
               before,
               anchor,
               reader.appearance['color'],
               reader.appearance['zoom'],
             ]);
+            if (setting.key == 'direction') record('comicDirection', actual);
             await capture('appearance-${name.split('/').last}');
           }
           if (reader.snapshot.failures.isNotEmpty) {

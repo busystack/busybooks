@@ -61,12 +61,11 @@ oldest reader runtime exercised is 26.7.3. Keep capability checks and the
 [Files restrictions](ipados-files.md). Recheck native selection handles,
 accessibility, offline provider access, WebKit process recovery and physical
 input on a signed build. Simulator and controller coverage cannot close
-these gates. Accessibility audits can flag short publication text fragments
-near links as small hit areas. In EPUB Two the trailing period is exposed
-as static text. The adjacent backlink can report itself as unreachable
-to XCTest while a tap at its center navigates correctly. Check the
-identified WebKit node and adjacent link with VoiceOver before classifying
-that finding. Retain the full audit and the unmarked comparison.
+these gates. XCTest can report a small hit area for the static period
+beside the EPUB Two backlink. WebKit may route a nearby touch to that
+link. The audit records the static glyph separately and checks that the
+link remains labeled and opens and returns correctly. Retain the marked
+and unmarked comparisons. VoiceOver traversal requires its own check.
 
 In a scrolling PDF, rotating a zoomed page and choosing Fit page can leave
 the top of that page outside the viewport. Fit changes the page dimensions

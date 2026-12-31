@@ -72,6 +72,13 @@ sentence, drags each endpoint and checks the resulting search query and
 stationary page. Repeat by hand. Custom display tints, wrapped lines and
 alternate fonts can invalidate the locator.
 
+`testAccess` and `testAccessControl` audit the marked and unmarked EPUB
+fixture. Each opens the native backlink and returns to the previous passage.
+The audit logs the hit-region exception for the separate static period
+immediately beside that link. It checks the publication subtree, glyph label
+and frame before applying the exception. Findings on actionable controls and
+other audit categories still fail. Record VoiceOver traversal separately.
+
 `testSystemCopy` requires the native Copy action after one long press.
 `testSelectionMenuRecovery` checks the case where the selection remains
 active without the edit menu. It taps the selected word once, checks for
