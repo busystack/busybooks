@@ -29,11 +29,19 @@ jobs:
           channel: stable
           flutter-version: '3.50.4'
           cache: false
+      - name: Select Xcode 27.3 when installed
+        run: |
+          for xcode in /Applications/Xcode_27.3*.app; do
+            if [[ -d "$xcode/Contents/Developer" ]]; then
+              printf 'DEVELOPER_DIR=%s\n' "$xcode/Contents/Developer" >> "$GITHUB_ENV"
+              break
+            fi
+          done
       - name: Verify toolchain, dependencies and generated localizations
         run: |
           xcodebuild -version
           xcodebuild -version -sdk iphoneos SDKVersion
-          python3 tools/release_metadata.py --toolchain
+          python3 -c 'import json; from tools.release_metadata import toolchain, versions; versions(); print(json.dumps(toolchain(), indent=2))'
           python3 tools/qualification_output.py --check
           flutter pub get --enforce-lockfile
           flutter gen-l10n
