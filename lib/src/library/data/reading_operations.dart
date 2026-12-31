@@ -43,6 +43,8 @@ extension ReadingOperations on ReadingDataStore {
   }) => execute(
     CreateBackup(path, preferences: preferences, overwrite: overwrite),
   );
+  Future<void> validateBackup(String path) => execute(ValidateBackup(path));
+
   Future<void> restore(String path) async {
     await execute(RestoreBackup(path));
   }

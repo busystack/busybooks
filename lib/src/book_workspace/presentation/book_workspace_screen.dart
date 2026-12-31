@@ -337,6 +337,12 @@ class _BookWorkspaceScreenState extends ConsumerState<BookWorkspaceScreen> {
                     BusyBooksCommandIds.addRegion,
                     icon: BusyBooksGlyphs.selectAll,
                   ),
+                if (commands[BusyBooksCommandIds.readAloud]?.visible() == true)
+                  commands.menuItem(
+                    c,
+                    BusyBooksCommandIds.readAloud,
+                    icon: BusyBooksGlyphs.play,
+                  ),
                 for (final id in sidebarCommands.keys)
                   if (commands[id]!.visible()) commands.menuItem(c, id),
                 const PopupMenuDivider(),
@@ -351,6 +357,12 @@ class _BookWorkspaceScreenState extends ConsumerState<BookWorkspaceScreen> {
                   BusyBooksCommandIds.open,
                   icon: BusyBooksGlyphs.documentOpen,
                 ),
+                if (commands[BusyBooksCommandIds.export]?.visible() == true)
+                  commands.menuItem(
+                    c,
+                    BusyBooksCommandIds.export,
+                    icon: BusyBooksGlyphs.save,
+                  ),
                 commands.menuItem(c, BusyBooksCommandIds.locateBook),
               ],
               onSelected: commands.execute,
@@ -681,6 +693,7 @@ class _SelectionBar extends StatelessWidget {
     final highlight = commands[BusyBooksCommandIds.highlight]!;
     final search = commands[BusyBooksCommandIds.searchSelection]!;
     final lookup = commands[BusyBooksCommandIds.dictionary]!;
+    final speech = commands[BusyBooksCommandIds.readAloud];
     // WebKit owns Copy and Look Up. Keep our online dictionary distinct.
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -717,6 +730,14 @@ class _SelectionBar extends StatelessWidget {
                 onPressed: search.canExecute
                     ? () =>
                           commands.execute(BusyBooksCommandIds.searchSelection)
+                    : null,
+              ),
+            if (speech?.visible() == true)
+              BusyBooksHeaderIconButton(
+                tooltip: speech!.label(context),
+                icon: BusyBooksGlyphs.play,
+                onPressed: speech.canExecute
+                    ? () => commands.execute(BusyBooksCommandIds.readAloud)
                     : null,
               ),
             if (lookup.visible())

@@ -8,7 +8,7 @@ part 'linux_atomic_file_api.dart';
 /// Both native implementations return errno on failure, null on success.
 /// Do not emulate exclusive creation with a separate existence check.
 abstract interface class PosixAtomicFileApi {
-  static final PosixAtomicFileApi instance = Platform.isMacOS
+  static final PosixAtomicFileApi instance = Platform.isMacOS || Platform.isIOS
       ? _MacAtomicFileApi()
       : LinuxAtomicFileApi.instance;
   static const fileExistsError = 17;

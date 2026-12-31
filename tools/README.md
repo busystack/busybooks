@@ -60,6 +60,17 @@ returns to page 1 and checks the saved location after a cold launch.
 `testSearch` verifies the spacing between headings and paragraphs in both
 chapter excerpts after cancelling a superseded query.
 
+Use `testReadAloudLifecycle` for playback controls, voices and scene
+deactivation, and `testInstalledFontChooser` for installed font search and
+preview. The simulator variant also applies Georgia to the disposable EPUB.
+The Files cancellation tests keep their output private. For the simulator
+portability checks, create a backup on Linux with a collection named
+**Portable Linux**, place it in BB3-Tests as `BB3-portable.busybooks`, and
+run `testReadingDataPortability` before `testBackupDestinationConflict`.
+Copy the resulting archive back to a separate Linux profile and restore it.
+Run `testCancelPortableRestoreAtConfirmation` separately to exercise the
+confirmation dialog without restoring again.
+
 The UI runner keeps the build directory, log, result bundle and exported
 attachments together. The PDF check reads the physical page footer, selected
 thumbnail and visible heading via Vision after cropping out the sidebar.

@@ -4,6 +4,7 @@ import 'package:busybooks/src/app/app_settings.dart';
 import 'package:busybooks/src/book_workspace/application/book_sidebar_controller.dart';
 import 'package:busybooks/src/library/data/library_store.dart';
 import 'package:busybooks/src/reading/application/reader_controller.dart';
+import 'package:busybooks/src/platform/speech_service.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -12,6 +13,32 @@ import '../support/annotation_store_gate.dart';
 import '../support/reader_fixture.dart';
 
 void main() {
+  test(
+    'iPad reader closure stops an utterance and ignores late completion',
+    () async {
+      final speech = FixtureSpeech();
+      final f = await ReaderFixture.create('text.pdf', speech: speech);
+      addTearDown(f.dispose);
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final narration = f.container.read(narrationControllerProvider.notifier);
+      await narration.start(
+        passage: {'text': 'Read on iPad'},
+        continueReading: true,
+      );
+      final id = speech.current;
+      await f.reader.close();
+      expect(speech.calls.where((call) => call.action == 'stop'), hasLength(1));
+      speech.finish(utterance: id, reason: SpeechEnd.completed);
+      await Future<void>.delayed(Duration.zero);
+      expect(f.container.read(narrationControllerProvider).active, isFalse);
+      expect(
+        speech.calls.where((call) => call.action == 'speak'),
+        hasLength(1),
+      );
+    },
+  );
+
   test(
     'temporary navigation preserves the stored sidebar across width changes',
     () async {

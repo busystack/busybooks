@@ -113,6 +113,7 @@ private final class ReaderPane: NSObject, FlutterPlatformView {
 /// each open. Neither a replaced view nor its pending tasks can publish events.
 final class ReaderHost: NSObject, FlutterPlatformViewFactory, WKNavigationDelegate, WKScriptMessageHandler {
   private let channel: FlutterMethodChannel
+  private let publicationClosed: () -> Void
   private weak var container: RegionKeyContainer?
   private var web: WKWebView?
   private weak var selectionRelease: SelectionReleaseObserver?
@@ -128,7 +129,8 @@ final class ReaderHost: NSObject, FlutterPlatformViewFactory, WKNavigationDelega
   private let io = DispatchQueue(label: "io.busystack.busybooks.publication", qos: .userInitiated)
   private static let frameLimit = 1024 * 1024
 
-  init(registrar: FlutterPluginRegistrar) {
+  init(registrar: FlutterPluginRegistrar, publicationClosed: @escaping () -> Void = {}) {
+    self.publicationClosed = publicationClosed
     let name = "io.busystack.busybooks/reader"
     channel = FlutterMethodChannel(name: name, binaryMessenger: registrar.messenger())
     super.init()
@@ -378,6 +380,7 @@ final class ReaderHost: NSObject, FlutterPlatformViewFactory, WKNavigationDelega
     container?.finish()
     let reply = opening
     opening = nil
+    if session != nil { publicationClosed() }
     session = nil
     endpoint = nil
     documentStarted = false

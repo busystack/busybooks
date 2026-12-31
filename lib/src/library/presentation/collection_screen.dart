@@ -638,8 +638,10 @@ class _BookMenu extends ConsumerWidget {
       tooltip: l.moreActions,
       icon: BusyBooksGlyphs.menuVertical,
       itemBuilder: (_) => [
-        if (known && isIPad)
+        if (known && isIPad) ...[
           BusyBooksPopupMenuItem(value: 'locate', label: l.locateBook),
+          BusyBooksPopupMenuItem(value: 'markdown', label: l.exportAnnotations),
+        ],
         if (known && hasDesktopHost) ...[
           BusyBooksPopupMenuItem(value: 'annotations', label: l.annotations),
           BusyBooksPopupMenuItem(value: 'move', label: l.moveBook),

@@ -433,8 +433,13 @@ void main() {
         await pumpUntilWorker(tester, () => home.evaluate().isNotEmpty);
         router.go('/settings?page=reading');
         await tester.pumpAndSettle();
-        expect(find.text('Application appearance'), findsOneWidget);
-        expect(find.text('Reading'), findsNothing);
+        expect(find.text('Font family'), findsOneWidget);
+        router.go('/');
+        await tester.pumpAndSettle();
+        router.go('/settings?page=data');
+        await tester.pumpAndSettle();
+        expect(find.text('Back Up Reading Data'), findsOneWidget);
+        expect(find.text('Restore Backup'), findsOneWidget);
         for (var i = 0; i < 3; i++) {
           for (final state in [
             AppLifecycleState.inactive,

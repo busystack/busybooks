@@ -175,4 +175,11 @@ function controlledAdapter(){
  assert(f.events.some(event=>event.type==='appearanceResult'&&event.request===86&&event.cancelled),'the superseded old request cannot report success')
  assert(f.events.some(event=>event.type==='appearanceResult'&&event.request===87&&!event.message),'the current request succeeds')
 }
+{
+ const f=controlledAdapter()
+ await f.run(`dispatch({action:'appearance',request:90,value:{font:{family:'Georgia'},resolvedFont:{family:'Georgia',faces:[],cssFamily:true}}})`)
+ assert.equal(f.family(),'"Georgia", serif','verified CSS family reaches the publication frame')
+ assert.equal(f.publication.fonts.size,0,'CSS fallback uses no downloaded or substituted FontFace')
+ assert.equal(f.run('location.anchor.cfi'),'saved','verified CSS family preserves the passage')
+}
 console.log(JSON.stringify({status:'passed',scope:'Typography data/CSS, fresh VM owned FontFace/FontFaceSet fixtures for delayed-load, post-style cancellation, navigation and reverse-order rollback ownership; native glyph rendering and observed overlaps verified separately'}))

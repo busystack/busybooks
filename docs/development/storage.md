@@ -273,6 +273,15 @@ collections. Older backup schemas are rejected without conversion. Incoming
 locations become unverified; foreign paths are never created. A committed
 settings replay is acknowledged only after settings publication succeeds.
 
+On iPad, the application generates backups and Markdown in private staging
+before presenting the [Files copy export picker](https://developer.apple.com/documentation/uikit/uidocumentpickerviewcontroller/init(forexporting:ascopy:)).
+For restore it opens a scoped Files URL, coordinates a bounded copy to private
+staging and releases the scope. The worker checks the staged archive before
+confirmation and validates it again before committing. The app removes staging
+after completion, cancellation or failure. A new process clears any abandoned
+transfers the next time it opens the transfer workflow. Foreign book locations
+follow the usual **Locate Book** identity check.
+
 Reading appearance's `font` field accepts the existing generic strings and bounded
 literal family identities (`{"family":"…"}`); existing named strings normalize
 without losing their names. Book validation, settings normalization and backup

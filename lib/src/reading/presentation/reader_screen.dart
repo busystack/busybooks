@@ -572,7 +572,7 @@ class _ReadingContentState extends ConsumerState<ReadingContent> {
               ],
             ),
           ),
-          if (hasDesktopHost) const _PlaybackBar(),
+          const _PlaybackBar(),
         ],
       ),
     );

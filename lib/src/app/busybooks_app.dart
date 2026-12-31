@@ -380,8 +380,9 @@ class _BusyBooksAppState extends ConsumerState<BusyBooksApp> {
         }
       },
       BusyBooksCommandIds.dictionary: () => dictionary(context, ref),
-      BusyBooksCommandIds.readAloud: () =>
-          ref.read(narrationControllerProvider.notifier).start(),
+      BusyBooksCommandIds.readAloud: () => ref
+          .read(narrationControllerProvider.notifier)
+          .start(passage: reader.controls.captureSelection()?.passage),
       BusyBooksCommandIds.next: () => reader.send('next'),
       BusyBooksCommandIds.previous: () => reader.send('previous'),
       BusyBooksCommandIds.back: () => reader.send('back'),
@@ -422,6 +423,8 @@ class _BusyBooksAppState extends ConsumerState<BusyBooksApp> {
         BusyBooksCommandIds.previousResult,
         BusyBooksCommandIds.bookmark,
         BusyBooksCommandIds.highlight,
+        BusyBooksCommandIds.readAloud,
+        BusyBooksCommandIds.export,
         BusyBooksCommandIds.addRegion,
         BusyBooksCommandIds.dictionary,
         BusyBooksCommandIds.appearance,

@@ -32,7 +32,7 @@ void main() {
       final service = SpeechService(channel: channel);
       addTearDown(service.dispose);
       final received = service.events.toList();
-      expect(await service.voices(), ['Voice A']);
+      expect(await service.voices(), [(id: 'Voice A', label: 'Voice A')]);
       await service.speak(
         utterance: 12,
         text: 'A quiet library',
@@ -63,6 +63,33 @@ void main() {
         'pause',
         'resume',
         'stop',
+      ]);
+    },
+  );
+
+  test(
+    'Apple voice labels are independent of persistent identifiers',
+    () async {
+      messenger.setMockMethodCallHandler(
+        channel,
+        (_) async => [
+          {
+            'id': 'voice.en-GB.1',
+            'name': 'Samantha',
+            'language': 'English (UK)',
+          },
+          {
+            'id': 'voice.en-US.2',
+            'name': 'Samantha',
+            'language': 'English (US)',
+          },
+        ],
+      );
+      final service = SpeechService(channel: channel);
+      addTearDown(service.dispose);
+      expect(await service.voices(), [
+        (id: 'voice.en-GB.1', label: 'Samantha · English (UK)'),
+        (id: 'voice.en-US.2', label: 'Samantha · English (US)'),
       ]);
     },
   );

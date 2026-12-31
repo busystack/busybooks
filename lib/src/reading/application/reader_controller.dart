@@ -109,13 +109,8 @@ class ReaderController extends Notifier<ReaderState>
     ),
     pendingViewport: () => _surface.pendingViewport,
     enqueue: _transport.enqueue,
-    readAloud: (passage) => isIPad
-        ? Future<void>.error(
-            UnsupportedError('Read aloud is unavailable on iPad'),
-          )
-        : ref
-              .read(narrationControllerProvider.notifier)
-              .start(passage: passage),
+    readAloud: (passage) =>
+        ref.read(narrationControllerProvider.notifier).start(passage: passage),
     selectTextLabel: () => _labels.selectText,
   );
 
@@ -213,9 +208,7 @@ class ReaderController extends Notifier<ReaderState>
       return;
     }
     final session = _session, visible = _routeVisible;
-    if (!isIPad) {
-      await ref.read(narrationControllerProvider.notifier).stop();
-    }
+    await ref.read(narrationControllerProvider.notifier).stop();
     _styles.invalidate();
     if (state.ready) await send('cancelAppearance');
     await _transport.settled;
@@ -517,9 +510,7 @@ class ReaderController extends Notifier<ReaderState>
       if (!ownedOpening()) return;
       await _original.stop();
       if (!ownedOpening()) return;
-      if (!isIPad) {
-        await ref.read(narrationControllerProvider.notifier).stop();
-      }
+      await ref.read(narrationControllerProvider.notifier).stop();
       if (!ownedOpening()) return;
       _search.invalidate();
       _revealOnLocation = false;
@@ -877,9 +868,7 @@ class ReaderController extends Notifier<ReaderState>
         if (_suspended || state.error != null) return;
         _recordLocation(event);
       case 'navigationJump':
-        if (!isIPad) {
-          await ref.read(narrationControllerProvider.notifier).stop();
-        }
+        await ref.read(narrationControllerProvider.notifier).stop();
       case 'navigation':
         state = state.copy(navigation: ReaderNavigation.fromEvent(event));
       case 'pageText':
@@ -940,6 +929,9 @@ class ReaderController extends Notifier<ReaderState>
           'BusyBooks reader diagnostic [${state.bookId}/$_session/${event['stage']}]: ${event['message']}',
         );
       case 'error':
+        if (ref.read(narrationControllerProvider).active) {
+          unawaited(ref.read(narrationControllerProvider.notifier).stop());
+        }
         if (_recoveringFromError(event)) return;
     }
     if (ref.mounted && event['session'] == _session) events.add(event);
@@ -983,7 +975,7 @@ class ReaderController extends Notifier<ReaderState>
     }.contains(action);
     if ((navigation || action == 'focus') && !interactive) return;
     if (action == 'search' && !canSearch) return;
-    if (!isIPad && navigation && ref.read(narrationControllerProvider).active) {
+    if (navigation && ref.read(narrationControllerProvider).active) {
       await ref.read(narrationControllerProvider.notifier).stop();
     }
     if (!current()) return;
@@ -1145,7 +1137,7 @@ class ReaderController extends Notifier<ReaderState>
     if (state.bookId != bookId || !interactive) return;
     final session = _session;
     if (!await _dismissForSidebar() || !ref.mounted) return;
-    if (!isIPad && ref.read(narrationControllerProvider).active) {
+    if (ref.read(narrationControllerProvider).active) {
       await ref.read(narrationControllerProvider.notifier).stop();
     }
     if (session != _session || state.bookId != bookId) return;
@@ -1190,7 +1182,7 @@ class ReaderController extends Notifier<ReaderState>
     final session = _session, revision = _search.revision;
     final match = state.matches[index];
     if (!await _dismissForSidebar() || !ref.mounted) return;
-    if (!isIPad && ref.read(narrationControllerProvider).active) {
+    if (ref.read(narrationControllerProvider).active) {
       await ref.read(narrationControllerProvider.notifier).stop();
     }
     if (!ref.mounted ||
@@ -1340,9 +1332,7 @@ class ReaderController extends Notifier<ReaderState>
     }
     requestThumbnailWindow(const []);
     _startupTimer?.cancel();
-    if (!isIPad) {
-      await ref.read(narrationControllerProvider.notifier).stop();
-    }
+    await ref.read(narrationControllerProvider.notifier).stop();
     if (!ownsClosing()) return;
     try {
       await _drainRenderer(ownsClosing);

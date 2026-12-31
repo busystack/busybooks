@@ -488,7 +488,7 @@ function reportFixedLocation({index,range}){
         paintRegions();return
     }
     const progress=view.getProgressOf(index,range),cfi=view.getCFI(index,range)
-    const data={anchor:textAnchor(cfi,index),progress:view.getSectionFractions()[index]??0,chapter:progress.tocItem?.label??'',reference:progress.pageItem?.label?`${strings.printPage} ${progress.pageItem.label}`:progress.tocItem?.label??'',text:range?.toString()??'',tocHref:progress.tocItem?.href,tocId:progress.tocItem?.id==null?null:`outline:${progress.tocItem.id}`,printPage:progress.pageItem?.label}
+    const data={anchor:textAnchor(cfi,index),noText:!range?.toString().trim(),progress:view.getSectionFractions()[index]??0,chapter:progress.tocItem?.label??'',reference:progress.pageItem?.label?`${strings.printPage} ${progress.pageItem.label}`:progress.tocItem?.label??'',text:range?.toString()??'',tocHref:progress.tocItem?.href,tocId:progress.tocItem?.id==null?null:`outline:${progress.tocItem.id}`,printPage:progress.pageItem?.label}
     reportEpubLocation(data)
 }
 function remember() {
@@ -2128,7 +2128,7 @@ function emitPassage(request,ignoreSelection=false){
         if(!passage&&pdf){const index=location.anchor?.page??0,p=pages[index],layer=p?.element.querySelector('.textLayer');if(layer){
             const rect=p.element.getBoundingClientRect(),top=Math.max(rect.top,content.getBoundingClientRect().top),spans=[...layer.querySelectorAll('span')].filter(s=>s.getBoundingClientRect().bottom>=top),text=spans.map(s=>s.textContent).join(' '),boxes=spans.map(s=>s.getBoundingClientRect()).map(r=>[...p.viewport.convertToPdfPoint(r.left-rect.left,r.top-rect.top),...p.viewport.convertToPdfPoint(r.right-rect.left,r.bottom-rect.top)])
             passage={text,anchor:{page:index,segments:[{page:index,boxes,start:0,length:text.length}]},reference:location.reference}
-        }}
+        }else if(p?.text){passage={text:p.text,anchor:location.anchor,reference:location.reference}}}
     emit('passage',{...(passage??{text:location.text??'',anchor:location.anchor,reference:location.reference}),request,selected:!ignoreSelection&&selection!=null})
 }
 function queueNavigation(operation){

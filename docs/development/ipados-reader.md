@@ -286,6 +286,6 @@ before packaging any new native code.
 
 [Files integration](ipados-files.md) supplies the production route, document
 authorization and handoff to the same worker. The private fixture target
-remains isolated. Keep external writes, speech and system font discovery
-gated until their own qualification. Recheck older
+remains isolated. See the [foreground speech](ipados.md#foreground-read-aloud)
+and [installed font](typography.md#discovery-resolution-and-preview) integration. Recheck older
 WebKit runtimes and memory on longer real-world books before shipping.

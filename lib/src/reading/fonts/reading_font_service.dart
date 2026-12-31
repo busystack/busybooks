@@ -145,7 +145,8 @@ class ReadingFontService {
       final faces = rawFaces
           .map((f) => LocalFontFace.fromJson(f as Map))
           .toList();
-      if (faces.isEmpty || faces.length > 18) {
+      final cssFamily = result['cssFamily'] == true;
+      if ((faces.isEmpty && !cssFamily) || faces.length > 18) {
         throw const FormatException('Incomplete resolved font');
       }
       return FontResolution(
@@ -153,6 +154,7 @@ class ReadingFontService {
         availability: FontAvailability.available,
         family: result['family'] as String,
         faces: faces,
+        cssFamily: cssFamily,
       );
     } on Exception {
       return _fallback(choice, FontAvailability.unavailable);
@@ -170,6 +172,7 @@ class ReadingFontService {
         availability: availability,
         family: fallback.family,
         faces: fallback.faces,
+        cssFamily: fallback.cssFamily,
       );
     }
     return FontResolution(
@@ -199,7 +202,9 @@ class ReadingFontService {
     int weight = 400,
     double line = 1.5,
   }) async {
-    if (resolved.faces.isEmpty) throw StateError('Font preview is unavailable');
+    if (resolved.faces.isEmpty && !resolved.cssFamily) {
+      throw StateError('Font preview is unavailable');
+    }
     // Resolve the effective family, including generic categories, identically
     // in the native sample and the publication's private local() FontFaces.
     final bytes = await _channel.invokeMethod<Uint8List>('preview', {

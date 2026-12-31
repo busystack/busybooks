@@ -229,7 +229,7 @@ final class Documents: NSObject, UIDocumentPickerDelegate, UIAdaptivePresentatio
   static let shared = Documents()
   weak var scene: UIWindowScene?
   private var channel: FlutterMethodChannel?
-  private var pending: FlutterResult?
+  private var pending: (([URL]) -> Void)?
   private weak var picker: UIDocumentPickerViewController?
   private var incoming = [URL]()
   private var ready = false
@@ -284,6 +284,66 @@ final class Documents: NSObject, UIDocumentPickerDelegate, UIAdaptivePresentatio
     bridge.setMethodCallHandler(handle)
   }
 
+  private var transfers: URL?
+
+  private func transferDirectory() throws -> URL {
+    let files = FileManager.default
+    if transfers == nil {
+      let support = try files.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                  appropriateFor: nil, create: true)
+      var root = support.appendingPathComponent("cache/reading-transfers", isDirectory: true)
+      if files.fileExists(atPath: root.path) { try files.removeItem(at: root) }
+      try files.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+      var options = URLResourceValues()
+      options.isExcludedFromBackup = true
+      try root.setResourceValues(options)
+      transfers = root.resolvingSymlinksInPath()
+    }
+    let directory = transfers!.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try files.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+    return directory
+  }
+
+  private func transferLocation(_ path: String) throws -> URL {
+    let url = URL(fileURLWithPath: path).resolvingSymlinksInPath()
+    guard let transfers, url.deletingLastPathComponent().path == transfers.path,
+          UUID(uuidString: url.lastPathComponent) != nil,
+          try url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true
+    else { throw DocumentFailure.denied }
+    return url
+  }
+
+  static func stageBackup(_ source: URL, to target: URL) throws {
+    try DocumentRead.requireLiveLocation(source)
+    guard source.pathExtension.lowercased() == "busybooks" else { throw DocumentFailure.unsupported }
+    guard source.startAccessingSecurityScopedResource() else { throw DocumentFailure.denied }
+    defer { source.stopAccessingSecurityScopedResource() }
+    var error: NSError?
+    var outcome: Result<String, Error>?
+    NSFileCoordinator().coordinate(readingItemAt: source, options: [], error: &error) { item in
+      // Reserve room for ZIP framing beyond the portable manifest limit.
+      outcome = Result { try DocumentRead().stream(item, to: target, limit: 130 << 20) }
+    }
+    if let error { throw error }
+    guard let outcome else { throw DocumentFailure.storage }
+    _ = try outcome.get()
+  }
+
+  private func present(_ view: UIDocumentPickerViewController, result: @escaping FlutterResult,
+                       completion: @escaping ([URL]) -> Void) {
+    guard pending == nil, let scene, scene.activationState == .foregroundActive,
+          let root = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController,
+          root.viewIfLoaded?.window != nil, root.presentedViewController == nil else {
+      result(DocumentFailure.storage.channelError)
+      return
+    }
+    pending = completion
+    picker = view
+    view.delegate = self
+    view.presentationController?.delegate = self
+    root.present(view, animated: true)
+  }
+
   private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     let args = call.arguments as? [String: Any]
     let token = args?["token"] as? String
@@ -293,12 +353,6 @@ final class Documents: NSObject, UIDocumentPickerDelegate, UIAdaptivePresentatio
       if incoming.isEmpty { result([]) }
       else { authorize([incoming.removeFirst()], result: result) }
     case "pick":
-      guard pending == nil, let scene, scene.activationState == .foregroundActive,
-            let root = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController,
-            root.viewIfLoaded?.window != nil, root.presentedViewController == nil else {
-        result(DocumentFailure.storage.channelError)
-        return
-      }
       // Files labels .fb2.zip as ZIP. Allow it only in this picker and
       // enforce the full compound suffix before creating any grant.
       let types: [UTType] = [.pdf, .epub, .zip] + ["fb2", "fbz", "cbz"].compactMap {
@@ -306,11 +360,43 @@ final class Documents: NSObject, UIDocumentPickerDelegate, UIAdaptivePresentatio
       }
       let view = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: false)
       view.allowsMultipleSelection = call.arguments as? Bool == true
-      pending = result
-      picker = view
-      view.delegate = self
-      view.presentationController?.delegate = self
-      root.present(view, animated: true)
+      present(view, result: result) { urls in
+        if urls.isEmpty { result([]) } else { self.authorize(urls, result: result) }
+      }
+    case "transferDirectory":
+      do { result(try transferDirectory().path) }
+      catch { result(DocumentFailure.classify(error).channelError) }
+    case "importBackup":
+      do {
+        guard let path = call.arguments as? String else { throw DocumentFailure.denied }
+        let directory = try transferLocation(path)
+        let target = directory.appendingPathComponent("BusyBooks.busybooks")
+        let type = UTType(exportedAs: "io.busystack.busybooks.backup", conformingTo: .zip)
+        let view = UIDocumentPickerViewController(forOpeningContentTypes: [type], asCopy: false)
+        present(view, result: result) { urls in
+          guard let source = urls.first else { result(nil); return }
+          self.work.async {
+            let outcome = Result { try Self.stageBackup(source, to: target) }
+            DispatchQueue.main.async {
+              switch outcome {
+              case .success: result(target.path)
+              case .failure(let error): result(DocumentFailure.classify(error).channelError)
+              }
+            }
+          }
+        }
+      } catch { result(DocumentFailure.classify(error).channelError) }
+    case "exportReadingData":
+      do {
+        guard let path = call.arguments as? String else { throw DocumentFailure.denied }
+        let url = URL(fileURLWithPath: path)
+        _ = try transferLocation(url.deletingLastPathComponent().path)
+        let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+        guard ["busybooks", "md"].contains(url.pathExtension), values.isRegularFile == true,
+              values.isSymbolicLink == false else { throw DocumentFailure.denied }
+        let view = UIDocumentPickerViewController(forExporting: [url], asCopy: true)
+        present(view, result: result) { result(!$0.isEmpty) }
+      } catch { result(DocumentFailure.classify(error).channelError) }
     case "cancel":
       if let token {
         reads.removeValue(forKey: token)?.stop()
@@ -359,7 +445,7 @@ final class Documents: NSObject, UIDocumentPickerDelegate, UIAdaptivePresentatio
     guard let callback = pending else { return }
     pending = nil
     picker = nil
-    if urls.isEmpty { callback([]) } else { authorize(urls, result: callback) }
+    callback(urls)
   }
 
   func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {

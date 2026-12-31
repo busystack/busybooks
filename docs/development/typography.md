@@ -38,7 +38,7 @@ book values. Missing fields inherit the appropriate profile defaults.
 ## Discovery, resolution and preview
 
 `ReadingFontService` separates catalogue, resolution and preview requests. Native
-channels are registered on **both** Flutter engines. Dart containers/caches are
+channels are registered on the supported Flutter engines, including the implicit iPad engine. Dart containers/caches are
 not assumed to be shared; the native catalogue is process-owned, cached for one
 minute and serialized/coalesced across engines. Dart also coalesces concurrent
 loads. Refresh explicitly rebuilds the catalogue; stale replies cannot replace a
@@ -68,8 +68,18 @@ faces; similar display names are not merged. Matching faces provide
 A joined worker owns COM/DirectWrite/Direct2D/WIC resources; replies return to the
 Flutter platform thread through an owned message window. No downloader is used.
 
-The sample is a bounded native PNG: Pango/Cairo on Linux, DirectWrite/Direct2D/WIC
-on Windows. Application labels keep the existing interface typeface. The sample
+iPadOS enumerates Core Text families and resolves installed UIKit faces.
+The catalogue probes each candidate in a nonpersistent WKWebView and a blob
+frame. The probe attempts `FontFace.load()`, draws glyphs, compares advances
+to Core Text and renders with two distinct fallback stacks to detect
+substitution. Families that WebKit draws by name can use a quoted CSS
+family when private aliases fail. Generic CSS families remain available
+independently of discovery. UIKit renders the PNG preview from the resolved
+family and style. See [Core Text font enumeration](https://developer.apple.com/documentation/coretext/ctfontmanagercopyavailablefontfamilynames())
+and the [CSS Font Loading API](https://developer.mozilla.org/en-US/docs/Web/API/CSS_Font_Loading_API).
+
+The sample is a bounded native PNG. Linux uses Pango/Cairo, Windows uses
+DirectWrite/Direct2D/WIC, and iPadOS uses UIKit. Application labels keep the existing interface typeface. The sample
 uses the resolved local family, short localized prose/digits/punctuation and
 separate body-weight, relative-bold and italic lines, with bounded size/spacing. It does not
 rely on Flutter's preferred `fontFamily` to establish availability. PNG bytes are

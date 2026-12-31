@@ -51,7 +51,12 @@ IconData _settingsPageIcon(SettingsPage page) => switch (page) {
 class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   List<SettingsPage> get _pages => hasDesktopHost
       ? SettingsPage.values
-      : const [SettingsPage.general, SettingsPage.accessibility];
+      : const [
+          SettingsPage.general,
+          SettingsPage.reading,
+          SettingsPage.accessibility,
+          SettingsPage.data,
+        ];
   late SettingsPage _page = _pages.contains(widget.initialPage)
       ? widget.initialPage
       : SettingsPage.general;

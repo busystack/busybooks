@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:busybooks/src/library/data/backup_snapshot.dart';
 import 'package:busybooks/src/library/data/document_access.dart';
@@ -9,6 +8,8 @@ import 'package:busybooks/src/library/data/library_store.dart';
 import 'package:busybooks/src/library/data/publication_descriptor.dart';
 import 'package:busybooks/src/workspace/workspace_model.dart';
 import 'package:crypto/crypto.dart';
+import 'package:busybooks/src/platform/ipad_documents.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
@@ -52,6 +53,48 @@ final class _Provider implements DocumentAccess {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('private transfer staging is cleaned after picker cancellation and disk failures', () async {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    const channel = MethodChannel('io.busystack.busybooks/documents');
+    final parent = await Directory.systemTemp.createTemp(
+      'busybooks-transfer-test-',
+    );
+    addTearDown(() => parent.delete(recursive: true));
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      switch (call.method) {
+        case 'transferDirectory':
+          return (await parent.createTemp()).path;
+        case 'importBackup':
+          return null;
+        case 'exportReadingData':
+          throw PlatformException(code: 'diskFull');
+      }
+      fail('Unexpected method ${call.method}');
+    });
+    final files = IPadDocuments.instance;
+    expect(await files.transfer(files.importBackup), isNull);
+    expect(parent.listSync(), isEmpty);
+    await expectLater(
+      files.transfer((directory) async {
+        final file = await File(p.join(directory, 'BusyBooks.busybooks'))
+            .writeAsString('data');
+        return files.exportReadingData(file.path);
+      }),
+      throwsA(
+        isA<OperationFailure>().having(
+          (error) => error.kind,
+          'kind',
+          FailureKind.diskFull,
+        ),
+      ),
+    );
+    expect(parent.listSync(), isEmpty);
+  });
+
   late Directory root;
   late _Provider provider;
   late ReadingDataStore store;

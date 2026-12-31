@@ -22,6 +22,10 @@ export function localSources(face){
 const fonts=new WeakMap()
 const preparedFonts=new WeakMap()
 export function createLocalFont(resolution){
+    if(resolution?.cssFamily===true){
+        const family=resolution.family
+        return {family:['serif','sans-serif','monospace'].includes(family)?family:cssString(family)+', serif',faces:[]}
+    }
     if(!resolution?.faces?.length)return {family:'serif',faces:[]}
     if(!validFamily(resolution.family)||resolution.faces.length>18)throw Error('Invalid resolved font')
     const alias='busybooks-local-'+Array.from(crypto.getRandomValues(new Uint32Array(4)),n=>n.toString(16)).join('-')
@@ -41,7 +45,7 @@ export function prepareLocalFont(doc,font){
     let prepared=preparedFonts.get(doc)
     if(!prepared){prepared=new WeakMap();preparedFonts.set(doc,prepared)}
     if(prepared.has(font))return prepared.get(font).ready
-    const faces=font.faces.map(f=>new FontFace(f.name,f.source,f.descriptors))
+    const faces=font.faces.map(f=>new (doc.defaultView?.FontFace??FontFace)(f.name,f.source,f.descriptors))
     const entry={faces,loaded:false,ready:null}
     // Load without removing the visible family or publishing the candidate.
     // A cancelled load must leave both its pixels and FontFaceSet intact.

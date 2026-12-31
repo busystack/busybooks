@@ -93,14 +93,17 @@ class FontResolution {
     required this.availability,
     required this.family,
     required this.faces,
+    this.cssFamily = false,
   });
   final FontChoice choice;
   final FontAvailability availability;
   final String family;
   final List<LocalFontFace> faces;
+  final bool cssFamily;
   Map<String, dynamic> toJson() => {
     'family': family,
     'faces': faces.map((f) => f.toJson()).toList(),
+    if (cssFamily) 'cssFamily': true,
   };
 }
 

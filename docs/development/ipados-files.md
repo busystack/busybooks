@@ -29,8 +29,10 @@ the original, even if the app still has rendering resources.
 - Search on Home can find stored notes and bookmarks without the original.
   Select **Locate Book** to restore access for reading. A move does not
   transfer annotations to a different publication.
-- Desktop window management, system font discovery, speech, Move Book,
-  export and backup/restore remain unavailable.
+- **Settings → Data** opens the native Files picker for portable backup
+  and restore. **Export Annotations** in a book's actions opens the same
+  export workflow for Markdown. See [the backup contract](storage.md).
+- Desktop window management and Move Book remain unavailable.
 
 ## Selection, storage and recovery
 

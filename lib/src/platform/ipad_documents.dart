@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 
@@ -49,6 +50,25 @@ final class IPadDocuments implements DocumentAccess {
   Future<List<DocumentGrant>> pick({bool multiple = false}) =>
       _select('pick', multiple);
   Future<DocumentGrant?> next() async => (await _select('next')).firstOrNull;
+
+  Future<T> transfer<T>(Future<T> Function(String directory) action) async {
+    final directory = Directory((await _invoke<String>('transferDirectory'))!);
+    try {
+      return await action(directory.path);
+    } finally {
+      try {
+        await directory.delete(recursive: true);
+      } on FileSystemException {
+        // A leftover private transfer is cleared on the first transfer of the next app launch.
+      }
+    }
+  }
+
+  Future<String?> importBackup(String directory) =>
+      _invoke<String>('importBackup', directory);
+
+  Future<bool> exportReadingData(String path) async =>
+      await _invoke<bool>('exportReadingData', path) ?? false;
 
   @override
   Future<DocumentRead> stage(DocumentGrant grant, String directory) async {

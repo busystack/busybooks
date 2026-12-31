@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:busybooks/l10n/generated/app_localizations.dart';
 import 'package:busybooks/src/app/app_theme.dart';
+import 'package:busybooks/src/core/appearance_rules.dart';
 import 'package:busybooks/src/core/reading_preferences.dart';
 import 'package:busybooks/src/core/typography.dart';
 import 'package:busybooks/src/reading/fonts/reading_font_service.dart';
@@ -80,6 +81,31 @@ Widget _app(Widget child, {double scale = 1}) => MaterialApp(
   home: Scaffold(body: child),
 );
 void main() {
+  testWidgets(
+    'iPad reflowable appearance opens the shared searchable catalogue',
+    (tester) async {
+      final fonts = _Fonts();
+      await tester.pumpWidget(
+        _app(
+          ReadingAppearanceControls(
+            preferences: defaultReadingAppearance,
+            rules: AppearanceRules.defaults(ReadingProfile.reflowable),
+            fonts: fonts,
+            defaults: true,
+            onChanged: (_) async {},
+            onReset: () async {},
+            onSaveDefaults: () async {},
+          ),
+        ),
+      );
+      await tester.tap(find.byKey(const ValueKey('font-family')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('font-search')), findsOneWidget);
+      expect(find.text('A Family'), findsOneWidget);
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.iOS}),
+  );
+
   testWidgets('preview follows the existing body weight when it changes', (
     tester,
   ) async {

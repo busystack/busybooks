@@ -32,6 +32,35 @@ Map<String, dynamic> _nativeResolution(String family) => {
   ],
 };
 void main() {
+  test(
+    'a WebKit-verified CSS family retains its identity without alias faces',
+    () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      const channel = MethodChannel('test/webkit-fonts');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(
+        channel,
+        (call) async => switch (call.method) {
+          'catalogue' => [
+            {'id': 'Georgia', 'label': 'Georgia'},
+          ],
+          'resolve' => {'family': 'Georgia', 'faces': [], 'cssFamily': true},
+          _ => fail('Unexpected method ${call.method}'),
+        },
+      );
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final resolved = await ReadingFontService(channel: channel)
+          .resolve(FontChoice.named('Georgia'));
+      expect(resolved.availability, FontAvailability.available);
+      expect(resolved.toJson(), {
+        'family': 'Georgia',
+        'faces': [],
+        'cssFamily': true,
+      });
+    },
+  );
+
   test('appearance presets, normalization and strict record limits agree', () {
     for (final field in AppearanceMetric.values) {
       for (final value in field.presets) {

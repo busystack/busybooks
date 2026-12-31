@@ -25,9 +25,10 @@ retain access to the original when the provider permits it.
 The [adaptive reading workspace](reading-workspace.md) includes
 annotation notes, scoped search and reading appearance. See the
 [reading guide](../../README.md#reading-on-ipad). This is a development build
-with incomplete device qualification. CBR, moves, backup/restore, speech,
-system font discovery, iPhone, multiple app windows, cloud sync and
-distribution remain outside this build.
+with incomplete device qualification. The implicit Flutter engine provides
+native Read Aloud, installed font resolution and portable Files transfers.
+CBR, Move Book, iPhone, multiple app windows, cloud sync and distribution
+remain outside this build.
 
 ### Reader checks
 
@@ -215,13 +216,27 @@ and [Device Hub instructions](https://developer.apple.com/documentation/xcode/ma
   actions only. The implicit engine registers the native reader factory.
   Home creates no web view. The reading route accepts a SHA-256 identity.
   The iPad registry handles Command shortcuts and reader events. Desktop
-  window forwarding, file drops, appearance listeners and speech stay off.
+  window forwarding, file drops and appearance listeners stay off.
   General settings use Flutter's system brightness and accessibility data.
 - Settings writes start on change. A single lifecycle listener flushes
   pending work on inactivity. Resume retains the worker and its profile
   lock. No final close callback is required for committed changes. Startup
   failure releases acquired resources before retry. The error screen
   serializes retries and never tries to close an iPad window.
+
+## Foreground Read Aloud
+
+The shared narration controller owns passage extraction, advancement and
+the speaking anchor. The Swift speech channel owns one Apple utterance at
+a time and correlates callbacks with its Dart request and native object.
+Closing a publication, retiring WebKit or the implicit engine, deactivating
+the scene, losing the output route or receiving an audio interruption ends
+the foreground narration. The spoken-audio session is released when speech
+ends. Playback resumes only after explicit input. Voice settings persist the
+system identifier and fall back to the system voice if that identifier is absent.
+See Apple's [AVSpeechSynthesizer](https://developer.apple.com/documentation/avfaudio/avspeechsynthesizer),
+[interruption](https://developer.apple.com/documentation/avfaudio/handling-audio-interruptions)
+and [route-change](https://developer.apple.com/documentation/avfaudio/responding-to-audio-route-changes) documentation.
 
 ## Private storage and native code
 

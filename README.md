@@ -6,8 +6,7 @@ The [iPadOS development build](docs/development/ipados.md) opens books from
 [Files](docs/development/ipados-files.md) and reopens them from Recent or
 collections at the saved position. It supports EPUB, FB2, FBZ, FB2.ZIP and
 CBZ. PDF needs iPadOS 26.2 or later. The oldest reader runtime tested so
-far is 26.7.3. CBR, custom system fonts and read-aloud remain unavailable
-on iPad. The new reading workspace is still undergoing qualification.
+far is 26.7.3. The iPad reading workspace is still undergoing qualification.
 
 ## Reading on iPad
 
@@ -28,6 +27,16 @@ on iPad. The new reading workspace is still undergoing qualification.
   search the book or the book icon for English Wiktionary. BusyBooks asks
   before an online lookup. Copy and system Look Up stay in the iPad edit menu.
   If you see the selection handles without the menu, tap the selected word.
+- Choose **Read Aloud** from More Actions or from the selected-text bar.
+  Pause, resume or stop from the playback controls. **Voice and Speed**
+  uses installed system voices. Start Read Aloud again after leaving the
+  app or an interruption.
+- In **Appearance → More Reading Settings**, open **Font family** to search
+  and preview installed families available to the reader. Set defaults under
+  **Settings → Reading**.
+- Use **Settings → Data** to create or restore a portable `.busybooks`
+  backup through Files. Use **Export Annotations** in a book's actions
+  to save Markdown to Files.
 - Tap the bookmark beside Search to mark the current location. To mark part
   of a supported page or image, choose **More Actions → Add Region**, drag
   across the area, check the outline and tap **Save** or **Cancel**. With a

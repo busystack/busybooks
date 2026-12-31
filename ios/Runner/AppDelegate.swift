@@ -36,11 +36,16 @@ import UIKit
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    let speech = engineBridge.pluginRegistry.registrar(forPlugin: "BusyBooksSpeech")
+      .map(ReaderSpeech.install(with:))
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "BusyBooksReadingFonts") {
+      ReadingFonts.register(with: registrar)
+    }
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "BusyBooksReader") {
       Documents.shared.register(registrar.messenger())
       // The engine retains its platform-view factory. The delegate must
       // not extend that engine's lifetime when it is replaced.
-      let factory = ReaderHost(registrar: registrar)
+      let factory = ReaderHost(registrar: registrar, publicationClosed: { [weak speech] in speech?.cancelReading() })
       reader = factory
     }
   }

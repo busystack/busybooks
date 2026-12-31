@@ -1,10 +1,47 @@
+import AVFAudio
 import CryptoKit
+import Flutter
 @testable import BusyBooks
 import Foundation
 import Testing
 import UIKit
 
 struct RunnerTests {
+  @Test func speechRatePreservesDefaultAndStaysWithinSynthesizerLimits() {
+    let rates = [0.5, 0.75, 1, 1.25, 2].map(ReaderSpeech.rate)
+    #expect(rates == rates.sorted())
+    #expect(Set(rates).count == rates.count)
+    #expect(rates[0] >= AVSpeechUtteranceMinimumSpeechRate)
+    #expect(rates[2] == AVSpeechUtteranceDefaultSpeechRate)
+    #expect(rates[4] <= AVSpeechUtteranceMaximumSpeechRate)
+  }
+
+  @Test @MainActor func nativeCatalogueRequiresWebKitGlyphsAndOffersPreview() async throws {
+    let service = ReadingFonts()
+    let catalogue: Any? = await withCheckedContinuation { reply in
+      service.handle(FlutterMethodCall(methodName: "catalogue", arguments: nil)) {
+        reply.resume(returning: $0)
+      }
+    }
+    let entries = try #require(catalogue as? [[String: String]])
+    let id = try #require(entries.first(where: { $0["id"] == "Georgia" || $0["id"] == "Helvetica" })?["id"])
+    let resolved: Any? = await withCheckedContinuation { reply in
+      service.handle(FlutterMethodCall(methodName: "resolve", arguments: ["name": id])) {
+        reply.resume(returning: $0)
+      }
+    }
+    #expect((resolved as? [String: Any])?["family"] as? String == id)
+    let preview: Any? = await withCheckedContinuation { reply in
+      service.handle(FlutterMethodCall(methodName: "preview", arguments: [
+        "name": id, "width": 220, "height": 90, "scale": 1.0, "size": 20.0, "weight": 400,
+        "line": 1.5, "prose": "Reading", "bold": "bold", "italic": "italic",
+        "foreground": 0xff000000, "background": 0xffffffff,
+      ])) { reply.resume(returning: $0) }
+    }
+    let png = try #require(preview as? FlutterStandardTypedData)
+    #expect(UIImage(data: png.data)?.size == CGSize(width: 220, height: 90))
+  }
+
   @Test @MainActor func fallbackKeysBelongToTheirOriginalSession() {
     let keys = AppDelegate.readerCommands("first")
     #expect(keys.map(\.input) == ["f", "r"])
@@ -187,7 +224,9 @@ struct DocumentTests {
     let info = try #require(Bundle.main.infoDictionary)
     #expect(info["LSSupportsOpeningDocumentsInPlace"] as? Bool == true)
     #expect(info["UIFileSharingEnabled"] == nil)
-    #expect(info["UTExportedTypeDeclarations"] == nil)
+    let exported = try #require(info["UTExportedTypeDeclarations"] as? [[String: Any]])
+    #expect(exported.count == 1)
+    #expect(exported.first?["UTTypeIdentifier"] as? String == "io.busystack.busybooks.backup")
     let types = try #require(info["CFBundleDocumentTypes"] as? [[String: Any]])
     let viewers = types.flatMap { $0["LSItemContentTypes"] as? [String] ?? [] }
     #expect(types.allSatisfy { $0["CFBundleTypeRole"] as? String == "Viewer" })

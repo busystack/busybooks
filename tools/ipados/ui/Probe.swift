@@ -1209,6 +1209,175 @@ final class Probe: XCTestCase {
     hit("Home")
   }
 
+  func testReadAloudLifecycle() {
+    start()
+    recent(pdf)
+    hit("More Actions")
+    hit("Read Aloud")
+    hit("Pause")
+    expect("Resume")
+    hit("Voice and Speed")
+    hit("Voice")
+    expect("System")
+    capture("SpeechVoices")
+    hit("System")
+    hit("Resume")
+    expect("Pause")
+    XCUIDevice.shared.press(.home)
+    app.activate()
+    expect("Next Page")
+    XCTAssertTrue(item("Read-Aloud Playback").waitForNonExistence(timeout: 5))
+    hit("Home")
+  }
+
+  func testInstalledFontChooser() {
+    start()
+    epub()
+    hit("Appearance")
+    hit("More Reading Settings…")
+    expect("Font family")
+    item("Font family").tap()
+    let search = app.textFields.firstMatch
+    XCTAssertTrue(search.waitForExistence(timeout: 10))
+    search.tap()
+    search.typeText("Georgia")
+    expect("Georgia")
+    expect("Font preview: Georgia")
+    capture("InstalledFontPreview")
+    #if targetEnvironment(simulator)
+      item("Georgia").tap()
+      let family = item("Font family")
+      XCTAssertTrue(family.waitForExistence(timeout: 8))
+      XCTAssertTrue(family.label.contains("Georgia"))
+      app.buttons["Close"].firstMatch.tap()
+      expect("Print page")
+      capture("InstalledFontInReader")
+    #else
+      app.buttons["Close"].firstMatch.tap()
+      expect("Print page")
+    #endif
+  }
+
+  #if targetEnvironment(simulator)
+    // Run on a disposable profile with BB3-portable.busybooks in BB3-Tests.
+    // The Linux fixture contains the unique Portable Linux collection.
+    private func showPortableRestoreConfirmation() {
+      start()
+      hit("Settings")
+      hit("Data")
+      hit("Restore Backup")
+      expect("Cancel")
+      local()
+      let backup = fixture("portable", "busybooks")
+      XCTAssertTrue(backup.exists && backup.isHittable)
+      backup.tap()
+      let open = app.buttons["Open"].firstMatch
+      if open.exists && open.isHittable { open.tap() }
+      expect("Restore reading data into this profile?")
+    }
+
+    func testCancelPortableRestoreAtConfirmation() {
+      showPortableRestoreConfirmation()
+      cancelFilesPicker()
+      expect("Back Up Reading Data")
+      XCTAssertFalse(item("Open Book").exists)
+    }
+
+    // Run after testReadingDataPortability has saved an archive in BB3-Tests.
+    func testBackupDestinationConflict() {
+      start()
+      hit("Settings")
+      hit("Data")
+      hit("Back Up Reading Data")
+      expect("Cancel")
+      local()
+      let save = app.buttons["Save"].firstMatch
+      XCTAssertTrue(save.exists && save.isHittable)
+      save.tap()
+      let keep = app.buttons["Keep Both"].firstMatch
+      let replace = app.buttons["Replace"].firstMatch
+      if keep.waitForExistence(timeout: 3) {
+        capture("BackupDestinationConflict")
+        keep.tap()
+      } else if replace.exists {
+        capture("BackupDestinationConflict")
+        cancelFilesPicker()
+        expect("Back Up Reading Data")
+        return
+      }
+      expect("Backup saved")
+    }
+
+    func testReadingDataPortability() {
+      showPortableRestoreConfirmation()
+      let confirm = app.buttons["Restore Backup"].firstMatch
+      XCTAssertTrue(confirm.exists && confirm.isHittable)
+      confirm.tap()
+      expect("Open Book")
+      if !item("Portable Linux").exists && item("Show Sidebar").exists { hit("Show Sidebar") }
+      expect("Portable Linux")
+      hit("Settings")
+      hit("Data")
+      hit("Back Up Reading Data")
+      expect("Cancel")
+      local()
+      let save = app.buttons["Save"].firstMatch
+      let export = app.buttons["Export"].firstMatch
+      XCTAssertTrue(save.exists || export.exists)
+      if save.exists { save.tap() } else { export.tap() }
+      expect("Backup saved")
+    }
+  #endif
+
+  private func cancelFilesPicker() {
+    let cancel = app.buttons["Cancel"].firstMatch
+    XCTAssertTrue(cancel.waitForExistence(timeout: 8))
+    cancel.tap()
+    XCTAssertTrue(cancel.waitForNonExistence(timeout: 8))
+  }
+
+  #if targetEnvironment(simulator)
+    func testAnnotationExportToFiles() {
+      start()
+      epub()
+      hit("More Actions")
+      hit("Export Annotations")
+      expect("Cancel")
+      local()
+      let save = app.buttons["Save"].firstMatch
+      XCTAssertTrue(save.exists && save.isHittable)
+      save.tap()
+      expect("Export saved")
+    }
+  #endif
+
+  func testAnnotationExportPickerCancellation() {
+    start()
+    epub()
+    hit("More Actions")
+    hit("Export Annotations")
+    expect("Cancel")
+    capture("AnnotationExportPicker")
+    cancelFilesPicker()
+    expect("Print page")
+  }
+
+  func testReadingDataPickerCancellation() {
+    start()
+    hit("Settings")
+    hit("Data")
+    hit("Back Up Reading Data")
+    sleep(2)
+    capture("BackupExportPicker")
+    cancelFilesPicker()
+    expect("Back Up Reading Data")
+    hit("Restore Backup")
+    expect("Cancel")
+    capture("BackupImportPicker")
+    cancelFilesPicker()
+    expect("Restore Backup")
+  }
+
   func testBookmark() throws {
     start()
     recent(pdf)

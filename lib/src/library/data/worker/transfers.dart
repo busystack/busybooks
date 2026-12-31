@@ -27,6 +27,26 @@ final class _Transfers {
     return identity.path;
   }
 
+  String protectTransferTarget(String target) {
+    final path = protectOriginalTarget(target);
+    if (Platform.isIOS) {
+      final directory = p.dirname(path);
+      final staging = Directory(
+        p.join(store.db.root, 'cache', 'reading-transfers'),
+      ).resolveSymbolicLinksSync();
+      if (p.dirname(directory) != staging ||
+          !RegExp(r'^[0-9A-Fa-f-]{36}$').hasMatch(p.basename(directory)) ||
+          !{'.md', '.busybooks'}.contains(p.extension(path))) {
+        throw OperationFailure(
+          'export',
+          FailureKind.denied,
+          'Invalid private transfer destination',
+        );
+      }
+    }
+    return path;
+  }
+
   void publishRestore(List<Map<String, dynamic>> values) {
     for (final kind in [
       'book',
@@ -71,7 +91,10 @@ final class _Transfers {
     }
   }
 
-  Future<RestoredPreferences> restore(String source) async {
+  Future<RestoredPreferences> restore(
+    String source, {
+    bool validateOnly = false,
+  }) async {
     if (database.select('SELECT id FROM move_operations LIMIT 1').isNotEmpty) {
       throw const FormatException(
         'Resolve the pending Move Book operation before restoring reading data.',
@@ -111,6 +134,7 @@ final class _Transfers {
           'Restore cancelled',
         );
       }
+      if (validateOnly) return (id: null, values: immutableJson(preferences));
       // A backup can be restored repeatedly, even with identical preferences.
       // Each publication must have its own identity, independent of the archive.
       final random = Random.secure();
@@ -183,8 +207,8 @@ final class ExportMarkdown extends StoreRequest<void> {
   final bool overwrite;
   @override
   Future<void> _run(_StoreSession store) async {
-    final protectOriginalTarget = store.transfers.protectOriginalTarget;
-    final target = protectOriginalTarget(path);
+    final protectTransferTarget = store.transfers.protectTransferTarget;
+    final target = protectTransferTarget(path);
     final value =
         store.db.book(id) ?? (throw const FormatException('Unknown book'));
     final annotations = store.db.annotations(value['id'] as String)
@@ -229,11 +253,11 @@ final class ExportMarkdown extends StoreRequest<void> {
         '\n<!-- BusyBooks anchor: ${jsonEncode(a['anchor']).replaceAll('--', r'\u002d\u002d')} -->',
       );
     }
-    await const AtomicFileWriter().writeBytes(
+    await const AtomicFileWriter(privateIPadTransfer: true).writeBytes(
       target,
       utf8.encode(output.toString()),
       overwrite: overwrite,
-      validateTarget: protectOriginalTarget,
+      validateTarget: protectTransferTarget,
     );
   }
 }
@@ -251,8 +275,8 @@ final class CreateBackup extends StoreRequest<void> {
   @override
   Future<void> _run(_StoreSession store) async {
     final database = store.db.database;
-    final protectOriginalTarget = store.transfers.protectOriginalTarget;
-    final target = protectOriginalTarget(path);
+    final protectTransferTarget = store.transfers.protectTransferTarget;
+    final target = protectTransferTarget(path);
     // Serialized worker + a read transaction gives one logical snapshot.
     late Uint8List bytes;
     store.db.transaction(() {
@@ -261,7 +285,7 @@ final class CreateBackup extends StoreRequest<void> {
         normalizeAppPreferences(preferences),
       );
     });
-    await const AtomicFileWriter().writeGenerated(
+    await const AtomicFileWriter(privateIPadTransfer: true).writeGenerated(
       target,
       (staged) async {
         final encoder = ZipFileEncoder()
@@ -279,7 +303,7 @@ final class CreateBackup extends StoreRequest<void> {
         }
       },
       overwrite: overwrite,
-      validateTarget: protectOriginalTarget,
+      validateTarget: protectTransferTarget,
     );
   }
 }
@@ -293,6 +317,16 @@ final class RestoreBackup extends StoreRequest<RestoredPreferences> {
     store.search.searchRestoreEpoch++;
     store.search.searchRevision++;
     return store.transfers.restore(path);
+  }
+}
+
+final class ValidateBackup extends StoreRequest<void> {
+  const ValidateBackup(this.path) : super('validateBackup');
+  final String path;
+
+  @override
+  Future<void> _run(_StoreSession store) async {
+    await store.transfers.restore(path, validateOnly: true);
   }
 }
 

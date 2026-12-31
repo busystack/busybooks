@@ -125,7 +125,11 @@ final class AppCommandPolicy {
         if (!reading || !reader.capabilities.narration) {
           return CommandAvailability.hidden;
         }
-        return CommandAvailability.enableIf(state.location['noText'] != true);
+        if (state.selection != null) return CommandAvailability.enabled;
+        final noText = state.location['noText'];
+        return CommandAvailability.showIf(
+          reader.book?.format == 'pdf' ? noText == false : noText != true,
+        );
       case BusyBooksCommandIds.searchSelection:
       case BusyBooksCommandIds.copySelection:
       case BusyBooksCommandIds.dictionary:

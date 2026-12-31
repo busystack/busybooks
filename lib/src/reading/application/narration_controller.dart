@@ -57,6 +57,10 @@ class NarrationController extends Notifier<NarrationState> {
   }
 
   void _ended(SpeechEvent event) {
+    if (event.utterance == 0) {
+      if (state.active) unawaited(stop());
+      return;
+    }
     if (event.utterance != _utterance) return;
     _utterance = null;
     if (event.reason == SpeechEnd.completed &&
@@ -135,7 +139,7 @@ class NarrationController extends Notifier<NarrationState> {
       }
       final text = passage['text']?.toString() ?? '';
       if (text.trim().isEmpty) {
-        await _finish(error: 'no-text');
+        await _finish(error: advance ? null : 'no-text');
         return;
       }
       final settings = ref.read(appSettingsControllerProvider).data;
@@ -144,7 +148,8 @@ class NarrationController extends Notifier<NarrationState> {
       // preceding passage. System speech never needs the installed catalog.
       if (!advance) {
         final available =
-            preferred.isEmpty || (await availableVoices()).contains(preferred);
+            preferred.isEmpty ||
+            (await availableVoices()).any((voice) => voice.id == preferred);
         if (revision != _revision) return;
         _voice = available ? preferred : '';
       }
@@ -227,5 +232,5 @@ class NarrationController extends Notifier<NarrationState> {
     await start(passage: _passage, continueReading: _continuous);
   }
 
-  Future<List<String>> availableVoices() => _speech.voices();
+  Future<List<SpeechVoice>> availableVoices() => _speech.voices();
 }

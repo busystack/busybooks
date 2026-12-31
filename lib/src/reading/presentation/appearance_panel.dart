@@ -72,9 +72,7 @@ class _ReadingAppearanceControlsState extends State<ReadingAppearanceControls> {
     final choice =
         FontChoice.parse(widget.preferences['font']) ?? FontChoice.serif;
     _availability = null;
-    if (!isIPad &&
-        widget.rules.typography.fontFamily &&
-        choice.family != null) {
+    if (widget.rules.typography.fontFamily && choice.family != null) {
       unawaited(
         _fonts.resolve(choice).then((value) {
           if (mounted && request == _resolutionRequest) {
@@ -174,15 +172,7 @@ class _ReadingAppearanceControlsState extends State<ReadingAppearanceControls> {
                 value: p['publisher'] == true,
                 onChanged: (v) => set('publisher', v),
               ),
-              if (widget.rules.typography.fontFamily && isIPad)
-                BusyBooksComboRow<FontChoice>(
-                  title: l.fontFamily,
-                  values: FontChoice.generics,
-                  selected: font.family == null ? font : FontChoice.serif,
-                  labelFor: (value) => fontChoiceLabel(context, value),
-                  onSelected: (value) => set('font', value.toJson()),
-                )
-              else if (widget.rules.typography.fontFamily)
+              if (widget.rules.typography.fontFamily)
                 BusyBooksActionRow(
                   key: const ValueKey('font-family'),
                   focusNode: _fontFocus,
@@ -314,18 +304,20 @@ class _AppearancePanelState extends ConsumerState<AppearancePanel> {
 
   @override
   Widget build(BuildContext context) {
-    final renderer = ref.watch(readerControllerProvider);
+    final defaults = widget.defaults;
+    final renderer = defaults ? null : ref.watch(readerControllerProvider);
     final settings = ref.watch(appSettingsControllerProvider);
     final controller = ref.read(appSettingsControllerProvider.notifier);
-    final reader = ref.read(readerControllerProvider.notifier);
-    final defaults = widget.defaults;
+    final reader = defaults
+        ? null
+        : ref.read(readerControllerProvider.notifier);
     final rules = defaults
         ? AppearanceRules.defaults(_profile)
-        : reader.appearanceRules;
+        : reader!.appearanceRules;
     final profile = rules.profile;
     final l = context.l10n;
     return ReadingAppearanceControls(
-      key: ValueKey((profile, defaults, defaults ? null : renderer.bookId)),
+      key: ValueKey((profile, defaults, renderer?.bookId)),
       settingsHeader: isIPad && !defaults
           ? null
           : BusyBooksGroupedList(
@@ -350,21 +342,21 @@ class _AppearancePanelState extends ConsumerState<AppearancePanel> {
             ),
       preferences: defaults
           ? settings.appearanceFor(profile)
-          : reader.appearance,
+          : reader!.appearance,
       rules: rules,
-      fonts: isIPad ? null : ref.read(readingFontServiceProvider),
+      fonts: ref.read(readingFontServiceProvider),
       defaults: defaults,
-      noText: !defaults && reader.currentPageHasNoText,
+      noText: reader?.currentPageHasNoText == true,
       onChanged: (changes) => defaults
           ? controller.updateReadingDefaults(profile, {
               ...ref.read(appSettingsControllerProvider).appearanceFor(profile),
               ...changes,
             })
-          : reader.setAppearance(changes),
+          : reader!.setAppearance(changes),
       onReset: () => defaults
           ? controller.updateReadingDefaults(profile, profile.defaults)
-          : reader.resetAppearance(),
-      onSaveDefaults: () => reader.setAppearance({}, defaults: true),
+          : reader!.resetAppearance(),
+      onSaveDefaults: () async => reader?.setAppearance({}, defaults: true),
     );
   }
 }

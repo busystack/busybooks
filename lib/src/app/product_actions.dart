@@ -832,37 +832,41 @@ Future<void> exportBook(
   Book book, {
   bool original = false,
 }) async {
-  if (!hasDesktopHost) return showError(context, FailureKind.unsupported);
+  if (original && !hasDesktopHost) {
+    return showError(context, FailureKind.unsupported);
+  }
   final navigator = Navigator.of(context, rootNavigator: true);
   final container = ProviderScope.containerOf(context, listen: false);
   final store = container.read(readingDataStoreProvider);
   BuildContext? feedbackContext() =>
-      navigator.mounted && navigator.overlay?.mounted == true
-      ? navigator.overlay!.context
-      : null;
-  final path = await getSaveLocation(
-    suggestedName: original
-        ? '${book.title}.${book.originalSuffix}'
-        : '${book.title}.md',
-    acceptedTypeGroups: [
+      navigator.mounted ? navigator.overlay?.context : null;
+  final title = isIPad
+      ? String.fromCharCodes(
+          book.title.replaceAll(RegExp(r'[/\\:\x00-\x1f]'), '_').runes.take(60),
+        ).trim()
+      : book.title;
+  final name = original
+      ? '$title.${book.originalSuffix}'
+      : '${title.isEmpty ? 'BusyBooks' : title}.md';
+  try {
+    final exported = await _exportReadingFile(
+      name,
       XTypeGroup(
         label: original ? book.format : 'Markdown',
         extensions: [original ? book.originalSuffix : 'md'],
       ),
-    ],
-  );
-  if (path == null) return;
-  try {
-    await container.read(readerControllerProvider.notifier).flush();
-    await _flushDrafts(container);
-    await store.exportBook(
-      book,
-      path.path,
-      original: original,
-      overwrite: true,
+      (path) async {
+        await _flushReadingData(container);
+        await store.exportBook(
+          book,
+          path,
+          original: original,
+          overwrite: !isIPad,
+        );
+      },
     );
     final target = feedbackContext();
-    if (target != null && target.mounted) {
+    if (exported && target != null && target.mounted) {
       BusyBooksToastOverlay.show(target, message: target.l10n.exportComplete);
     }
   } catch (e) {
@@ -871,95 +875,122 @@ Future<void> exportBook(
   }
 }
 
+Future<void> _flushReadingData(ProviderContainer container) async {
+  // A final renderer acknowledgement can deliver a note draft or setting.
+  if (hasDesktopHost || container.exists(readerControllerProvider)) {
+    await container.read(readerControllerProvider.notifier).flush();
+  }
+  await _flushDrafts(container);
+}
+
+Future<bool> _exportReadingFile(
+  String name,
+  XTypeGroup type,
+  Future<void> Function(String path) generate,
+) async {
+  if (isIPad) {
+    final files = IPadDocuments.instance;
+    return files.transfer((directory) async {
+      final path = p.join(directory, name);
+      await generate(path);
+      return files.exportReadingData(path);
+    });
+  }
+  final file = await getSaveLocation(
+    suggestedName: name,
+    acceptedTypeGroups: [type],
+  );
+  if (file == null) return false;
+  await generate(file.path);
+  return true;
+}
+
+const _backupType = XTypeGroup(
+  label: 'BusyBooks Backup',
+  extensions: ['busybooks'],
+);
+
 Future<void> backupReadingData(
   BuildContext context, {
   bool restore = false,
 }) async {
-  if (!hasDesktopHost) return showError(context, FailureKind.unsupported);
   final container = ProviderScope.containerOf(context, listen: false);
   final navigator = Navigator.of(context, rootNavigator: true);
-  // Restoration removes Settings. Its feedback belongs to the live window,
-  // whose Navigator/overlay survives replacement of the initiating route.
+  // Restoring can replace Settings with Home before feedback is presented.
   BuildContext? feedbackContext() =>
       navigator.mounted ? navigator.overlay?.context : null;
+  final database = container.read(readingDataStoreProvider);
+  final settings = container.read(appSettingsControllerProvider.notifier);
+
+  Future<bool> restoreFile(String? path) async {
+    if (path == null || !context.mounted) return false;
+    if (isIPad) await database.validateBackup(path);
+    if (!context.mounted ||
+        !await confirm(
+          context,
+          context.l10n.restore,
+          context.l10n.restoreWarning,
+          acceptLabel: context.l10n.restore,
+        )) {
+      return false;
+    }
+    await container.read(workspaceControllerProvider.notifier).navigate(
+      () async {
+        await settings.flush();
+        await _closeWorkspace(container);
+        await database.restore(path);
+        try {
+          await settings.applyRestoredPreferences(database);
+        } catch (error) {
+          throw OperationFailure(
+            'applyRestoredPreferences',
+            FailureKind.restorePreferencesPending,
+            error.toString(),
+          );
+        } finally {
+          await container
+              .read(workspaceControllerProvider.notifier)
+              .afterRestore();
+        }
+      },
+    );
+    return true;
+  }
+
   try {
+    final bool saved;
     if (restore) {
-      final file = await openFile(
-        acceptedTypeGroups: [
-          const XTypeGroup(
-            label: 'BusyBooks Backup',
-            extensions: ['busybooks'],
-          ),
-        ],
-      );
-      if (file == null || !context.mounted) return;
-      if (!await confirm(
-        context,
-        context.l10n.restore,
-        context.l10n.restoreWarning,
-        acceptLabel: context.l10n.restore,
-      )) {
-        return;
-      }
-      await container.read(workspaceControllerProvider.notifier).navigate(
-        () async {
-          await container.read(appSettingsControllerProvider.notifier).flush();
-          await _closeWorkspace(container);
-          final database = container.read(readingDataStoreProvider);
-          await database.restore(file.path);
-          try {
-            await container
-                .read(appSettingsControllerProvider.notifier)
-                .applyRestoredPreferences(database);
-          } catch (error) {
-            throw OperationFailure(
-              'applyRestoredPreferences',
-              FailureKind.restorePreferencesPending,
-              error.toString(),
-            );
-          } finally {
-            // Restoring the database already committed, even when the
-            // separate settings publication needs to be retried.
-            await container
-                .read(workspaceControllerProvider.notifier)
-                .afterRestore();
-          }
-        },
-      );
-      final target = feedbackContext();
-      if (target != null && target.mounted) {
-        BusyBooksToastOverlay.show(
-          target,
-          message: target.l10n.restoreComplete,
-        );
+      if (isIPad) {
+        final files = IPadDocuments.instance;
+        saved = await files.transfer((directory) async {
+          final path = await files.importBackup(directory);
+          return restoreFile(path);
+        });
+      } else {
+        final file = await openFile(acceptedTypeGroups: [_backupType]);
+        saved = await restoreFile(file?.path);
       }
     } else {
-      final file = await getSaveLocation(
-        suggestedName: 'BusyBooks.busybooks',
-        acceptedTypeGroups: [
-          const XTypeGroup(
-            label: 'BusyBooks Backup',
-            extensions: ['busybooks'],
-          ),
-        ],
+      saved = await _exportReadingFile('BusyBooks.busybooks', _backupType, (
+        path,
+      ) async {
+        await _flushReadingData(container);
+        await settings.flush();
+        await database.backup(
+          path,
+          preferences: container.read(appSettingsControllerProvider).data,
+          overwrite: !isIPad,
+        );
+      });
+    }
+    final target = feedbackContext();
+    if (saved && target != null && target.mounted) {
+      BusyBooksToastOverlay.show(
+        target,
+        message: restore
+            ? target.l10n.restoreComplete
+            : target.l10n.backupComplete,
       );
-      if (file == null) return;
-      // The renderer acknowledgement can deliver a final note draft or setting.
-      // Snapshot those primary-application edits after the native flush.
-      await container.read(readerControllerProvider.notifier).flush();
-      await _flushDrafts(container);
-      await container.read(appSettingsControllerProvider.notifier).flush();
-      await container
-          .read(readingDataStoreProvider)
-          .backup(
-            file.path,
-            preferences: container.read(appSettingsControllerProvider).data,
-            overwrite: true,
-          );
-      final target = feedbackContext();
-      if (target != null && target.mounted) {
-        BusyBooksToastOverlay.show(target, message: target.l10n.backupComplete);
-      }
     }
   } catch (e) {
     final target = feedbackContext();

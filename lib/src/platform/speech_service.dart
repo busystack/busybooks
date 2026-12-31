@@ -20,13 +20,15 @@ final class SpeechServiceFailure implements Exception, ClassifiedFailure {
 
 enum SpeechEnd { completed, cancelled }
 
+typedef SpeechVoice = ({String id, String label});
+
 typedef SpeechEvent = ({int utterance, SpeechEnd reason});
 
 abstract interface class SpeechService {
-  factory SpeechService({MethodChannel? channel}) = _DesktopSpeechService;
+  factory SpeechService({MethodChannel? channel}) = _PlatformSpeechService;
 
   Stream<SpeechEvent> get events;
-  Future<List<String>> voices();
+  Future<List<SpeechVoice>> voices();
   Future<void> speak({
     required int utterance,
     required String text,
@@ -45,11 +47,11 @@ final speechServiceProvider = Provider<SpeechService>((ref) {
   return service;
 });
 
-final class _DesktopSpeechService implements SpeechService {
-  _DesktopSpeechService({MethodChannel? channel})
+final class _PlatformSpeechService implements SpeechService {
+  _PlatformSpeechService({MethodChannel? channel})
     : _channel =
           channel ??
-          (Platform.isWindows
+          (Platform.isWindows || Platform.isIOS
               ? const MethodChannel('io.busystack.busybooks/speech')
               : null) {
     _channel?.setMethodCallHandler((call) async {
@@ -66,21 +68,34 @@ final class _DesktopSpeechService implements SpeechService {
     if (_disposal != null) return;
     if (value case {'utterance': final int id, 'reason': final String name}) {
       final reason = SpeechEnd.values.where((e) => e.name == name).firstOrNull;
-      if (id > 0 && reason != null) {
+      if (reason != null &&
+          (id > 0 || id == 0 && reason == SpeechEnd.cancelled)) {
         _events.add((utterance: id, reason: reason));
       }
     }
   }
 
   @override
-  Future<List<String>> voices() async {
+  Future<List<SpeechVoice>> voices() async {
     final value = await _request('voices');
-    if (value is! List || value.any((item) => item is! String)) {
+    if (value is! List) {
       throw const SpeechServiceFailure('Invalid speech voice list');
     }
-    return List.unmodifiable(
-      value.cast<String>().where((v) => v.isNotEmpty).toSet(),
-    );
+    final voices = <String, SpeechVoice>{};
+    for (final item in value) {
+      final SpeechVoice voice = switch (item) {
+        final String name => (id: name, label: name),
+        {
+          'id': final String id,
+          'name': final String name,
+          'language': final String language,
+        } =>
+          (id: id, label: '$name · $language'),
+        _ => throw const SpeechServiceFailure('Invalid speech voice list'),
+      };
+      if (voice.id.isNotEmpty) voices.putIfAbsent(voice.id, () => voice);
+    }
+    return List.unmodifiable(voices.values);
   }
 
   @override

@@ -5,7 +5,6 @@ import '../../annotations/presentation/annotation_presentation.dart';
 import '../../app/busybooks_design.dart';
 import '../../app/busybooks_glyphs.dart';
 import '../../app/localization.dart';
-import '../../platform/app_platform.dart';
 import '../../library/domain/annotation_limits.dart';
 import '../application/reader_controller.dart';
 
@@ -20,6 +19,7 @@ List<PopupMenuEntry<ReadingSelectionChoice>> readingSelectionMenuItems({
   required bool hasText,
   required bool bookmark,
   required String color,
+  bool narration = true,
 }) => [
   if (!bookmark) ...[
     BusyBooksPopupMenuItem(
@@ -60,7 +60,7 @@ List<PopupMenuEntry<ReadingSelectionChoice>> readingSelectionMenuItems({
     label: l.lookUp,
     enabled: hasText,
   ),
-  if (!isIPad)
+  if (narration)
     BusyBooksPopupMenuItem(
       value: const ReadingSelectionChoice(ReaderSelectionAction.readAloud),
       label: l.readAloud,
@@ -101,6 +101,7 @@ Future<void> showReadingSelectionMenu(
         l: context.l10n,
         hasText: owner.target.text.trim().isNotEmpty,
         bookmark: annotation?.kind == AnnotationKind.bookmark,
+        narration: reader.capabilities.narration,
         color: annotation?.color.name ?? reader.highlightColor,
       ),
     );

@@ -82,10 +82,12 @@ class FixtureSpeech implements SpeechService {
       _events.add((utterance: utterance ?? current, reason: reason));
 
   @override
-  Future<List<String>> voices() async {
+  Future<List<SpeechVoice>> voices() async {
     calls.add((action: 'voices', args: {}));
-    return voicesReply?.future ??
-        Future.value(['Fixture Voice', 'Fixture Voice 2']);
+    final names =
+        await (voicesReply?.future ??
+            Future.value(['Fixture Voice', 'Fixture Voice 2']));
+    return [for (final name in names) (id: name, label: name)];
   }
 
   @override
