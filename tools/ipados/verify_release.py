@@ -26,7 +26,7 @@ def main():
     info = plist(app / 'Info.plist')
     require(info['CFBundleIdentifier'] == 'io.busystack.busybooks', 'Expected production bundle identifier')
     require(info['UIDeviceFamily'] == [2], 'Expected an iPad-only application')
-    require(info['MinimumOSVersion'] == '26.2', 'Unexpected iPadOS deployment target')
+    require(info['MinimumOSVersion'] == '26.7.3', 'Unexpected iPadOS deployment target')
     require(info['DTPlatformName'] == 'iphoneos', 'Expected a hardware build')
     require(info['UILaunchStoryboardName'] == 'LaunchScreen', 'Missing launch storyboard')
     require('CFBundleIcons~ipad' in info or 'CFBundleIcons' in info, 'Missing app icon metadata')

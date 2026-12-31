@@ -56,7 +56,7 @@ See [workspace ownership](reading-workspace.md#contextual-notes).
 
 ## iPad reader
 
-The deployment target is iPadOS 26.2. Keep capability checks and the
+The deployment target is iPadOS 26.7.3. Keep capability checks and the
 [Files restrictions](ipados-files.md). Recheck native selection handles,
 accessibility, offline provider access, WebKit process recovery and physical
 input on a signed build. Simulator and controller coverage cannot close

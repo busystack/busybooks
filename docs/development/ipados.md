@@ -15,7 +15,7 @@ At large system text sizes, both Home headers use the same scaled title
 height. Action labels and help wrap, and Recent allows two lines each for
 the title and subtitle. Windows below 600 points tall omit the Home logo
 to keep the actions in reach. Check the largest Dynamic Type setting after
-the launch screen has faded, including the PDF requirement under Open Book.
+the launch screen has faded, including the list of formats under Open Book.
 
 The [native reader](ipados-reader.md) opens documents through
 [Files and the shared catalog](ipados-files.md). Choose **Open Book** at
@@ -74,11 +74,11 @@ an iPad in Devices and Simulators if needed. Finish Xcode first launch and
 verify the selected developer directory. The release metadata tool needs a
 Python with `hashlib.file_digest` (3.11 or later).
 
-The app targets **iPadOS 26.2** in all configurations. The bundled PDF.js
-depends on a WebKit API introduced in that release. The deployment target
-applies to the entire application. See the [reader qualification](ipados-reader.md#formats-and-minimum-os)
-for runtime coverage. The SDK used to compile the app is separate from the
-deployment target. See [Apple's current submission requirements](https://developer.apple.com/app-store/submitting/).
+The app targets **iPadOS 26.7.3** in all configurations. That is the oldest
+physically qualified runtime. Earlier iPadOS 26.2 Simulator runs encountered
+repeated WebContent crashes. See the [reader qualification](ipados-reader.md#formats-and-minimum-os)
+for runtime coverage and the PDF.js API requirement. The SDK used to compile
+the app is separate from the deployment target. See [Apple's current submission requirements](https://developer.apple.com/app-store/submitting/).
 
 The original generation command was run in a disposable directory containing
 copies of the current `.metadata` and `pubspec.yaml`.

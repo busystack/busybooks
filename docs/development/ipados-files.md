@@ -18,7 +18,7 @@ the original, even if the app still has rendering resources.
 
 - EPUB 2, EPUB 3, fixed-layout EPUB, FB2, FBZ, FB2.ZIP and CBZ use the
   [existing preparation and rendering engines](ipados-reader.md).
-- The iPad application, including PDF, targets iPadOS 26.2 or later.
+- The iPad application targets iPadOS 26.7.3 or later.
 - In Files, choose **Open With** and **BusyBooks** for associated types.
   The runner declares the system EPUB and PDF types and imports FB2, FBZ
   and CBZ identifiers, all with an alternate viewer role. Files can report

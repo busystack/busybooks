@@ -151,12 +151,18 @@ reads. These capabilities cover private files only.
 | CBZ | Both stored and deflated page sets rendered and navigated. |
 | CBR | Rejected before desktop process creation. |
 
-The application deployment target is **iPadOS 26.2** for all formats. The pinned PDF.js uses
+The application deployment target is **iPadOS 26.7.3** for all formats. The pinned PDF.js uses
 `Map.prototype.getOrInsertComputed` in the render path. [Browser compatibility data](https://github.com/mdn/browser-compat-data/blob/main/javascript/builtins/Map.json)
 places that API at Safari 26.2. The worker also uses
 [Uint8Array.toHex](https://webkit.org/blog/16301/webkit-features-in-safari-18-2/).
 The compatibility probe checks these APIs explicitly. Also open an actual
 text PDF and image-only PDF via Files when qualifying a runtime.
+
+The iPadOS 26.2 release simulator (23C54) showed repeated WebContent crashes
+in JavaScriptCore during the isolated capability probe and when opening EPUB
+and PDF in the normal application. One EPUB replay rendered correctly. Use
+26.7.3 as the launch floor based on its physical qualification and the
+27.3 simulator coverage.
 
 The 27.3 simulator supported async iteration on ReadableStream. Physical
 26.7.3 supported `getReader()` but lacked `Symbol.asyncIterator` on the stream.

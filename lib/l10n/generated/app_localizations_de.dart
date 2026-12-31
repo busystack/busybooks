@@ -573,7 +573,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get iPadBookHelp =>
-      'EPUB, FB2, FBZ, FB2.ZIP oder CBZ aus „Dateien“ öffnen. PDF erfordert iPadOS 26.2 oder neuer.';
+      'EPUB, PDF, FB2, FBZ, FB2.ZIP oder CBZ aus „Dateien“ öffnen.';
 
   @override
   String get iPadLocateHelp =>
